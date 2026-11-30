@@ -62,8 +62,10 @@ test('the US first message is empty and the opening confirms the business, then 
   // 2026-11-30: 58 of 129 people hung up right after "…asistente virtual… ¿Tiene un minutito?".
   assert.ok(prompt.includes('a) Primer turno, solo esto: "Buenos días, ¿hablo con {{business_name}}?"'));
   assert.ok(
-    prompt.includes('"Le llamo porque {{call_reason}}. Soy Anna, asistente virtual de Professional Latino Workers. Una pregunta rápida: cuando usted está en un trabajo y le suena el teléfono, ¿quién le contesta?"')
+    prompt.includes('"Le llamo porque {{call_reason}}. Soy Anna, asistente virtual de Professional Latino Workers; ayudamos a negocios como el suyo a no perder llamadas de clientes. ¿Quién le contesta el teléfono cuando usted está en un trabajo?"')
   );
+  // 30b: after "vi su anuncio", 3 of 6 plumbers took Anna for a customer.
+  assert.match(prompt, /Usted NO es una clienta que busca el servicio del negocio/);
   assert.match(prompt, /Nunca pregunte si tiene un minuto/);
   assert.doesNotMatch(prompt, /palabra por palabra:\s*"[^"]*minutito/, 'no permission question to say');
   assert.match(prompt, /Su presentación como asistente virtual va siempre en ese segundo turno, antes de cualquier pregunta del servicio/);
@@ -80,7 +82,7 @@ test('Anna’s reason to call comes from where the lead was found, and is never 
   assert.equal(usCallReason('elclasificado.com · Miami, FL · anuncio: Handyman', 'Handyman'), 'vi su anuncio de handyman en El Clasificado');
   assert.equal(usCallReason('usdirectory.com · Dallas, TX', 'Plomería'), 'vi su negocio de plomería en un directorio de negocios en internet');
   assert.equal(usCallReason('elclasificado.com', ''), 'vi su anuncio en El Clasificado');
-  for (const note of ['', null, 'otro.com · X']) assert.match(usCallReason(note, 'Plomería'), /^ayudamos a negocios/);
+  for (const note of ['', null, 'otro.com · X']) assert.match(usCallReason(note, 'Plomería'), /^quería hacerle una pregunta/);
 });
 
 test('Anna answers fast: minimal reasoning, normal turn-taking, speculative replies, all verified', () => {
@@ -190,7 +192,7 @@ test('a US call dials the full E.164 number, passes the LA office and skips bloc
   assert.equal(sent[0].conversation_initiation_client_data.dynamic_variables.plw_script_version, US_SCRIPT_VERSION);
   assert.equal(sent[0].conversation_initiation_client_data.dynamic_variables.plw_transfer_uri, undefined, 'no transfer route in the US flow');
   assert.match(sent[0].conversation_initiation_client_data.dynamic_variables.business_now, /de 20\d\d/, 'Anna gets the business date');
-  assert.match(sent[0].conversation_initiation_client_data.dynamic_variables.call_reason, /^ayudamos/, 'no lead row → generic reason, still dialed');
+  assert.match(sent[0].conversation_initiation_client_data.dynamic_variables.call_reason, /^quería hacerle/, 'no lead row → generic reason, still dialed');
   const source = await (await import('node:fs/promises')).readFile(
     new URL('../../supabase/functions/us-dialer/runner.js', import.meta.url), 'utf8'
   );

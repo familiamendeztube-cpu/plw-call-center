@@ -23,7 +23,7 @@ const LEAD_SITES = { 'elclasificado.com': 'en El Clasificado', 'usdirectory.com'
 export function usCallReason(note, businessType) {
   const site = LEAD_SITES[String(note ?? '').split('·')[0].trim().toLowerCase()];
   const type = String(businessType ?? '').trim().toLowerCase();
-  if (!site) return 'ayudamos a negocios como el suyo a no perder llamadas de clientes';
+  if (!site) return 'quería hacerle una pregunta rápida sobre las llamadas de su negocio';
   const what = site === LEAD_SITES['elclasificado.com'] ? 'su anuncio' : 'su negocio';
   return `vi ${what}${type ? ` de ${type}` : ''} ${site}`;
 }
