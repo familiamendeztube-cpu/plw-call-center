@@ -6,12 +6,13 @@ import {
   runUsTick,
   syncUsCalls,
 } from '../../supabase/functions/us-dialer/runner.js';
-import { businessNow, usAgentConfig, usAsrKeywords, usCallReason, usCallResults, usConfigFailures, normalizeUsPhone, looksLikeUsWithCountryCode, findPhoneNumberId } from '../../supabase/functions/us-dialer/provider.js';
+import { businessNow, usAgentConfig, usAsrKeywords, usCallReason, usCallResults, usEndDetails, usFallbackOutcome, usConfigFailures, normalizeUsPhone, looksLikeUsWithCountryCode, findPhoneNumberId } from '../../supabase/functions/us-dialer/provider.js';
 import {
   US_SCRIPT_VERSION,
   US_FIRST_MESSAGE,
   usPrompt,
   PLW_US_ADDRESS,
+  US_VOICEMAIL_MESSAGE,
 } from '../../supabase/functions/us-dialer/usScript.js';
 
 const ROUTE = { provider_agent_id: 'us_agent' };
@@ -313,6 +314,55 @@ test('an unconfirmed callback suggestion does not book anything', async () => {
   };
   await syncUsCalls(db, 'key', async () => agentJson(conversation));
   assert.ok(!db.rpcs.some((r) => r.name === 'us_local_to_utc'), 'no slot resolved without a confirmed day+time');
+});
+
+// 2026-11-30: 68 of 314 calls had no outcome and none said whether the person hung up.
+test('every finished call gets an outcome and keeps how the provider says it ended', async () => {
+  assert.equal(usFallbackOutcome('voicemail', []), 'VOICEMAIL');
+  assert.equal(usFallbackOutcome('busy', []), 'NO_ANSWER');
+  assert.equal(usFallbackOutcome('failed', []), 'TECHNICAL_FAILURE');
+  assert.equal(usFallbackOutcome('answered', [{ role: 'user', message: '...' }]), 'NO_ANSWER', 'silence is not a person');
+  assert.equal(usFallbackOutcome(undefined, [{ role: 'user', message: '¿Aló?' }]), 'HUNG_UP');
+  assert.deepEqual(usEndDetails({ termination_reason: 'Call ended by remote party', call_duration_secs: 14, phone_call: { call_result: 'answered' } }),
+    { ended_by: 'Call ended by remote party', duration_secs: 14, call_result: 'answered' });
+  assert.deepEqual(usEndDetails(undefined), {});
+
+  const run = async (status) => {
+    const db = fakeDb({
+      us_calls: [{ id: 'call-1', lead_id: 'lead-1', conversation_id: 'conv_1', provider_agent_id: 'us_agent', phone: '+13055551234', is_test: false, error: '' }],
+      us_dialer_runtime: RUNTIME,
+    });
+    await syncUsCalls(db, 'key', async () => agentJson({
+      agent_id: 'us_agent',
+      status,
+      conversation_initiation_client_data: { dynamic_variables: { plw_us_call_id: 'call-1' } },
+      transcript: [{ role: 'user', message: 'Bueno.', time_in_call_secs: 2 }, { role: 'agent', message: 'Buenos días, ¿hablo con…', time_in_call_secs: 4 }],
+      metadata: { termination_reason: 'Call ended by remote party', call_duration_secs: 9 },
+      analysis: { data_collection_results: {} },
+    }));
+    return db.updates.find((u) => 'outcome' in u.values)?.values;
+  };
+  const done = await run('done');
+  assert.equal(done.outcome, 'HUNG_UP');
+  assert.equal(done.ended_reason, 'human');
+  assert.equal(done.details.ended_by, 'Call ended by remote party');
+  assert.equal(done.details.duration_secs, 9);
+  assert.equal((await run('in-progress')).outcome, null, 'no guess while the call is still running');
+});
+
+test('a voicemail gets PLW’s number: Spanish by the tool, English said by Anna on an English greeting', () => {
+  assert.match(US_VOICEMAIL_MESSAGE, /\{\{call_reason\}\}/);
+  assert.match(US_VOICEMAIL_MESSAGE, /siete, cinco, cuatro; siete, nueve, nueve; diez, sesenta y cinco[\s\S]*Otra vez: siete, cinco, cuatro/, 'number twice, as digits in words');
+  assert.ok(US_VOICEMAIL_MESSAGE.split(/\s+/).length <= 55, 'about 15–18 seconds');
+  const config = usAgentConfig('Alejandro', ROUTE);
+  assert.equal(config.conversation_config.agent.prompt.built_in_tools.voicemail_detection.params.voicemail_message, US_VOICEMAIL_MESSAGE);
+  const prompt = usPrompt();
+  assert.match(prompt, /BUZÓN DE VOZ: el español es el idioma principal/);
+  assert.match(prompt, /Solo si el saludo es claramente en inglés, NO use esa herramienta[\s\S]*Call us at 754-799-1065\. Again, 754-799-1065\./);
+  assert.doesNotMatch(prompt, /No venda ni deje mensajes en grabaciones/);
+  const live = structuredClone({ ...config, agent_id: 'us_agent' });
+  delete live.conversation_config.agent.prompt.built_in_tools.voicemail_detection.params.voicemail_message;
+  assert.ok(usConfigFailures(live, ROUTE).includes('voicemail_message'));
 });
 
 // Provider outage skips the tick but keeps the verified agent; drift un-verifies it.

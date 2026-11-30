@@ -10,6 +10,7 @@ import {
   US_VOICE_ES,
   US_VOICE_EN,
   US_SCRIPT_VERSION,
+  US_VOICEMAIL_MESSAGE,
   usPrompt,
 } from './usScript.js';
 
@@ -192,7 +193,8 @@ const OUTCOME_FIELD = {
       'VOICEMAIL, IVR_NO_HUMAN, TECHNICAL_FAILURE. Use CALLBACK_REQUESTED only when a PLW callback ' +
       'inside the next 24 hours was explicitly agreed by the person. Use DEMO_SCHEDULED only when the person confirmed ' +
       'both day and time for the demo. Use DO_NOT_CALL whenever the person asked not to be called again. ' +
-      'IVR_NO_HUMAN only when the call stayed inside a phone menu with no human. A recording is never NOT_INTERESTED.',
+      'IVR_NO_HUMAN only when the call stayed inside a phone menu with no human. A recording is never NOT_INTERESTED. ' +
+      'HUNG_UP when a person answered but the call ended before any of the other results (they hung up or the line dropped).',
   },
 };
 
@@ -200,7 +202,35 @@ export const US_OUTCOMES = [
   'APPOINTMENT_CONFIRMED', 'INTERESTED_FOLLOW_UP', 'EMAIL_INFO_REQUESTED', 'CALLBACK_REQUESTED',
   'DEMO_SCHEDULED', 'RECEPTIONIST_CONTACT', 'DECISION_MAKER_UNAVAILABLE', 'NOT_INTERESTED',
   'DO_NOT_CALL', 'WRONG_NUMBER', 'NO_ANSWER', 'VOICEMAIL', 'IVR_NO_HUMAN', 'TECHNICAL_FAILURE',
+  'HUNG_UP',
 ];
+
+const spoke = (turn) => turn?.role === 'user' && String(turn.message ?? '').replace(/[\s.…]/g, '') !== '';
+
+/**
+ * Every finished call gets an outcome (2026-11-30: 68 of 314 had none). Used only when the
+ * provider's analysis returned no code: the line's own result first, then whether a person spoke.
+ * HUNG_UP = a person answered and the call ended with no result (hung up or the line dropped;
+ * details.ended_by tells which, when the provider says).
+ */
+export function usFallbackOutcome(callResult, transcript) {
+  if (callResult === 'voicemail') return 'VOICEMAIL';
+  if (callResult === 'busy' || callResult === 'no_answer') return 'NO_ANSWER';
+  if (callResult === 'failed') return 'TECHNICAL_FAILURE';
+  return (Array.isArray(transcript) ? transcript : []).some(spoke) ? 'HUNG_UP' : 'NO_ANSWER';
+}
+
+/** How the provider says the call ended, kept in us_calls.details (values are undocumented). */
+export function usEndDetails(metadata) {
+  const out = {};
+  const reason = String(metadata?.termination_reason ?? '').trim();
+  if (reason) out.ended_by = reason.slice(0, 200);
+  if (Number.isFinite(Number(metadata?.call_duration_secs)) && metadata?.call_duration_secs !== null)
+    out.duration_secs = Number(metadata.call_duration_secs);
+  const result = String(metadata?.phone_call?.call_result ?? '').trim();
+  if (result) out.call_result = result.slice(0, 40);
+  return out;
+}
 
 export function usAgentConfig(staffName, route, { basicTurn = false } = {}) {
   return {
@@ -220,10 +250,12 @@ export function usAgentConfig(staffName, route, { basicTurn = false } = {}) {
           timezone: 'America/Los_Angeles',
           built_in_tools: {
             end_call: { type: 'system', name: 'end_call', params: { system_tool_type: 'end_call' } },
+            // Owner 2026-11-30: leave the Spanish message (ElevenLabs plays it, then hangs up).
+            // English greetings: Anna says the English one herself (prompt, BUZÓN DE VOZ).
             voicemail_detection: {
               type: 'system',
               name: 'voicemail_detection',
-              params: { system_tool_type: 'voicemail_detection' },
+              params: { system_tool_type: 'voicemail_detection', voicemail_message: US_VOICEMAIL_MESSAGE },
             },
             language_detection: LANGUAGE_TOOL,
             skip_turn: SKIP_TURN_TOOL,
@@ -319,6 +351,7 @@ const ENDED_REASONS = {
   NO_ANSWER: 'technical',
   TECHNICAL_FAILURE: 'technical',
 };
+export const usEndedReason = (outcome) => (outcome ? (ENDED_REASONS[outcome] ?? 'human') : null);
 
 const text = (value) => String(value ?? '').replace(/\r\n/g, '\n').trim();
 
@@ -349,6 +382,7 @@ export function usConfigFailures(config, route) {
   if (Object.entries(built).some(([name, value]) => value && !BUILT_IN_TOOLS.includes(name)))
     failures.push('extra_builtin_tool');
   if (!built.voicemail_detection) failures.push('voicemail_detection');
+  else if (text(built.voicemail_detection.params?.voicemail_message) !== text(US_VOICEMAIL_MESSAGE)) failures.push('voicemail_message');
   if (!built.language_detection) failures.push('language_detection');
   if (!built.skip_turn) failures.push('skip_turn');
   if (!built.play_keypad_touch_tone) failures.push('keypad');

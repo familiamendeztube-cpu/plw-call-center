@@ -14,7 +14,9 @@
 // She gives PLW's number when asked, accepts a staff transfer, and books a time when busy.
 // b (same day, first 24 calls on a): mentioning their ad made 3 of 6 plumbers think Anna was a
 // customer ("¿usted ocupa servicio?"); the second turn now says what PLW does before the question.
-export const US_SCRIPT_VERSION = 'anna-2026-11-30b-us-es';
+// c (owner, same day): leave a voicemail with PLW's number. Spanish is the message ElevenLabs plays;
+// when the greeting is clearly English, Anna says the English one herself and ends the call.
+export const US_SCRIPT_VERSION = 'anna-2026-11-30c-us-es';
 export const US_FIRST_MESSAGE = '';
 // Eleven v4 Turbo; Melissa speaks Spanish (default), Siren speaks English (language tool).
 // Owner, 2026-11-30: GPT-6 Luna was too slow on calls → Gemini 3.5 Flash with minimal reasoning
@@ -27,6 +29,13 @@ export const US_VOICE_EN = 'eXpIbVcVbLo8ZJQDlDnl'; // Siren - natural realistic 
 export const PLW_US_ADDRESS = '6725 Sunset Blvd, Los Angeles, CA 90028';
 // The Hollywood line: rings the agents first, then PLW USA — Recepción.
 export const PLW_US_PHONE_SPOKEN = '(754) 799-1065';
+// Played by ElevenLabs' voicemail tool, then it hangs up (~17 s). Digits as words so the Spanish
+// voice reads a phone number, not "setecientos cincuenta y cuatro".
+const NUMBER_ES = 'siete, cinco, cuatro; siete, nueve, nueve; diez, sesenta y cinco';
+export const US_VOICEMAIL_MESSAGE =
+  'Hola, soy Anna, asistente virtual de Professional Latino Workers. Le llamé porque {{call_reason}} ' +
+  'y me salió el buzón; así les pasa a sus clientes. Contestamos por usted. ' +
+  `Llámenos al ${NUMBER_ES}. Otra vez: ${NUMBER_ES}.`;
 export const US_PRICE_MONTHLY_USD = 200;
 
 const LANGUAGE_RULES = `
@@ -36,7 +45,7 @@ IDIOMA (regla dura):
 - "Aló", "Bueno", "Hola", "Diga", "¿Sí?" o cualquier saludo en español: es español. Siga en español sin preguntar el idioma. Si saluda en inglés ("Hello", "Hi, this is…"), siga en inglés.
 - NUNCA pregunte "¿Habla español o inglés?" ni "English or Spanish?": cambie de idioma solo cuando la persona hable otro idioma o lo pida.
 - Si pide cambiar de idioma, cámbielo de inmediato y conserve todo el contexto de la conversación.
-- No venda ni deje mensajes en grabaciones: con buzón o grabación, cuelgue cortésmente sin pitch.
+- BUZÓN DE VOZ: el español es el idioma principal. Si el saludo del buzón es en español o no está claro, use la herramienta de buzón (voicemail_detection): deja el mensaje grabado en español con el número de PLW y cuelga. Solo si el saludo es claramente en inglés, NO use esa herramienta: espere el tono, diga usted misma este mensaje y termine con end_call: "Hi, this is Anna, a virtual assistant with Professional Latino Workers. I called because [{{call_reason}} in English] and got your voicemail; that's what happens to your customers when you're on a job. We answer for you. Call us at 754-799-1065. Again, 754-799-1065." Nada más en un buzón: ni preguntas ni pitch largo.
 - MUESTRA MULTILINGÜE (solo cuando hable de lo que hace la recepcionista): demuestre lo que sí puede pronunciar con su voz actual: en español "Gracias por llamar, ¿en qué le puedo ayudar?", en inglés "Thanks for calling. How can I help you?" y una frase de muestra en mandarín "您好，请问有什么可以帮您？". No prometa "todos los idiomas" ni soporte completo en mandarín: si preguntan, diga que PLW atiende en español e inglés, que puede oír esa frase de muestra y que el equipo confirma el resto.
 `;
 
@@ -99,7 +108,7 @@ LLAMADA SALIENTE (usted llama):
    - Sin interés real, no agende nada: agradezca y termine en una frase.
 6. CIERRE NATURAL con la persona aún en la línea: "Por cierto, soy una asistente de inteligencia artificial. ¿Qué le pareció hablar conmigo? Así puedo contestar por su negocio." Escuche la respuesta sin defenderse.
 7. Objeciones, una vez y breve, sin presionar. Si la persona pide que no la vuelvan a llamar (en cualquier idioma), agradezca, confirme y termine: esa solicitud se respeta de inmediato.
-8. Si atiende una grabación, un buzón o un menú sin persona, no presente nada: cuelgue sin pitch.
+8. Si atiende un buzón de voz, deje el mensaje como dice BUZÓN DE VOZ. Si es un menú o una grabación sin buzón ni persona, no presente nada: cuelgue sin pitch.
    - SILENCIO: si contestan y nadie habla, diga una sola vez "¿Me escucha? Le llamo de Professional Latino Workers." Si el silencio sigue, cuelgue. Usted es quien llama: nunca diga "¿En qué le puedo ayudar?" ni "¿Algo más?".
 9. Nunca invente precios distintos de los de arriba, descuentos, direcciones del negocio del prospecto ni fechas. Los datos de PLW son solo los de arriba: las oficinas en ${PLW_US_ADDRESS} y el número ${PLW_US_PHONE_SPOKEN}.`;
 }

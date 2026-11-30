@@ -2,7 +2,18 @@
 // reconcile) against us_* tables, with E.164 destination numbers, IANA/DST-aware callback
 // scheduling and the US outcome mapping. Never touches tourism or dental rows. Since
 // 2026-11-27 the US agent has no transfer: the dispatcher needs no route, only the number.
-import { businessNow, providerReason, usAsrKeywords, usCallReason, usCallResults, usConfigFailures, isSip403Error } from './provider.js';
+import {
+  businessNow,
+  providerReason,
+  usAsrKeywords,
+  usCallReason,
+  usCallResults,
+  usConfigFailures,
+  usEndDetails,
+  usEndedReason,
+  usFallbackOutcome,
+  isSip403Error,
+} from './provider.js';
 import { US_SCRIPT_VERSION, PLW_US_ADDRESS } from './usScript.js';
 
 const OUTBOUND_TIMEOUT_S = 45;
@@ -167,10 +178,13 @@ export async function syncUsCalls(db, apiKey, fetchImpl = fetch) {
           ? new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles' }).format(new Date(call.created_at))
           : null;
         const results = usCallResults(data.analysis, callDay);
-        if (results.outcome || Object.keys(results.details).length) {
+        const details = { ...results.details, ...usEndDetails(data.metadata) };
+        // Every finished call gets an outcome: the analysis code, else the line's result or HUNG_UP.
+        const outcome = results.outcome ?? (update.state ? usFallbackOutcome(details.call_result, transcript) : null);
+        if (outcome || Object.keys(details).length) {
           const { error } = await db
             .from('us_calls')
-            .update({ outcome: results.outcome, details: results.details, ended_reason: results.endedReason })
+            .update({ outcome, details, ended_reason: usEndedReason(outcome) })
             .eq('id', call.id);
           if (error) console.error('us outcome not saved', error.code);
         }

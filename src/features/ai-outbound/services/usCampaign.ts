@@ -18,6 +18,7 @@ export const US_OUTCOME_LABELS: Record<string, string> = {
   VOICEMAIL: 'Buzón de voz',
   IVR_NO_HUMAN: 'Solo menú automático',
   TECHNICAL_FAILURE: 'Falla técnica',
+  HUNG_UP: 'Colgó sin resultado',
 };
 
 export interface UsLead {
