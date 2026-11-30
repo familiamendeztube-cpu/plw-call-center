@@ -6,7 +6,7 @@ import {
   runUsTick,
   syncUsCalls,
 } from '../../supabase/functions/us-dialer/runner.js';
-import { businessNow, usAgentConfig, usAsrKeywords, usCallResults, usConfigFailures, normalizeUsPhone, looksLikeUsWithCountryCode, findPhoneNumberId } from '../../supabase/functions/us-dialer/provider.js';
+import { businessNow, usAgentConfig, usAsrKeywords, usCallReason, usCallResults, usConfigFailures, normalizeUsPhone, looksLikeUsWithCountryCode, findPhoneNumberId } from '../../supabase/functions/us-dialer/provider.js';
 import {
   US_SCRIPT_VERSION,
   US_FIRST_MESSAGE,
@@ -52,23 +52,48 @@ function fakeDb(rows) {
 const agentJson = (config) => ({ ok: true, status: 200, json: async () => config });
 
 // Empty automatic first message: the person always speaks first, same rule as tourism.
-test('the US first message is empty and the opening is short, human and asks permission first', () => {
+test('the US first message is empty and the opening confirms the business, then gives a reason, who calls and one question', () => {
   assert.equal(US_FIRST_MESSAGE, '');
   assert.equal(
     usAgentConfig('Alejandro', ROUTE).conversation_config.agent.first_message,
     ''
   );
   const prompt = usPrompt();
-  // After the first live morning (everyone hung up on the old opening): the business's name, who
-  // calls, permission; the working question only after a yes; no city, no "IA" in the first line.
+  // 2026-11-30: 58 of 129 people hung up right after "…asistente virtual… ¿Tiene un minutito?".
+  assert.ok(prompt.includes('a) Primer turno, solo esto: "Buenos días, ¿hablo con {{business_name}}?"'));
   assert.ok(
-    prompt.includes('"Buenos días, ¿hablo con {{business_name}}? Le habla Anna, asistente virtual de Professional Latino Workers. ¿Tiene un minutito?"')
+    prompt.includes('"Le llamo porque {{call_reason}}. Soy Anna, asistente virtual de Professional Latino Workers. Una pregunta rápida: cuando usted está en un trabajo y le suena el teléfono, ¿quién le contesta?"')
   );
-  assert.match(prompt, /Si le dice que sí o la deja seguir, haga UNA pregunta: "¿Quién le contesta el teléfono/);
-  assert.match(prompt, /no diga de qué ciudad llama, no diga "inteligencia artificial"/);
+  assert.match(prompt, /Nunca pregunte si tiene un minuto/);
+  assert.doesNotMatch(prompt, /palabra por palabra:\s*"[^"]*minutito/, 'no permission question to say');
+  assert.match(prompt, /Su presentación como asistente virtual va siempre en ese segundo turno, antes de cualquier pregunta del servicio/);
+  assert.match(prompt, /ACEPTE \("Sí, por favor, gracias"\)/, 'a staff transfer is accepted');
+  assert.match(prompt, /¿a qué hora le llamo hoy o mañana\?/, 'busy people get a callback time');
+  assert.ok(prompt.includes('(754) 799-1065') && /Nunca diga que no tiene un número/.test(prompt), 'Anna has PLW’s number');
   assert.match(prompt, /nunca diga "¿En qué le puedo ayudar\?"/);
   assert.ok(prompt.includes(PLW_US_ADDRESS), 'the LA office address is in the prompt');
   assert.match(prompt, /ESTADOS UNIDOS/);
+});
+
+test('Anna’s reason to call comes from where the lead was found, and is never empty', () => {
+  assert.equal(usCallReason('elclasificado.com · Los Angeles, CA', 'Plomería'), 'vi su anuncio de plomería en El Clasificado');
+  assert.equal(usCallReason('elclasificado.com · Miami, FL · anuncio: Handyman', 'Handyman'), 'vi su anuncio de handyman en El Clasificado');
+  assert.equal(usCallReason('usdirectory.com · Dallas, TX', 'Plomería'), 'vi su negocio de plomería en un directorio de negocios en internet');
+  assert.equal(usCallReason('elclasificado.com', ''), 'vi su anuncio en El Clasificado');
+  for (const note of ['', null, 'otro.com · X']) assert.match(usCallReason(note, 'Plomería'), /^ayudamos a negocios/);
+});
+
+test('Anna answers fast: minimal reasoning, normal turn-taking, speculative replies, all verified', () => {
+  const config = usAgentConfig('Alejandro', ROUTE);
+  assert.equal(config.conversation_config.agent.prompt.reasoning_effort, 'minimal');
+  assert.equal(config.conversation_config.turn.turn_eagerness, 'normal');
+  assert.equal(config.conversation_config.turn.speculative_turn, true);
+  const live = { ...config, agent_id: 'us_agent' };
+  live.conversation_config = { ...config.conversation_config, turn: { ...config.conversation_config.turn, turn_eagerness: 'patient' } };
+  assert.ok(usConfigFailures(live, ROUTE).includes('turn_speed'));
+  const noReasoning = structuredClone({ ...config, agent_id: 'us_agent' });
+  delete noReasoning.conversation_config.agent.prompt.reasoning_effort;
+  assert.ok(usConfigFailures(noReasoning, ROUTE).includes('reasoning_effort'));
 });
 
 // Language rule: never assume from the menu or surname; Spanish by default after a human,
@@ -165,6 +190,7 @@ test('a US call dials the full E.164 number, passes the LA office and skips bloc
   assert.equal(sent[0].conversation_initiation_client_data.dynamic_variables.plw_script_version, US_SCRIPT_VERSION);
   assert.equal(sent[0].conversation_initiation_client_data.dynamic_variables.plw_transfer_uri, undefined, 'no transfer route in the US flow');
   assert.match(sent[0].conversation_initiation_client_data.dynamic_variables.business_now, /de 20\d\d/, 'Anna gets the business date');
+  assert.match(sent[0].conversation_initiation_client_data.dynamic_variables.call_reason, /^ayudamos/, 'no lead row → generic reason, still dialed');
   const source = await (await import('node:fs/promises')).readFile(
     new URL('../../supabase/functions/us-dialer/runner.js', import.meta.url), 'utf8'
   );

@@ -6,11 +6,27 @@ import {
   US_FIRST_MESSAGE,
   US_VOICE_MODEL,
   US_LLM,
+  US_REASONING_EFFORT,
   US_VOICE_ES,
   US_VOICE_EN,
   US_SCRIPT_VERSION,
   usPrompt,
 } from './usScript.js';
+
+const LEAD_SITES = { 'elclasificado.com': 'en El Clasificado', 'usdirectory.com': 'en un directorio de negocios en internet' };
+
+/**
+ * Why Anna calls, as the end of "Le llamo porque …", from where the lead was found
+ * (us_leads.consent_ref_note starts with the site: "elclasificado.com · Los Angeles, CA").
+ * Never empty: ElevenLabs needs every variable the prompt names.
+ */
+export function usCallReason(note, businessType) {
+  const site = LEAD_SITES[String(note ?? '').split('·')[0].trim().toLowerCase()];
+  const type = String(businessType ?? '').trim().toLowerCase();
+  if (!site) return 'ayudamos a negocios como el suyo a no perder llamadas de clientes';
+  const what = site === LEAD_SITES['elclasificado.com'] ? 'su anuncio' : 'su negocio';
+  return `vi ${what}${type ? ` de ${type}` : ''} ${site}`;
+}
 
 const ELEVENLABS_ROOT = 'https://api.elevenlabs.io/v1/convai';
 
@@ -125,7 +141,8 @@ const KEYPAD_TOOL = {
 // No transfer_to_number: the US flow never hands the call to a live agent.
 const BUILT_IN_TOOLS = ['end_call', 'voicemail_detection', 'language_detection', 'skip_turn', 'play_keypad_touch_tone'];
 
-const BASIC_TURN = { turn_eagerness: 'patient' };
+// 2026-11-30: 'patient' made Anna wait ~3 s after "¿Aló?"; normal + speculative replies cut that.
+const BASIC_TURN = { turn_eagerness: 'normal', speculative_turn: true };
 const IGNORED_REPLIES = [
   'sí', 'si', 'ajá', 'aja', 'mhm', 'ujum', 'ok', 'okey', 'ya', 'bueno', 'claro', 'listo',
   'perfecto', 'gracias', 'muchas gracias', 'yes', 'yeah', 'sure', 'uh-huh',
@@ -196,6 +213,7 @@ export function usAgentConfig(staffName, route, { basicTurn = false } = {}) {
         prompt: {
           prompt: usPrompt() + `\nVersión: ${US_SCRIPT_VERSION}.`,
           llm: US_LLM,
+          reasoning_effort: US_REASONING_EFFORT,
           tool_ids: [],
           mcp_server_ids: [],
           knowledge_base: [],
@@ -316,12 +334,11 @@ export function usConfigFailures(config, route) {
   if (config.conversation_config?.tts?.model_id !== US_VOICE_MODEL) failures.push('voice_model');
   if (config.conversation_config?.tts?.voice_id !== US_VOICE_ES) failures.push('voice_spanish');
   if (p?.llm !== US_LLM) failures.push('llm');
+  if (p?.reasoning_effort !== US_REASONING_EFFORT) failures.push('reasoning_effort');
   if (config.conversation_config?.tts?.expressive_mode !== false) failures.push('expressive_mode');
-  if (
-    config.conversation_config?.vad?.background_voice_detection !== true ||
-    config.conversation_config?.turn?.turn_eagerness !== 'patient'
-  )
-    failures.push('noise_settings');
+  if (config.conversation_config?.vad?.background_voice_detection !== true) failures.push('noise_settings');
+  const turn = config.conversation_config?.turn;
+  if (turn?.turn_eagerness !== BASIC_TURN.turn_eagerness || turn?.speculative_turn !== true) failures.push('turn_speed');
   if (!text(p?.prompt).startsWith(text(usPrompt()))) failures.push('prompt_base');
   if (!text(p?.prompt).includes(US_SCRIPT_VERSION)) failures.push('script_version');
   const collected = config.platform_settings?.data_collection ?? {};

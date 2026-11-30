@@ -2,7 +2,7 @@
 // reconcile) against us_* tables, with E.164 destination numbers, IANA/DST-aware callback
 // scheduling and the US outcome mapping. Never touches tourism or dental rows. Since
 // 2026-11-27 the US agent has no transfer: the dispatcher needs no route, only the number.
-import { businessNow, providerReason, usAsrKeywords, usCallResults, usConfigFailures, isSip403Error } from './provider.js';
+import { businessNow, providerReason, usAsrKeywords, usCallReason, usCallResults, usConfigFailures, isSip403Error } from './provider.js';
 import { US_SCRIPT_VERSION, PLW_US_ADDRESS } from './usScript.js';
 
 const OUTBOUND_TIMEOUT_S = 45;
@@ -55,6 +55,11 @@ export async function dispatchUsCall(db, apiKey, claim, fetchImpl = fetch) {
     );
     return;
   }
+  // Where PLW found the lead ("elclasificado.com · …") gives Anna her reason to call. A failed
+  // read only costs the generic reason, never the call.
+  const { data: found } = lead.id
+    ? await db.from('us_leads').select('consent_ref_note').eq('id', lead.id).maybeSingle()
+    : { data: null };
   try {
     result = await fetchImpl('https://api.elevenlabs.io/v1/convai/sip-trunk/outbound-call', {
       method: 'POST',
@@ -71,6 +76,7 @@ export async function dispatchUsCall(db, apiKey, claim, fetchImpl = fetch) {
             contact_name: lead.contact_name || '',
             business_type: lead.business_type || 'servicios',
             business_now: businessNow(lead.timezone),
+            call_reason: usCallReason(found?.consent_ref_note, lead.business_type),
             plw_office: PLW_US_ADDRESS,
             plw_us_call_id: call.id,
             plw_script_version: US_SCRIPT_VERSION,

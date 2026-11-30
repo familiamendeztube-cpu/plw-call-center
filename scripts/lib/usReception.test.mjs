@@ -37,7 +37,8 @@ test('the US receptionist collects exactly what PLW reads, with Anna\'s US voice
   assert.deepEqual(config.conversation_config.language_presets, {
     en: { overrides: { agent: {}, tts: { voice_id: 'eXpIbVcVbLo8ZJQDlDnl' } } },
   });
-  assert.equal(agent.prompt.llm, 'gpt-6-luna');
+  assert.equal(agent.prompt.llm, 'gemini-3.5-flash', 'same fast model as Anna (2026-11-30)');
+  assert.equal(agent.prompt.reasoning_effort, 'minimal');
   assert.equal(agent.prompt.temperature, 0.3, 'speech tuning still comes from Costa Rica');
   assert.deepEqual(config.conversation_config.turn, { turn_timeout: 7 });
   assert.deepEqual(config.platform_settings.workspace_overrides.webhooks, { post_call_webhook_id: 'wh_plw', events: ['transcript'] });

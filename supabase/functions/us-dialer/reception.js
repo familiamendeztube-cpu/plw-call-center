@@ -4,7 +4,7 @@
 // settings, post-call webhook), with its own bilingual script and the 9 fields PLW's post-call
 // webhook reads (supabase/functions/elevenlabs-webhook/rules.js FIELD_IDS).
 import { providerRequest } from './provider.js';
-import { US_LLM, US_VOICE_EN, US_VOICE_ES, US_VOICE_MODEL } from './usScript.js';
+import { US_LLM, US_REASONING_EFFORT, US_VOICE_EN, US_VOICE_ES, US_VOICE_MODEL } from './usScript.js';
 
 /** The Costa Rica receptionist: PLW_AGENT_ID in elevenlabs-webhook/rules.js. */
 export const CR_RECEPTION_AGENT_ID = 'agent_8601m6hbjwamevz887627c1qp0sq';
@@ -89,6 +89,7 @@ export function usReceptionConfig(crAgent) {
         prompt: {
           ...pick(crPrompt, ['temperature', 'max_tokens']),
           llm: US_LLM,
+          reasoning_effort: US_REASONING_EFFORT,
           prompt: `${receptionPrompt()}\nVersión: ${RECEPTION_VERSION}.`,
           timezone: RECEPTION_TIMEZONE,
           tool_ids: [],
