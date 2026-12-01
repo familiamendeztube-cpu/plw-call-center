@@ -422,3 +422,24 @@ test('a business Anna called that calls back: agents see it ringing, the one who
     // Its only call failed, so it would get a second try today; it is a customer now: never.
     assert.equal(await claimAt(tx, '2026-12-01T15:00:00Z'), null);
   }));
+
+test('line refusals pause the campaign on the second one, once, and a call that rang resets the count', () =>
+  fixture(async (tx) => {
+    await tx.exec(READY);
+    await as(tx); // the runner (service role)
+    const refused = async (hit) =>
+      (await tx.query('SELECT record_us_line_result($1) AS paused_now', [hit])).rows[0].paused_now;
+    // A batch of 5 dispatched together, all refused (12-01): only the second pauses and alerts.
+    const results = [];
+    for (let i = 0; i < 5; i++) results.push(await refused(true));
+    assert.deepEqual(results, [false, true, false, false, false]);
+    let runtime = (await tx.query('SELECT paused, consecutive_403 FROM us_dialer_runtime')).rows[0];
+    assert.deepEqual(runtime, { paused: true, consecutive_403: 5 });
+    // A call that rang resets the count; the pause stays until Iniciar.
+    assert.equal(await refused(false), false);
+    runtime = (await tx.query('SELECT paused, consecutive_403 FROM us_dialer_runtime')).rows[0];
+    assert.deepEqual(runtime, { paused: true, consecutive_403: 0 });
+    // Only the runner may count.
+    await as(tx, ADMIN);
+    await denied(tx, 'SELECT record_us_line_result(true)', [], /permission denied/);
+  }));

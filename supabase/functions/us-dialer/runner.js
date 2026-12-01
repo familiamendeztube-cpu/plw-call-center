@@ -282,17 +282,11 @@ const setRuntime = (db, values) => checked(db.from('us_dialer_runtime').update(v
 
 async function recordUsResult(db, call, dispatchError) {
   if (call.is_test) return;
-  const hit = dispatchError !== undefined ? dispatchError : isLineRefusal(call.error);
-  if (!hit) {
-    await setRuntime(db, { consecutive_403: 0 }).catch(() => {});
-    return;
-  }
-  const current = await checked(
-    db.from('us_dialer_runtime').select('consecutive_403,paused').eq('id', 1).maybeSingle()
-  );
-  const streak = (current?.consecutive_403 ?? 0) + 1;
-  if (streak >= 2 && current?.paused !== true) {
-    await setRuntime(db, { paused: true, consecutive_403: streak });
+  const refused = dispatchError !== undefined ? dispatchError : isLineRefusal(call.error);
+  // Counted in SQL under the row lock: 5 calls dispatched together report at the same moment.
+  const { data: pausedNow, error: countError } = await db.rpc('record_us_line_result', { p_refused: refused });
+  if (countError) console.error('us line result not saved', countError.code);
+  if (pausedNow === true) {
     const { error } = await db.from('us_dialer_alerts').insert({
       reason: 'Pausa automática: dos llamadas seguidas fueron rechazadas antes de sonar (Telnyx SIP 403 o ElevenLabs sin créditos). La campaña quedó pausada; revise la línea y los créditos antes de Iniciar.',
       evidence: {
@@ -302,8 +296,6 @@ async function recordUsResult(db, call, dispatchError) {
       },
     });
     if (error) console.error('us alert not saved', error.code);
-  } else {
-    await setRuntime(db, { consecutive_403: streak });
   }
 }
 

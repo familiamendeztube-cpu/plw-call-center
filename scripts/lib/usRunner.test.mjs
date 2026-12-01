@@ -207,16 +207,16 @@ test('ElevenLabs out of credits pauses the campaign like a Telnyx 403; a dead nu
     message:
       'waiting for conversation_initiation_metadata: failed to get reader: received close frame: status = StatusCode(3000) and reason = "The AI agent you are trying to reach is not available."',
   };
-  const dial = (runtime, body) => {
-    const db = fakeDb({ us_dialer_runtime: { ...RUNTIME, ...runtime } });
-    return dispatchUsCall(db, 'key', { call: { id: 'c', is_test: false, phone: '+13055551234' }, lead: {} }, async () => ({
+  // The count itself is SQL (record_us_line_result, tested in usDialer.test.mjs).
+  const dial = async (body) => {
+    const db = fakeDb({ us_dialer_runtime: RUNTIME });
+    await dispatchUsCall(db, 'key', { call: { id: 'c', is_test: false, phone: '+13055551234' }, lead: {} }, async () => ({
       ok: true, status: 200, json: async () => body,
-    })).then(() => db.updates.filter((u) => u.table === 'us_dialer_runtime').map((u) => u.values));
+    }));
+    return db.rpcs.filter((r) => r.name === 'record_us_line_result').map((r) => r.args.p_refused);
   };
-  assert.deepEqual(await dial({ consecutive_403: 0 }, noCredits), [{ consecutive_403: 1 }]);
-  assert.deepEqual(await dial({ consecutive_403: 1 }, noCredits), [{ paused: true, consecutive_403: 2 }]);
-  const deadNumber = { success: false, message: 'dial failed with 404 Not Found (SIP 404)' };
-  assert.deepEqual(await dial({ consecutive_403: 1 }, deadNumber), [{ consecutive_403: 0 }]);
+  assert.deepEqual(await dial(noCredits), [true]);
+  assert.deepEqual(await dial({ success: false, message: 'dial failed with 404 Not Found (SIP 404)' }), [false]);
 });
 
 test('Anna hears the business clock, never UTC or the office clock', () => {
