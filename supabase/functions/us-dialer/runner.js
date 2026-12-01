@@ -12,7 +12,7 @@ import {
   usEndDetails,
   usEndedReason,
   usFallbackOutcome,
-  isSip403Error,
+  isLineRefusal,
 } from './provider.js';
 import { US_SCRIPT_VERSION, PLW_US_ADDRESS } from './usScript.js';
 
@@ -126,7 +126,7 @@ export async function dispatchUsCall(db, apiKey, claim, fetchImpl = fetch) {
     await recordUsResult(
       db,
       { ...call, error: `El proveedor rechazó la llamada${reason}.` },
-      isSip403Error(reason)
+      isLineRefusal(reason)
     );
 }
 
@@ -198,7 +198,7 @@ export async function syncUsCalls(db, apiKey, fetchImpl = fetch) {
               )
           );
         if (update.state) {
-          if (update.state === 'failed' && isSip403Error(call.error)) await recordUsResult(db, call);
+          if (update.state === 'failed' && isLineRefusal(call.error)) await recordUsResult(db, call);
           else if (update.state === 'completed') await recordUsResult(db, call, false);
           // Interested, transferred or callback calls land in Clientes for Alejandro, and an agreed
           // day and time becomes his follow-up; idempotent per conversation.
@@ -282,7 +282,7 @@ const setRuntime = (db, values) => checked(db.from('us_dialer_runtime').update(v
 
 async function recordUsResult(db, call, dispatchError) {
   if (call.is_test) return;
-  const hit = dispatchError !== undefined ? dispatchError : isSip403Error(call.error);
+  const hit = dispatchError !== undefined ? dispatchError : isLineRefusal(call.error);
   if (!hit) {
     await setRuntime(db, { consecutive_403: 0 }).catch(() => {});
     return;
@@ -294,7 +294,7 @@ async function recordUsResult(db, call, dispatchError) {
   if (streak >= 2 && current?.paused !== true) {
     await setRuntime(db, { paused: true, consecutive_403: streak });
     const { error } = await db.from('us_dialer_alerts').insert({
-      reason: 'Pausa automática: dos llamadas seguidas fueron rechazadas por el proveedor (SIP 403). La campaña quedó pausada; revise la línea con el proveedor antes de Iniciar.',
+      reason: 'Pausa automática: dos llamadas seguidas fueron rechazadas antes de sonar (Telnyx SIP 403 o ElevenLabs sin créditos). La campaña quedó pausada; revise la línea y los créditos antes de Iniciar.',
       evidence: {
         calls: [
           { phone: call.phone, business: call.lead?.business_name ?? null, call_id: call.id, at: new Date().toISOString(), error: call.error ?? String(dispatchError) },

@@ -100,8 +100,13 @@ export function looksLikeUsWithCountryCode(input) {
   return digits.length === 11 && digits.startsWith('1') && /^[2-9]/.test(digits.slice(1));
 }
 
-export function isSip403Error(message) {
-  return typeof message === 'string' && /SIP 403|403 Forbidden/i.test(message);
+// Our side refused the call, not the business: Telnyx SIP 403 (account frozen, channel limit) or
+// ElevenLabs closing with "agent not available" (no credits, 12-01). Two in a row pause the campaign.
+export function isLineRefusal(message) {
+  return (
+    typeof message === 'string' &&
+    /SIP 403|403 Forbidden|AI agent you are trying to reach is not available/i.test(message)
+  );
 }
 
 export function providerReason(result, timeoutSeconds) {

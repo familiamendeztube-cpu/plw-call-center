@@ -200,6 +200,25 @@ test('a US call dials the full E.164 number, passes the LA office and skips bloc
   assert.ok(!source.includes('slice(-8)'), 'no last-8 slicing in the US flow');
 });
 
+test('ElevenLabs out of credits pauses the campaign like a Telnyx 403; a dead number does not', async () => {
+  // The exact refusal of 12-01 (ElevenLabs credits ran out): 237 leads burned before this rule.
+  const noCredits = {
+    success: false,
+    message:
+      'waiting for conversation_initiation_metadata: failed to get reader: received close frame: status = StatusCode(3000) and reason = "The AI agent you are trying to reach is not available."',
+  };
+  const dial = (runtime, body) => {
+    const db = fakeDb({ us_dialer_runtime: { ...RUNTIME, ...runtime } });
+    return dispatchUsCall(db, 'key', { call: { id: 'c', is_test: false, phone: '+13055551234' }, lead: {} }, async () => ({
+      ok: true, status: 200, json: async () => body,
+    })).then(() => db.updates.filter((u) => u.table === 'us_dialer_runtime').map((u) => u.values));
+  };
+  assert.deepEqual(await dial({ consecutive_403: 0 }, noCredits), [{ consecutive_403: 1 }]);
+  assert.deepEqual(await dial({ consecutive_403: 1 }, noCredits), [{ paused: true, consecutive_403: 2 }]);
+  const deadNumber = { success: false, message: 'dial failed with 404 Not Found (SIP 404)' };
+  assert.deepEqual(await dial({ consecutive_403: 1 }, deadNumber), [{ consecutive_403: 0 }]);
+});
+
 test('Anna hears the business clock, never UTC or the office clock', () => {
   const at = new Date('2026-11-26T21:30:00Z');
   assert.match(businessNow('America/New_York', at), /^jueves, 26 de noviembre de 2026, 4:30\sp\.\s?m\..*\(hora .*oriental\)$/);
