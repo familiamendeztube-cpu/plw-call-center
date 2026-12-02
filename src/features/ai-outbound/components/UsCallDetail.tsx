@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ChevronDown, Play } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { cx } from '@/components/ui/cx';
+import { getSupabaseClient } from '@/integrations/supabase/client';
 import { loadAiCallAudio } from '@/features/ai-calls/hooks/useAiCalls';
 import type { UsCall } from '@/features/ai-outbound/components/UsDialerCard';
 
@@ -44,7 +45,9 @@ function detailLoadError(cause: unknown, fallback: string): string {
 /** Detail of one Anna US call: transcript, summary and the recording, loaded only when opened. */
 export function UsCallDetail({ call }: { call: UsCall }) {
   const [open, setOpen] = useState(false);
-  const [detail, setDetail] = useState<{ status: 'idle' | 'loading' | 'error'; message?: string; turns?: TranscriptTurn[] }>({
+  const [detail, setDetail] = useState<
+    { status: 'idle' | 'loading' | 'ready' | 'error'; message?: string; turns?: TranscriptTurn[] }
+  >({
     status: 'idle',
   });
   const [recording, setRecording] = useState<Recording>({ status: 'idle' });
@@ -59,13 +62,15 @@ export function UsCallDetail({ call }: { call: UsCall }) {
       .select('transcript,summary')
       .eq('id', call.id)
       .maybeSingle()
-      .then(({ data, error }) => {
-        if (error) setDetail({ status: 'error', message: detailLoadError(error, 'No se pudo leer la transcripción.') });
-        else {
-          setDetail({ status: 'ready', turns: readTranscript(data?.transcript) });
-        }
-      })
-      .catch((cause: unknown) => setDetail({ status: 'error', message: detailLoadError(cause, 'No se pudo leer la transcripción.') }));
+      .then(
+        ({ data, error }: { data: { transcript: unknown } | null; error: { message: string } | null }) => {
+          if (error) setDetail({ status: 'error', message: detailLoadError(error, 'No se pudo leer la transcripción.') });
+          else {
+            setDetail({ status: 'ready', turns: readTranscript(data?.transcript) });
+          }
+        },
+        (cause: unknown) => setDetail({ status: 'error', message: detailLoadError(cause, 'No se pudo leer la transcripción.') })
+      );
   }, [open, hasConversation, call.id, detail.status]);
 
   useEffect(

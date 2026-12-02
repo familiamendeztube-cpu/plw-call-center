@@ -17,6 +17,15 @@ import {
 
 const PAGE_SIZE = 1000;
 
+// The owner's day starts at midnight Costa Rica (owner, 2026-12-02): six hours behind UTC.
+const CR_DAY_START = () => {
+  const now = new Date();
+  const cr = new Date(now.toLocaleString('en-US', { timeZone: 'America/Costa_Rica' }));
+  cr.setHours(0, 0, 0, 0);
+  const offsetMs = now.getTime() - cr.getTime() - now.getTimezoneOffset() * -60000;
+  return new Date(now.getTime() - offsetMs);
+};
+
 async function readAllLeads(): Promise<UsLead[]> {
   const supabase = getSupabaseClient();
   const all: UsLead[] = [];
@@ -54,7 +63,7 @@ export function AdminAiOutboundPage() {
     const supabase = getSupabaseClient();
     void Promise.all([
       supabase.from('us_dialer_runtime').select('scheduler_ready,paused,last_tick_at,last_error,provider_agent_id,config_verified_at,transfer_uri,caller_e164,dialed_today,daily_cap,max_lines,allowed_from,allowed_to,stop_requested').eq('id', 1).maybeSingle(),
-      supabase.from('us_calls').select('id,created_at,finished_at,phone,state,outcome,summary,error,is_test,conversation_id,lead:us_leads(business_name)').order('created_at', { ascending: false }).limit(500),
+      supabase.from('us_calls').select('id,created_at,finished_at,phone,state,outcome,summary,error,is_test,conversation_id,details,lead:us_leads(business_name)').order('created_at', { ascending: false }).limit(500),
       readAllLeads(),
       supabase.from('us_callbacks').select('id,phone,scheduled_for,timezone,status,fail_reason,lead:us_leads(business_name)').order('scheduled_for', { ascending: true }).limit(20),
       supabase.from('us_sms_messages').select('id,lead_id,to_e164,body,web_url,secretary_url,status,created_at').order('created_at', { ascending: false }).limit(20),
@@ -95,10 +104,9 @@ export function AdminAiOutboundPage() {
   // All numbers on the panel come from the database, never from the card's own bookkeeping.
   const metrics = useMemo<DialerMetrics>(() => {
     const now = Date.now();
-    const todayStart = new Date();
-    todayStart.setHours(0, 0, 0, 0);
+    const todayStart = CR_DAY_START().getTime();
     const startedCalls = calls.filter(
-      (call) => !call.is_test && new Date(call.created_at).getTime() >= todayStart.getTime()
+      (call) => !call.is_test && new Date(call.created_at).getTime() >= todayStart
     );
     // Active = still open on the wire, counted from history; there is no counter column.
     const activeCalls = calls.filter((call) => !call.is_test && ['reserved', 'started', 'uncertain'].includes(call.state)).length;
@@ -124,9 +132,29 @@ export function AdminAiOutboundPage() {
     const pacePerMin = last15 / 15;
     const remaining = Math.max(0, (runtime?.daily_cap ?? 0) - (runtime?.dialed_today ?? 0));
     const etaMinutes = ready > 0 && pacePerMin > 0.01 ? Math.ceil(ready / pacePerMin) : ready > 0 ? null : 0;
+    // Interested with a concrete slot: the callback row (business-local time) when one exists,
+    // otherwise the day+time Anna extracted from the call itself.
+    const interestedCalls = startedCalls.filter(
+      (call) => call.outcome === 'INTERESTED_FOLLOW_UP' || call.outcome === 'APPOINTMENT_CONFIRMED' || call.outcome === 'DEMO_SCHEDULED'
+    );
+    const interestedLeads = interestedCalls.map((call) => {
+      const detail = (call.details ?? {}) as Record<string, unknown>;
+      const slot =
+        [detail.callback_date, detail.callback_clock].filter(Boolean).join(' ') ||
+        (callbacks.find((cb) => cb.phone === call.phone)?.scheduled_for
+          ? new Date((callbacks.find((cb) => cb.phone === call.phone) as { scheduled_for: string }).scheduled_for).toLocaleString('es-CR', { timeZone: 'America/Costa_Rica', dateStyle: 'short', timeStyle: 'short' })
+          : '');
+      return { name: call.lead?.business_name || call.phone, phone: call.phone, slot };
+    });
+    const durations = startedCalls
+      .map((call) => (call.finished_at ? (new Date(call.finished_at).getTime() - new Date(call.created_at).getTime()) / 1000 : NaN))
+      .filter((secs) => Number.isFinite(secs) && secs >= 0);
+    const avgDurationSecs = durations.length ? durations.reduce((sum, secs) => sum + secs, 0) / durations.length : null;
     return {
       activeCalls,
       todayOutcomes: outcomes,
+      interestedLeads,
+      avgDurationSecs,
       paceLast15: Math.round(pacePerMin * 10) / 10,
       etaMinutes,
       queue: {

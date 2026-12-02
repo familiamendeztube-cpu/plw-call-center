@@ -340,7 +340,8 @@ export function usAgentConfig(staffName, route, { basicTurn = false } = {}) {
       tts: { voice_id: US_VOICE_ES, model_id: US_VOICE_MODEL, expressive_mode: false },
       vad: { background_voice_detection: true },
       turn: basicTurn ? BASIC_TURN : TURN,
-      conversation: { max_duration_seconds: 600 },
+      // Owner speed pass (2026-12-02): 6-minute cap; ElevenLabs ends the call itself at the limit.
+      conversation: { max_duration_seconds: 360 },
     },
     platform_settings: {
       data_collection: {
@@ -440,6 +441,7 @@ export function usConfigFailures(config, route) {
   if (p?.reasoning_effort !== US_REASONING_EFFORT) failures.push('reasoning_effort');
   if (config.conversation_config?.tts?.expressive_mode !== false) failures.push('expressive_mode');
   if (config.conversation_config?.vad?.background_voice_detection !== true) failures.push('noise_settings');
+  if (config.conversation_config?.conversation?.max_duration_seconds !== 360) failures.push('max_duration');
   const turn = config.conversation_config?.turn;
   if (turn?.turn_eagerness !== BASIC_TURN.turn_eagerness || turn?.speculative_turn !== true) failures.push('turn_speed');
   if (!text(p?.prompt).startsWith(text(usPrompt()))) failures.push('prompt_base');

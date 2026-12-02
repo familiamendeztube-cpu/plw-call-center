@@ -52,6 +52,7 @@ export interface UsCall {
   error: string;
   is_test: boolean;
   conversation_id: string | null;
+  details: Record<string, unknown> | null;
   lead: { business_name: string } | null;
 }
 
@@ -322,9 +323,9 @@ export function UsDialerCard({ runtime, runtimeError, calls, leads, callbacks, s
           <h2 className="text-lg font-semibold text-plw-ink">Marcador EE. UU. · Negocios en español</h2>
           <p className="mt-1 text-sm text-neutral-600">
             Anna llama de lunes a viernes, {runtime?.allowed_from ?? '08:00'}–{runtime?.allowed_to ?? '16:00'} hora local de
-            cada negocio (zona horaria propia, con horario de verano). Máximo {runtime?.daily_cap ?? 100} llamadas por día,
-            hasta {runtime?.max_lines ?? 1} a la vez. Sin transferencias en vivo: si hay interés, Anna agenda una llamada del
-            equipo de PLW dentro de los próximos 45 días. Número de EE. UU.: {runtime?.caller_e164 ?? 'pendiente: escríbalo y presione Configurar'}.
+            cada negocio (zona horaria propia, con horario de verano). Máximo {runtime?.daily_cap ?? '—'} llamadas por día,
+            hasta {runtime?.max_lines ?? '—'} a la vez. Sin transferencias en vivo: si hay interés, Anna agenda una llamada del
+            equipo de PLW dentro de los próximos 45 días. Número de EE. UU.: {runtime?.caller_e164 ?? 'sin número guardado todavía: escríbalo y presione Configurar'}.
           </p>
         </div>
         <Badge tone={status === 'Marcando' ? 'success' : status === 'Pausado' ? 'warning' : 'neutral'}>
@@ -368,7 +369,7 @@ export function UsDialerCard({ runtime, runtimeError, calls, leads, callbacks, s
           </Button>
         )}
         <span className="text-sm text-neutral-500">
-          Hoy: {runtime?.dialed_today ?? 0}/{runtime?.daily_cap ?? 100} llamadas
+          Hoy: {runtime?.dialed_today ?? 0}/{runtime?.daily_cap ?? '—'} llamadas
         </span>
       </div>
 
@@ -399,7 +400,9 @@ export function UsDialerCard({ runtime, runtimeError, calls, leads, callbacks, s
       <div className="border-t border-neutral-200 pt-5">
         <h3 className="text-sm font-medium text-neutral-700">Últimas llamadas</h3>
         {calls.length === 0 ? (
-          <p className="mt-1 text-sm text-neutral-500">Todavía no hay llamadas.</p>
+          <p className="mt-1 text-sm text-neutral-500">
+            {runtimeError ? 'No se pudieron leer las llamadas (vea el error arriba).' : 'Todavía no hay llamadas hoy.'}
+          </p>
         ) : (
           <ul className="mt-2 divide-y divide-neutral-200 text-sm">
             {calls.map((call) => (

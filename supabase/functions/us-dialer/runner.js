@@ -18,7 +18,9 @@ import {
 import { US_SCRIPT_VERSION, PLW_US_ADDRESS } from './usScript.js';
 
 const OUTBOUND_TIMEOUT_S = 45;
-const STUCK_GIVE_UP_MS = 15 * 60_000;
+// Owner speed pass (2026-12-02): 38 lines died stuck for 15 min; max_duration is now 360 s, so
+// three minutes is already generous. Freeing the line sooner keeps all 10 lines busy.
+const STUCK_GIVE_UP_MS = 3 * 60_000;
 
 export const isPaused = (runtime) => runtime.paused === true;
 
@@ -173,11 +175,11 @@ export async function syncUsCalls(db, apiKey, fetchImpl = fetch) {
           update.state = data.status === 'done' ? 'completed' : 'failed';
           update.finished_at = call.finished_at || now;
         } else if (!call.finished_at && Date.now() - Date.parse(call.created_at) > STUCK_GIVE_UP_MS) {
-          // Calls end by 10 min (max_duration_seconds 600), but ElevenLabs sometimes never closes a
+          // Calls end by 6 min (max_duration_seconds 360), but ElevenLabs sometimes never closes a
           // no-answer call (seen 12-02): it would hold one of the lines forever.
           update.state = 'failed';
           update.finished_at = now;
-          update.error = 'ElevenLabs no cerró la llamada en 15 minutos; se liberó la línea.';
+          update.error = 'ElevenLabs no cerró la llamada en 3 minutos; se liberó la línea.';
         }
         await checked(db.from('us_calls').update(update).eq('id', call.id));
         // Calls run 08:00-16:00 business time, so the Pacific date is the same day on every US coast.
@@ -273,7 +275,7 @@ export async function reconcileUsStuckCalls(db, apiKey, fetchImpl = fetch, now =
     const update = conversationId
       ? { state: 'started', conversation_id: conversationId, error: '' }
       : searched && now - Date.parse(call.created_at) > STUCK_GIVE_UP_MS
-        ? { state: 'failed', finished_at: stamp, error: 'Sin conversación en ElevenLabs después de 15 minutos. No se volverá a marcar.' }
+        ? { state: 'failed', finished_at: stamp, error: 'Sin conversación en ElevenLabs después de 3 minutos. No se volverá a marcar.' }
         : {};
     await checked(
       db
@@ -349,4 +351,18 @@ export async function runUsTick(db, apiKey, fetchImpl = fetch) {
     }
   }
   await Promise.allSettled(claims.map((claim) => dispatchUsCall(db, apiKey, claim, fetchImpl)));
+  // Owner speed pass (2026-12-02): the tick runs every 30 s, so lines freed mid-cycle sat idle
+  // until the next one (~4 calls/min with 10 lines). A second claim pass right after the sync
+  // refills the lines the moment a call finishes; claim_us_call still caps at max_lines.
+  const refill = [];
+  for (let i = 0; i < Math.max(1, runtime.max_lines ?? 1); i++) {
+    try {
+      const claim = await checked(db.rpc('claim_us_call'));
+      if (claim) refill.push(claim);
+    } catch (error) {
+      console.error('us refill claim failed', error?.code ?? 'unknown');
+      break;
+    }
+  }
+  await Promise.allSettled(refill.map((claim) => dispatchUsCall(db, apiKey, claim, fetchImpl)));
 }

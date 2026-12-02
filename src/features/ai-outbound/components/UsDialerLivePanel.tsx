@@ -17,6 +17,8 @@ export interface DialerMetrics {
     callbacks: number;
     interested: number;
   };
+  interestedLeads: { name: string; phone: string; slot: string }[];
+  avgDurationSecs: number | null;
   paceLast15: number;
   etaMinutes: number | null;
   queue: { ready: number; never: number; total: number; excluded: number };
@@ -205,7 +207,7 @@ export function UsDialerLivePanel({
         </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-2">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <div className="rounded-xl border border-neutral-200 p-3">
           <p className="text-xs text-neutral-500">Ritmo (últimos 15 minutos)</p>
           <p className="text-2xl font-semibold text-plw-ink">
@@ -213,15 +215,28 @@ export function UsDialerLivePanel({
           </p>
         </div>
         <div className="rounded-xl border border-neutral-200 p-3">
-          <p className="text-xs text-neutral-500">Hora estimada para terminar la cola</p>
+          <p className="text-xs text-neutral-500">Duración promedio de hoy</p>
           <p className="text-2xl font-semibold text-plw-ink">
-            {metrics.etaMinutes === null
-              ? '—'
-              : metrics.etaMinutes <= 0
-                ? 'lista para terminar hoy'
-                : `${new Date(Date.now() + metrics.etaMinutes * 60000).toLocaleTimeString('es-CR', { timeZone: 'America/Costa_Rica', hour: '2-digit', minute: '2-digit' })} (${metrics.etaMinutes} min)`}
+            {metrics.avgDurationSecs === null ? '—' : `${Math.round(metrics.avgDurationSecs)} s`}
           </p>
         </div>
+      </div>
+
+      <div className="rounded-xl border border-neutral-200 p-3">
+        <p className="text-xs text-neutral-500">Interesados de hoy (cita acordada con PLW)</p>
+        {metrics.interestedLeads.length === 0 ? (
+          <p className="mt-1 text-sm text-neutral-500">Todavía no hay interesados hoy.</p>
+        ) : (
+          <ul className="mt-2 divide-y divide-neutral-200 text-sm">
+            {metrics.interestedLeads.map((lead) => (
+              <li key={`${lead.name}-${lead.phone}-${lead.slot}`} className="flex flex-wrap items-baseline gap-x-2 py-1.5">
+                <span className="font-medium text-plw-ink">{lead.name}</span>
+                <span className="text-neutral-500">{lead.phone}</span>
+                <span className="ml-auto text-neutral-700">{lead.slot}</span>
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
 
       <div className="flex flex-wrap items-end gap-3 border-t border-neutral-200 pt-4">

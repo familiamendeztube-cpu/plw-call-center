@@ -62,15 +62,16 @@ test('the US first message is empty and the opening is the owner\'s step 1, then
   const prompt = usPrompt();
   // Owner's 9-step flow (2026-12-02): one goal — a 10-minute PLW call — and the greeting
   // answered within 1 second, in the language the person answers in.
+  // Owner speed pass (2026-12-02): the greeting lands the benefit inside the first 8 seconds.
   assert.ok(
-    prompt.includes('1. PRIMER TURNO, dentro de 1 segundo, palabra por palabra: "Hi, good afternoon! How you doing? This is Anna with Professional Latino Workers. You guys do [oficio], right?"')
+    prompt.includes('1. PRIMER TURNO, dentro de 1 segundo, palabra por palabra (el beneficio llega en los primeros 8 segundos): "Hi, good afternoon! This is Anna with Professional Latino Workers. Quick question: when you are on a job and miss a call, who picks it up?"')
   );
   // Owner (2026-12-02): the greeting names the lead's REAL trade — never a default "plomería".
   assert.match(prompt, /REGLA DEL OFICIO/);
   assert.match(prompt, /NUNCA use "plomería" por defecto/);
   assert.match(prompt, /\u00bfQu\u00e9 tipo de servicio ofrecen\?/);
   assert.match(prompt, /What kind of service do you guys offer\?/);
-  assert.match(US_SCRIPT_VERSION, /anna-2026-12-02-us-es2/, 'script version bumped for the trade rule');
+  assert.match(US_SCRIPT_VERSION, /anna-2026-12-02-us-es3/, 'script version bumped for the speed pass');
   assert.match(prompt, /¿Quién le contesta las llamadas después de horario, o cuando está en un trabajo\?/);
   assert.match(prompt, /SU ÚNICO OBJETIVO: agendar una llamada de 10 minutos con alguien de PLW/);
   assert.match(prompt, /Usted NO es una clienta que busca el servicio del negocio/);
@@ -123,7 +124,7 @@ test('the US prompt handles the English menu and the Spanish human without assum
   const prompt = usPrompt();
   assert.match(prompt, /NO asume el idioma de la persona por el menú/);
   assert.match(prompt, /el español es el idioma por defecto/);
-  assert.match(prompt, /siga en inglés de forma natural, sin reiniciar/);
+  assert.match(prompt, /siga en inglés de forma natural|en inglés desde su primera frase, sin reiniciar/);
   // "Aló" or "Bueno" is Spanish: she never asks which language (it lost the first live calls).
   assert.match(prompt, /"Aló", "Bueno", "Hola", "Diga", "¿Sí\?" o cualquier saludo en español: es español/);
   assert.match(prompt, /NUNCA pregunte "¿Habla español o inglés\?"/);
@@ -391,7 +392,7 @@ test('every finished call gets an outcome and keeps how the provider says it end
   assert.equal((await run('in-progress')).outcome, null, 'no guess while the call is still running');
 });
 
-test('a call ElevenLabs never closes frees its line after 15 minutes', async () => {
+test('a call ElevenLabs never closes frees its line after 3 minutes', async () => {
   const run = async (minutesAgo) => {
     const db = fakeDb({
       us_calls: [{ id: 'call-1', conversation_id: 'conv_1', provider_agent_id: 'us_agent', phone: '+13055551234', is_test: false, error: '', finished_at: null,
@@ -405,25 +406,30 @@ test('a call ElevenLabs never closes frees its line after 15 minutes', async () 
     }));
     return db.updates.filter((u) => u.table === 'us_calls').map((u) => u.values);
   };
-  const stuck = await run(16);
+  const stuck = await run(4);
   assert.equal(stuck[0].state, 'failed');
   assert.ok(stuck[0].finished_at);
   assert.equal(stuck[1].outcome, 'NO_ANSWER');
-  assert.equal((await run(5))[0].state, undefined, 'a young call keeps its line');
+  assert.equal((await run(2))[0].state, undefined, 'a young call keeps its line');
 });
 
-test('a voicemail gets PLW’s number once, under 20 seconds, in the greeting’s language', () => {
-  assert.match(US_VOICEMAIL_MESSAGE, /\{\{call_reason\}\}/, 'the lead’s real trade, not a fixed one');
+test('a voicemail gets PLW’s number once, under 15 seconds, in the greeting’s language', () => {
+  // Owner speed pass (2026-12-02): name, PLW, 24/7 bilingual, callback promise — 15 s and hang up.
+  assert.match(US_VOICEMAIL_MESSAGE, /Anna.*Professional Latino Workers/, 'name and company');
+  assert.match(US_VOICEMAIL_MESSAGE, /veinticuatro siete, en inglés y español, y le volvemos a llamar/);
   assert.match(US_VOICEMAIL_MESSAGE, /siete, cinco, cuatro; siete, nueve, nueve; diez, sesenta y cinco/, 'the number, as digits in words');
   assert.equal((US_VOICEMAIL_MESSAGE.match(/siete, cinco, cuatro/g) ?? []).length, 1, 'the number is said once');
-  assert.ok(US_VOICEMAIL_MESSAGE.split(/\s+/).length <= 45, 'under 20 seconds');
+  assert.ok(US_VOICEMAIL_MESSAGE.split(/\s+/).length <= 40, 'under 15 seconds');
   assert.ok(!/presione|Otra vez|marque el 5/i.test(US_VOICEMAIL_MESSAGE), 'no press-5 SMS notice, no repeated number');
   const config = usAgentConfig('Alejandro', ROUTE);
   assert.equal(config.conversation_config.agent.prompt.built_in_tools.voicemail_detection.params.voicemail_message, US_VOICEMAIL_MESSAGE);
   const prompt = usPrompt();
-  assert.match(prompt, /BUZÓN DE VOZ: deje el mensaje EN EL IDIOMA DEL SALUDO del buzón/);
-  assert.match(prompt, /MENOS DE 20 SEGUNDOS, nombra el oficio real del lead/);
-  assert.match(prompt, /nunca pide marcar 5 ni ningún dígito/);
+  assert.match(prompt, /BUZÓN DE VOZ \(velocidad, regla dura\): use la herramienta de buzón/);
+  assert.match(prompt, /MENOS DE 15 SEGUNDOS: su nombre, PLW/);
+  assert.match(prompt, /contestamos sus llamadas 24\/7 en inglés y español, le volvemos a llamar/);
+  assert.match(prompt, /BUZÓN LLENO: si el aviso dice que el buzón está lleno/);
+  assert.match(prompt, /cuelgue de inmediato con end_call/);
+  assert.match(prompt, /Nunca pide marcar 5 ni ningún dígito/);
   assert.doesNotMatch(prompt, /Call us at 754-799-1065\. Again/);
   const live = structuredClone({ ...config, agent_id: 'us_agent' });
   delete live.conversation_config.agent.prompt.built_in_tools.voicemail_detection.params.voicemail_message;
