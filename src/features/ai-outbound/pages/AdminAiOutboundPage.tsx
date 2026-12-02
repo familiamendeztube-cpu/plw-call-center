@@ -48,6 +48,7 @@ export function AdminAiOutboundPage() {
   const [panelMessage, setPanelMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
   const [dailyCap, setDailyCap] = useState('');
   const [maxLines, setMaxLines] = useState('');
+  const [pauseReason, setPauseReason] = useState<string | null>(null);
 
   const reload = () => {
     const supabase = getSupabaseClient();
@@ -57,18 +58,27 @@ export function AdminAiOutboundPage() {
       readAllLeads(),
       supabase.from('us_callbacks').select('id,phone,scheduled_for,timezone,status,fail_reason,lead:us_leads(business_name)').order('scheduled_for', { ascending: true }).limit(20),
       supabase.from('us_sms_messages').select('id,lead_id,to_e164,body,web_url,secretary_url,status,created_at').order('created_at', { ascending: false }).limit(20),
-    ]).then(([runtimeRow, callRows, leadRows, callbackRows, smsRows]) => {
-      setRuntimeError(runtimeRow.error ? 'No se pudo leer el estado del marcador de EE. UU.' : null);
-      const runtimeData = (runtimeRow.data as UsRuntime | null) ?? null;
-      setRuntime(runtimeData);
-      setDailyCap((current) => (current === '' && runtimeData ? String(runtimeData.daily_cap ?? '') : current));
-      setMaxLines((current) => (current === '' && runtimeData ? String(runtimeData.max_lines ?? '') : current));
-      setCalls(callRows.error ? [] : ((callRows.data ?? []) as unknown as UsCall[]));
-      setLeads(leadRows);
-      setCallbacks(callbackRows.error ? [] : ((callbackRows.data ?? []) as unknown as UsCallback[]));
-      setSms(smsRows.error ? [] : ((smsRows.data ?? []) as unknown as UsSmsMessage[]));
-      setLoading(false);
-    });
+      supabase.from('us_dialer_alerts').select('reason,created_at').order('created_at', { ascending: false }).limit(1),
+    ])
+      .then(([runtimeRow, callRows, leadRows, callbackRows, smsRows, alertRows]) => {
+        setRuntimeError(runtimeRow.error ? 'No se pudo leer el estado del marcador de EE. UU.' : null);
+        const runtimeData = (runtimeRow.data as UsRuntime | null) ?? null;
+        setRuntime(runtimeData);
+        setDailyCap((current) => (current === '' && runtimeData ? String(runtimeData.daily_cap ?? '') : current));
+        setMaxLines((current) => (current === '' && runtimeData ? String(runtimeData.max_lines ?? '') : current));
+        setCalls(callRows.error ? [] : ((callRows.data ?? []) as unknown as UsCall[]));
+        setLeads(leadRows);
+        setCallbacks(callbackRows.error ? [] : ((callbackRows.data ?? []) as unknown as UsCallback[]));
+        setSms(smsRows.error ? [] : ((smsRows.data ?? []) as unknown as UsSmsMessage[]));
+        const alert = (alertRows.data ?? [])[0] as { reason?: string } | undefined;
+        setPauseReason(runtimeData?.paused ? (alert?.reason ?? null) : null);
+        setLoading(false);
+      })
+      .catch(() => {
+        // A failed read (session just expired, network drop) must never leave the panel loading.
+        setRuntimeError('No se pudo leer el estado del marcador de EE. UU.');
+        setLoading(false);
+      });
   };
 
   useEffect(() => {
@@ -157,6 +167,7 @@ export function AdminAiOutboundPage() {
         runtime={runtime}
         runtimeError={runtimeError}
         loading={loading}
+        pauseReason={pauseReason}
         calls={calls}
         leads={leads}
         metrics={metrics}

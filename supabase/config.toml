@@ -72,3 +72,7 @@ verify_jwt = false
 [functions.us-sms]
 # US SMS on Telnyx: admin sessions for sends; Ed25519-signed Telnyx webhooks for delivery and replies.
 verify_jwt = false
+
+[functions.telnyx-read-probe]
+# One-off read-only Telnyx probe (OVP + balance); scheduler key only, checked in-handler.
+verify_jwt = false

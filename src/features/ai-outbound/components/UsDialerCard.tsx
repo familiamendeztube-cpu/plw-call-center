@@ -43,6 +43,7 @@ export interface UsRuntime {
 export interface UsCall {
   id: string;
   created_at: string;
+  finished_at: string | null;
   phone: string;
   state: string;
   outcome: string | null;

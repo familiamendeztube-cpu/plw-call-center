@@ -26,6 +26,7 @@ interface Props {
   runtime: UsRuntime | null;
   runtimeError: string | null;
   loading: boolean;
+  pauseReason: string | null;
   calls: UsCall[];
   leads: UsLead[];
   metrics: DialerMetrics;
@@ -64,6 +65,7 @@ export function UsDialerLivePanel({
   runtime,
   runtimeError,
   loading,
+  pauseReason,
   calls,
   leads,
   metrics,
@@ -93,7 +95,12 @@ export function UsDialerLivePanel({
     if (runtimeError) return { tone: 'danger' as const, label: 'ERROR DE LECTURA', reason: 'No se pudo leer el estado del marcador.' };
     if (!runtime || !verified) return { tone: 'neutral' as const, label: 'SIN CONFIGURAR', reason: 'Falta el número o la voz verificada; presione Configurar más abajo.' };
     if (runtime.paused && runtime.stop_requested) return { tone: 'neutral' as const, label: 'DETENIDO', reason: 'Pausa que no se reanuda sola: presione Reanudar para volver a marcar.' };
-    if (runtime.paused) return { tone: 'warning' as const, label: 'EN PAUSA', reason: 'Presione Reanudar para volver a marcar.' };
+    if (runtime.paused)
+      return {
+        tone: 'warning' as const,
+        label: 'EN PAUSA',
+        reason: pauseReason ?? 'Presione Reanudar para volver a marcar.',
+      };
     if (dialed >= cap && cap > 0) return { tone: 'warning' as const, label: 'LÍMITE DIARIO ALCANZADO', reason: `Se marcaron ${dialed} de ${cap} llamadas de hoy.` };
     if (queueReady === 0) return { tone: 'neutral' as const, label: 'SIN LEADS', reason: 'No quedan negocios listos para llamar en este momento.' };
     const now = new Date();
@@ -106,7 +113,7 @@ export function UsDialerLivePanel({
     if (minutesCR < fh * 60 + fm || minutesCR >= th * 60 + tm)
       return { tone: 'neutral' as const, label: 'FUERA DE HORARIO', reason: `Anna llama de ${from} a ${to} en cada zona horaria local; vuelva dentro de esa franja.` };
     return { tone: 'success' as const, label: 'MARCANDO', reason: 'Anna está llamando negocios ahora mismo.' };
-  }, [runtime, runtimeError, loading, verified, dialed, cap, queueReady]);
+  }, [runtime, runtimeError, loading, verified, dialed, cap, queueReady, pauseReason]);
 
   return (
     <section className="flex flex-col gap-5 rounded-2xl border border-neutral-200 bg-white p-6">
@@ -240,12 +247,8 @@ export function UsDialerLivePanel({
           {busy === 'tune' ? 'Guardando…' : 'Guardar'}
         </Button>
         <span className="flex-1" />
-        <Button
-          variant="success"
-          disabled={busy !== null || !verified}
-          onClick={onStart}
-        >
-          {busy === 'start' ? 'Activando…' : runtime?.paused ? 'Iniciar / Reanudar' : 'Marcando…'}
+        <Button variant="success" disabled={busy !== null || (!verified && !runtime?.paused)} onClick={onStart}>
+          {busy === 'start' ? 'Activando…' : runtime?.paused === false ? 'Marcando…' : 'Iniciar / Reanudar'}
         </Button>
         <Button variant="secondary" disabled={busy !== null || runtime?.paused} onClick={onPause}>
           {busy === 'pause' ? 'Pausando…' : 'Pausar'}
