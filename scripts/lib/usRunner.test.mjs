@@ -369,6 +369,27 @@ test('every finished call gets an outcome and keeps how the provider says it end
   assert.equal((await run('in-progress')).outcome, null, 'no guess while the call is still running');
 });
 
+test('a call ElevenLabs never closes frees its line after 15 minutes', async () => {
+  const run = async (minutesAgo) => {
+    const db = fakeDb({
+      us_calls: [{ id: 'call-1', conversation_id: 'conv_1', provider_agent_id: 'us_agent', phone: '+13055551234', is_test: false, error: '', finished_at: null,
+        created_at: new Date(Date.now() - minutesAgo * 60_000).toISOString() }],
+    });
+    await syncUsCalls(db, 'key', async () => agentJson({
+      agent_id: 'us_agent',
+      status: 'initiated',
+      conversation_initiation_client_data: { dynamic_variables: { plw_us_call_id: 'call-1' } },
+      metadata: { call_duration_secs: 0, phone_call: { call_result: 'no_answer' } },
+    }));
+    return db.updates.filter((u) => u.table === 'us_calls').map((u) => u.values);
+  };
+  const stuck = await run(16);
+  assert.equal(stuck[0].state, 'failed');
+  assert.ok(stuck[0].finished_at);
+  assert.equal(stuck[1].outcome, 'NO_ANSWER');
+  assert.equal((await run(5))[0].state, undefined, 'a young call keeps its line');
+});
+
 test('a voicemail gets PLW’s number: Spanish by the tool, English said by Anna on an English greeting', () => {
   assert.match(US_VOICEMAIL_MESSAGE, /\{\{call_reason\}\}/);
   assert.match(US_VOICEMAIL_MESSAGE, /siete, cinco, cuatro; siete, nueve, nueve; diez, sesenta y cinco[\s\S]*Otra vez: siete, cinco, cuatro/, 'number twice, as digits in words');

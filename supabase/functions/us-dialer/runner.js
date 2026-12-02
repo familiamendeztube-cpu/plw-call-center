@@ -171,6 +171,12 @@ export async function syncUsCalls(db, apiKey, fetchImpl = fetch) {
         if (['done', 'failed'].includes(data.status)) {
           update.state = data.status === 'done' ? 'completed' : 'failed';
           update.finished_at = call.finished_at || now;
+        } else if (!call.finished_at && Date.now() - Date.parse(call.created_at) > STUCK_GIVE_UP_MS) {
+          // Calls end by 10 min (max_duration_seconds 600), but ElevenLabs sometimes never closes a
+          // no-answer call (seen 12-02): it would hold one of the lines forever.
+          update.state = 'failed';
+          update.finished_at = now;
+          update.error = 'ElevenLabs no cerró la llamada en 15 minutos; se liberó la línea.';
         }
         await checked(db.from('us_calls').update(update).eq('id', call.id));
         // Calls run 08:00-16:00 business time, so the Pacific date is the same day on every US coast.
