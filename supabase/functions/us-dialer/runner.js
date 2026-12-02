@@ -14,6 +14,7 @@ import {
   usEndedReason,
   usFallbackOutcome,
   isLineRefusal,
+  usRefusalKind,
 } from './provider.js';
 import { US_SCRIPT_VERSION, PLW_US_ADDRESS } from './usScript.js';
 
@@ -21,8 +22,46 @@ const OUTBOUND_TIMEOUT_S = 45;
 // Owner speed pass (2026-12-02): 38 lines died stuck for 15 min; max_duration is now 360 s, so
 // three minutes is already generous. Freeing the line sooner keeps all 10 lines busy.
 const STUCK_GIVE_UP_MS = 3 * 60_000;
+// A 403 channel limit is NOT a pause (owner 2026-12-02): the runner waits this long and retries
+// with fewer lines, per Telnyx's own retry guidance.
+const CHANNEL_BACKOFF_S = 30;
 
 export const isPaused = (runtime) => runtime.paused === true;
+
+/**
+ * How many lines may claim a call right now: the dialer's own max_lines, minus the calls
+ * Telnyx still has open even if the DB called them finished, and never above the profile's
+ * concurrent_call_limit. Unknown numbers never reduce the budget below max_lines.
+ */
+export function lineBudget(runtime, budget) {
+  const max = Math.max(1, runtime?.max_lines ?? 1);
+  if (!budget) return max;
+  const open = Number.isFinite(budget.openCalls) ? budget.openCalls : 0;
+  const ceiling = Math.min(max, budget.profileLimit ?? max);
+  return Math.max(0, ceiling - open);
+}
+
+export async function telnyxLineBudget(fetchImpl = fetch, apiKey = globalThis.Deno?.env?.get('TELNYX_API_KEY') ?? '') {
+  if (!apiKey) return null;
+  const auth = { Authorization: `Bearer ${apiKey}` };
+  const get = async (url) => {
+    try {
+      const res = await fetchImpl(url, { headers: auth, signal: AbortSignal.timeout(12000) });
+      return res.ok ? await res.json().catch(() => null) : null;
+    } catch {
+      return null;
+    }
+  };
+  const profiles = await get('https://api.telnyx.com/v2/outbound_voice_profiles?page_size=50');
+  const list = Array.isArray(profiles?.data) ? profiles.data : [];
+  const limits = list
+    .map((p) => Number(p?.concurrent_call_limit))
+    .filter((n) => Number.isFinite(n) && n > 0);
+  const profileLimit = limits.length ? Math.min(...limits) : null;
+  const active = await get('https://api.telnyx.com/v2/calls?filter[status]=active&page_size=100');
+  const openCalls = Number.isFinite(Number(active?.data?.length)) ? active.data.length : null;
+  return profileLimit === null && openCalls === null ? null : { profileLimit, openCalls };
+}
 
 async function checked(query) {
   const { data, error } = await query;
@@ -125,12 +164,18 @@ export async function dispatchUsCall(db, apiKey, claim, fetchImpl = fetch) {
       .eq('id', call.id)
       .eq('state', 'reserved')
   );
-  if (rejected)
-    await recordUsResult(
-      db,
-      { ...call, error: `El proveedor rechazó la llamada${reason}.` },
-      isLineRefusal(reason)
-    );
+  if (rejected) {
+    await recordUsResult(db, { ...call, error: `El proveedor rechazó la llamada${reason}.` }, reason);
+    // 404/604 = the number does not exist anywhere: mark the lead so no later day redials it
+    // (owner 2026-12-02; today's batch is already backfilled by migration).
+    if (/SIP (404|604)/.test(reason) && call.lead_id)
+      await checked(
+        db
+          .from('us_leads')
+          .update({ excluded_reason: 'Telnyx 404/604: número inexistente', updated_at: new Date().toISOString() })
+          .eq('id', call.lead_id)
+      );
+  }
 }
 
 export async function syncUsCalls(db, apiKey, fetchImpl = fetch) {
@@ -291,13 +336,24 @@ const setRuntime = (db, values) => checked(db.from('us_dialer_runtime').update(v
 
 async function recordUsResult(db, call, dispatchError) {
   if (call.is_test) return;
-  const refused = dispatchError !== undefined ? dispatchError : isLineRefusal(call.error);
+  // The refusal KIND decides: 'daily' counts the streak (pause at 2), 'channel' only asks for
+  // a 30 s backoff, anything else is the lead's own line and resets the streak.
+  const kind = dispatchError !== undefined ? usRefusalKind(dispatchError) : usRefusalKind(call.error);
   // Counted in SQL under the row lock: 5 calls dispatched together report at the same moment.
-  const { data: pausedNow, error: countError } = await db.rpc('record_us_line_result', { p_refused: refused });
-  if (countError) console.error('us line result not saved', countError.code);
-  if (pausedNow === true) {
+  const { data: outcome, error: countError } = await db.rpc('record_us_line_result', { p_refusal: kind });
+  if (countError) {
+    console.error('us line result not saved', countError.code);
+    return;
+  }
+  if (outcome === 'wait')
+    await setRuntime(db, { channel_backoff_until: new Date(Date.now() + CHANNEL_BACKOFF_S * 1000).toISOString() });
+  if (outcome === 'paused') {
+    const why =
+      kind === 'daily'
+        ? 'Pausa automática: dos llamadas seguidas fueron rechazadas por el límite diario del perfil de salida de Telnyx ("Daily OB profile limit") o por falta de créditos. La campaña quedó pausada; revise el límite o los créditos antes de Iniciar.'
+        : 'Pausa automática: dos llamadas seguidas fueron rechazadas antes de sonar (Telnyx SIP 403 o ElevenLabs sin créditos). La campaña quedó pausada; revise la línea y los créditos antes de Iniciar.';
     const { error } = await db.from('us_dialer_alerts').insert({
-      reason: 'Pausa automática: dos llamadas seguidas fueron rechazadas antes de sonar (Telnyx SIP 403 o ElevenLabs sin créditos). La campaña quedó pausada; revise la línea y los créditos antes de Iniciar.',
+      reason: why,
       evidence: {
         calls: [
           { phone: call.phone, business: call.lead?.business_name ?? null, call_id: call.id, at: new Date().toISOString(), error: call.error ?? String(dispatchError) },
@@ -338,10 +394,18 @@ export async function runUsTick(db, apiKey, fetchImpl = fetch) {
   }
   if (runtime.last_error) await setRuntime(db, { last_error: '' });
   if ((runtime.consecutive_403 ?? 0) >= 2) return;
-  // Up to max_lines calls at once; claim_us_call enforces the limit under its lock and returns
+  // 403 channel limit: wait 30 s and retry with fewer lines — never a pause (owner 2026-12-02).
+  if (runtime.channel_backoff_until && Date.parse(runtime.channel_backoff_until) > Date.now()) return;
+  // Telnyx's real ceilings, read-only: profile concurrent_call_limit and calls still open at
+  // Telnyx (the DB can mark a line free while the provider has not closed it). On a read
+  // failure the dialer keeps its own max_lines.
+  const budget = await telnyxLineBudget(fetchImpl).catch(() => null);
+  const lines = lineBudget(runtime, budget);
+  if (lines <= 0) return;
+  // Up to `lines` calls at once; claim_us_call enforces the limit under its lock and returns
   // nothing once the lines are full.
   const claims = [];
-  for (let i = 0; i < Math.max(1, runtime.max_lines ?? 1); i++) {
+  for (let i = 0; i < lines; i++) {
     try {
       const claim = await checked(db.rpc('claim_us_call'));
       if (claim) claims.push(claim);
@@ -355,7 +419,7 @@ export async function runUsTick(db, apiKey, fetchImpl = fetch) {
   // until the next one (~4 calls/min with 10 lines). A second claim pass right after the sync
   // refills the lines the moment a call finishes; claim_us_call still caps at max_lines.
   const refill = [];
-  for (let i = 0; i < Math.max(1, runtime.max_lines ?? 1); i++) {
+  for (let i = 0; i < lines; i++) {
     try {
       const claim = await checked(db.rpc('claim_us_call'));
       if (claim) refill.push(claim);

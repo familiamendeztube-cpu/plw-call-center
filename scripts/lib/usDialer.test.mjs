@@ -77,8 +77,9 @@ test('the US claim follows each business clock, skips do-not-call and never redi
     await lead(tx, campaign, 4, '+13055550104', 'America/New_York');
     await tx.query("INSERT INTO ai_outbound_do_not_call(phone,reason) VALUES('+13055550103','Pidió no llamar')");
 
-    // 08:30 New York, 05:30 Los Angeles: only the New York lead that did not opt out.
-    assert.equal((await claimAt(tx, '2026-12-01T13:30:00Z')).lead.id, id(504));
+    // 09:30 New York, 06:30 Los Angeles (hours are now 9-17 local): only the New York lead
+    // that did not opt out.
+    assert.equal((await claimAt(tx, '2026-12-01T14:30:00Z')).lead.id, id(504));
 
     // A callback agreed with that business is Alejandro's follow-up: Anna never calls it again.
     const call = (await tx.query('SELECT id FROM us_calls WHERE lead_id=$1', [id(504)])).rows[0].id;
@@ -138,16 +139,22 @@ test('a lead with no conversation gets one more try on a later day; fresh leads 
     await earlier(2, 'completed', null, monday);
     await earlier(3, 'completed', 'NOT_INTERESTED', monday);
     await earlier(4, 'failed', null, monday, 'dial failed with 404 Not Found (SIP 404)');
+    // dispatchUsCall marks the lead the moment the provider answers 404/604.
+    await tx.query("UPDATE us_leads SET excluded_reason='Telnyx 404/604: número inexistente' WHERE id=$1", [id(504)]);
     await earlier(5, 'failed', null, '2026-11-27T15:00:00Z');
     await earlier(5, 'completed', 'VOICEMAIL', monday);
-    // Lead 7 went to voicemail this morning (Tuesday 08:30 New York): not again today.
-    await earlier(7, 'completed', 'VOICEMAIL', '2026-12-01T13:30:00Z');
+    // Lead 7 went to voicemail this morning (Tuesday 09:30 New York): not again today.
+    await earlier(7, 'completed', 'VOICEMAIL', '2026-12-01T14:30:00Z');
 
-    const tuesday = (minute) => `2026-12-01T15:0${minute}:00Z`; // 10:0x in New York
+    const tuesday = (minute) => `2026-12-01T15:1${minute}:00Z`; // 10:1x in New York
     assert.equal((await claimAt(tx, tuesday(0))).lead.id, id(506), 'a fresh lead goes first');
     assert.equal((await claimAt(tx, tuesday(1))).lead.id, id(501), 'voicemail: one more try');
     assert.equal((await claimAt(tx, tuesday(2))).lead.id, id(502), 'hung up before any reply: one more try');
     assert.equal(await claimAt(tx, tuesday(3)), null, 'a real no, a dead number, two tries and today: final');
+    // The dead number (lead 4) is excluded at the source now: the runner marks it when the
+    // provider rejects with 404/604, so no later day ever redials it.
+    const dead = (await tx.query('SELECT excluded_reason FROM us_leads WHERE id=$1', [id(504)])).rows[0];
+    assert.equal(dead.excluded_reason, 'Telnyx 404/604: número inexistente');
   }));
 
 test('nothing is claimed without the US number', async () =>
@@ -439,23 +446,38 @@ test('a business Anna called that calls back: agents see it ringing, the one who
     assert.equal(await claimAt(tx, '2026-12-01T15:00:00Z'), null);
   }));
 
-test('line refusals pause the campaign on the second one, once, and a call that rang resets the count', () =>
+test('line refusals pause the campaign on the second DAILY one, once, and a call that rang resets the count', () =>
   fixture(async (tx) => {
     await tx.exec(READY);
     await as(tx); // the runner (service role)
-    const refused = async (hit) =>
-      (await tx.query('SELECT record_us_line_result($1) AS paused_now', [hit])).rows[0].paused_now;
-    // A batch of 5 dispatched together, all refused (12-01): only the second pauses and alerts.
+    const refused = async (kind) =>
+      (await tx.query('SELECT record_us_line_result($1) AS outcome', [kind])).rows[0].outcome;
+    // A batch of 5 dispatched together, all refused by the daily profile limit (12-02): only
+    // the second pauses and alerts.
     const results = [];
-    for (let i = 0; i < 5; i++) results.push(await refused(true));
-    assert.deepEqual(results, [false, true, false, false, false]);
+    for (let i = 0; i < 5; i++) results.push(await refused('daily'));
+    assert.deepEqual(results, ['ok', 'paused', 'ok', 'ok', 'ok']);
     let runtime = (await tx.query('SELECT paused, consecutive_403 FROM us_dialer_runtime')).rows[0];
     assert.deepEqual(runtime, { paused: true, consecutive_403: 5 });
     // A call that rang resets the count; the pause stays until Iniciar.
-    assert.equal(await refused(false), false);
+    assert.equal(await refused(''), 'ok');
     runtime = (await tx.query('SELECT paused, consecutive_403 FROM us_dialer_runtime')).rows[0];
     assert.deepEqual(runtime, { paused: true, consecutive_403: 0 });
     // Only the runner may count.
     await as(tx, ADMIN);
-    await denied(tx, 'SELECT record_us_line_result(true)', [], /permission denied/);
+    await denied(tx, "SELECT record_us_line_result('daily')", [], /permission denied/);
+  }));
+
+// Owner 2026-12-02: a 403 CHANNEL limit never pauses — it asks for a 30 s backoff instead.
+test('a channel-limit 403 never counts and never pauses; it returns wait', () =>
+  fixture(async (tx) => {
+    await tx.exec(READY);
+    await as(tx);
+    const refused = async (kind) =>
+      (await tx.query('SELECT record_us_line_result($1) AS outcome', [kind])).rows[0].outcome;
+    for (let i = 0; i < 5; i++) assert.equal(await refused('channel'), 'wait');
+    const runtime = (await tx.query('SELECT paused, consecutive_403 FROM us_dialer_runtime')).rows[0];
+    assert.deepEqual(runtime, { paused: false, consecutive_403: 0 }, 'channel refusals never touch the streak');
+    // An unknown line error resets the streak without pausing or waiting.
+    assert.equal(await refused(''), 'ok');
   }));

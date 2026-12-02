@@ -166,12 +166,25 @@ export function looksLikeUsWithCountryCode(input) {
 }
 
 // Our side refused the call, not the business: Telnyx SIP 403 (account frozen, channel limit) or
-// ElevenLabs closing with "agent not available" (no credits, 12-01). Two in a row pause the campaign.
+// ElevenLabs closing with "agent not available" (no credits, 12-01). Two daily refusals in a row
+// pause the campaign; a channel refusal never does (owner 2026-12-02).
 export function isLineRefusal(message) {
   return (
     typeof message === 'string' &&
     /SIP 403|403 Forbidden|AI agent you are trying to reach is not available/i.test(message)
   );
+}
+
+// Which side refused us: 'channel' = every Telnyx line is busy (403 "channel limit exceeded",
+// D2/D3) — the runner waits 30 s and retries with fewer lines, never a pause; 'daily' = the
+// outbound profile hit its daily limit (D7) or ElevenLabs ran out of credits — two in a row
+// pause the campaign and the alert names the cause. Anything else is the lead's own line.
+export function usRefusalKind(message) {
+  const text = String(message ?? '');
+  if (/channel limit/i.test(text)) return 'channel';
+  if (/SIP 403|403 Forbidden|Daily OB profile limit|AI agent you are trying to reach is not available/i.test(text))
+    return 'daily';
+  return '';
 }
 
 export function providerReason(result, timeoutSeconds) {

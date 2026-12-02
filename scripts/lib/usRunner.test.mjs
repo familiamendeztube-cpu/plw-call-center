@@ -3,10 +3,12 @@ import assert from 'node:assert/strict';
 import {
   dispatchUsCall,
   isPaused,
+  lineBudget,
   runUsTick,
   syncUsCalls,
+  telnyxLineBudget,
 } from '../../supabase/functions/us-dialer/runner.js';
-import { businessNow, usAgentConfig, usAsrKeywords, usBusinessType, usCallReason, usCallResults, usEndDetails, usFallbackOutcome, usConfigFailures, normalizeUsPhone, looksLikeUsWithCountryCode, findPhoneNumberId } from '../../supabase/functions/us-dialer/provider.js';
+import { businessNow, usAgentConfig, usAsrKeywords, usBusinessType, usCallReason, usCallResults, usEndDetails, usFallbackOutcome, usConfigFailures, normalizeUsPhone, looksLikeUsWithCountryCode, findPhoneNumberId, usRefusalKind } from '../../supabase/functions/us-dialer/provider.js';
 import {
   US_SCRIPT_VERSION,
   US_FIRST_MESSAGE,
@@ -228,16 +230,81 @@ test('ElevenLabs out of credits pauses the campaign like a Telnyx 403; a dead nu
     message:
       'waiting for conversation_initiation_metadata: failed to get reader: received close frame: status = StatusCode(3000) and reason = "The AI agent you are trying to reach is not available."',
   };
-  // The count itself is SQL (record_us_line_result, tested in usDialer.test.mjs).
+  // The count itself is SQL (record_us_line_result, tested in usDialer.test.mjs); the runner
+  // classifies the refusal text: 'daily' counts the streak, 'channel' only waits, '' is the lead.
   const dial = async (body) => {
     const db = fakeDb({ us_dialer_runtime: RUNTIME });
     await dispatchUsCall(db, 'key', { call: { id: 'c', is_test: false, phone: '+13055551234' }, lead: {} }, async () => ({
       ok: true, status: 200, json: async () => body,
     }));
-    return db.rpcs.filter((r) => r.name === 'record_us_line_result').map((r) => r.args.p_refused);
+    return db.rpcs.filter((r) => r.name === 'record_us_line_result').map((r) => r.args.p_refusal);
   };
-  assert.deepEqual(await dial(noCredits), [true]);
-  assert.deepEqual(await dial({ success: false, message: 'dial failed with 404 Not Found (SIP 404)' }), [false]);
+  assert.deepEqual(await dial(noCredits), ['daily']);
+  assert.deepEqual(await dial({ success: false, message: 'dial failed with 404 Not Found (SIP 404)' }), ['']);
+});
+
+// Owner 2026-12-02: the 22:17 pause was a CHANNEL 403 (D3), not money. Channels wait 30 s and
+// retry with fewer lines; only the daily profile limit (D7) or credits pause, and the alert
+// names the cause.
+test('403 refusals are classified: channel waits, daily pauses, lead rejections neither', () => {
+  assert.equal(usRefusalKind('dial failed with 403 Connection channel limit exceeded D3 (SIP 403)'), 'channel');
+  assert.equal(usRefusalKind('dial failed with 403 OB profile channel limit exceeded D2 (SIP 403)'), 'channel');
+  assert.equal(usRefusalKind('dial failed with 403 Daily OB profile limit exceeded D7 (SIP 403)'), 'daily');
+  assert.equal(usRefusalKind('403 Forbidden'), 'daily');
+  assert.equal(usRefusalKind('The AI agent you are trying to reach is not available.'), 'daily');
+  assert.equal(usRefusalKind('dial failed with 603 Network Blocked (SIP 603)'), '');
+  assert.equal(usRefusalKind('dial failed with 404 Not Found (SIP 404)'), '');
+  assert.equal(usRefusalKind(''), '');
+  assert.equal(usRefusalKind(null), '');
+});
+
+// The runner never opens more lines than Telnyx allows, counting calls still open there even
+// when the DB already closed them; on a failed read the own max_lines wins.
+test('the line budget respects the Telnyx channel limit and its open calls', () => {
+  const runtime = { max_lines: 10 };
+  assert.equal(lineBudget(runtime, null), 10, 'no probe data: the dialer keeps its lines');
+  assert.equal(lineBudget(runtime, { profileLimit: null, openCalls: 3 }), 7, 'calls open at Telnyx count');
+  assert.equal(lineBudget(runtime, { profileLimit: 8, openCalls: 0 }), 8, 'the profile cap wins');
+  assert.equal(lineBudget(runtime, { profileLimit: 8, openCalls: 9 }), 0, 'nothing free: no claim');
+  assert.equal(lineBudget({ max_lines: 5 }, { profileLimit: 20, openCalls: 2 }), 3, 'never above max_lines, open calls count');
+});
+
+test('the Telnyx probe is read-only: profile limits plus calls open right now', async () => {
+  const sent = [];
+  const fetchImpl = async (url, init) => {
+    sent.push({ url, auth: init.headers.Authorization });
+    if (String(url).includes('outbound_voice_profiles'))
+      return { ok: true, json: async () => ({ data: [{ concurrent_call_limit: 10 }, { concurrent_call_limit: null }] }) };
+    return { ok: true, json: async () => ({ data: [{}, {}, {}] }) };
+  };
+  assert.deepEqual(await telnyxLineBudget(fetchImpl, 'tk'), { profileLimit: 10, openCalls: 3 });
+  assert.match(sent[0].url, /outbound_voice_profiles/);
+  assert.match(sent[1].url, /filter\[status\]=active/);
+  assert.ok(sent.every((s) => s.auth === 'Bearer tk'), 'read-only with the account key');
+  assert.equal(await telnyxLineBudget(fetchImpl, ''), null, 'no key: no probe, the dialer keeps max_lines');
+  const failing = async () => {
+    throw new Error('down');
+  };
+  assert.equal(await telnyxLineBudget(failing, 'tk'), null, 'a failed probe never blocks the dialer');
+});
+
+// The tick claims nothing while the channel backoff is running (wait 30 s, retry with fewer lines).
+test('a channel-limit backoff pauses claiming for 30 seconds without pausing the campaign', async () => {
+  const healthy = usAgentConfig('Alejandro', ROUTE);
+  healthy.agent_id = 'us_agent';
+  const db = fakeDb({
+    us_dialer_runtime: { ...RUNTIME, channel_backoff_until: new Date(Date.now() + 20_000).toISOString() },
+    us_calls: [],
+  });
+  await runUsTick(db, 'key', async () => agentJson(healthy));
+  assert.equal(db.rpcs.filter((r) => r.name === 'claim_us_call').length, 0, 'no claims during the backoff');
+  assert.ok(!db.updates.some((u) => u.values.paused === true), 'the campaign itself never pauses');
+  const laterDb = fakeDb({
+    us_dialer_runtime: { ...RUNTIME, channel_backoff_until: new Date(Date.now() - 5_000).toISOString() },
+    us_calls: [],
+  });
+  await runUsTick(laterDb, 'key', async () => agentJson(healthy));
+  assert.ok(laterDb.rpcs.some((r) => r.name === 'claim_us_call'), 'claiming resumes after the backoff');
 });
 
 test('Anna hears the business clock, never UTC or the office clock', () => {

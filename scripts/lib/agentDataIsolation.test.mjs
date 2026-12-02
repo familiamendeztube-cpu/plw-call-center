@@ -170,6 +170,7 @@ const BROWSER_CALLABLE_FUNCTIONS = [
   'upsert_prospect_site_draft',
   'us_classify_lead_rows',
   'us_sms_consent',
+  'us_blocked_rate_1h',
   'us_prepare_sample',
   'control_us_dialer',
   'tune_us_dialer',

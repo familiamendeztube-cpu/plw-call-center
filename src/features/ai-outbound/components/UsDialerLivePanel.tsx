@@ -32,6 +32,8 @@ interface Props {
   calls: UsCall[];
   leads: UsLead[];
   metrics: DialerMetrics;
+  /** Non-null only when SIP 603 "Network Blocked" passed 10% of the last hour (spam flag). */
+  blockedRate: { blocked?: number; rate?: number } | null;
   busy: string | null;
   dailyCap: string;
   maxLines: string;
@@ -71,6 +73,7 @@ export function UsDialerLivePanel({
   calls,
   leads,
   metrics,
+  blockedRate,
   busy,
   dailyCap,
   maxLines,
@@ -126,6 +129,12 @@ export function UsDialerLivePanel({
         </Badge>
       </header>
       <p className="text-sm text-neutral-600">{state.reason}</p>
+      {blockedRate && (
+        <p role="alert" className="rounded-xl border border-warning-300 bg-warning-50 p-3 text-sm text-warning-900">
+          Alerta de spam posible: {blockedRate.blocked ?? 0} llamadas bloqueadas por la red (603 Network Blocked),
+          el {blockedRate.rate ?? 0}% de la última hora. Conviene bajar el ritmo o revisar la marca del número.
+        </p>
+      )}
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <div className="rounded-xl border border-neutral-200 p-3">

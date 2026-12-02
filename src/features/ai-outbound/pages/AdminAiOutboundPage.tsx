@@ -58,6 +58,7 @@ export function AdminAiOutboundPage() {
   const [dailyCap, setDailyCap] = useState('');
   const [maxLines, setMaxLines] = useState('');
   const [pauseReason, setPauseReason] = useState<string | null>(null);
+  const [blockedRate, setBlockedRate] = useState<{ blocked?: number; rate?: number } | null>(null);
 
   const reload = () => {
     const supabase = getSupabaseClient();
@@ -68,8 +69,9 @@ export function AdminAiOutboundPage() {
       supabase.from('us_callbacks').select('id,phone,scheduled_for,timezone,status,fail_reason,lead:us_leads(business_name)').order('scheduled_for', { ascending: true }).limit(20),
       supabase.from('us_sms_messages').select('id,lead_id,to_e164,body,web_url,secretary_url,status,created_at').order('created_at', { ascending: false }).limit(20),
       supabase.from('us_dialer_alerts').select('reason,created_at').order('created_at', { ascending: false }).limit(1),
+      supabase.rpc('us_blocked_rate_1h'),
     ])
-      .then(([runtimeRow, callRows, leadRows, callbackRows, smsRows, alertRows]) => {
+      .then(([runtimeRow, callRows, leadRows, callbackRows, smsRows, alertRows, blockedRow]) => {
         // Surface the real database error (e.g. a missing grant) instead of a generic text:
         // the owner sees the actual cause while the parts that did load still render.
         const firstError = [runtimeRow, callRows, callbackRows, smsRows, alertRows].find(
@@ -86,6 +88,9 @@ export function AdminAiOutboundPage() {
         setSms(smsRows.error ? [] : ((smsRows.data ?? []) as unknown as UsSmsMessage[]));
         const alert = (alertRows.data ?? [])[0] as { reason?: string } | undefined;
         setPauseReason(runtimeData?.paused ? (alert?.reason ?? null) : null);
+        // Possible spam flag: SIP 603 "Network Blocked" above 10% in the last hour (owner).
+        const blocked = blockedRow.data as { blocked?: number; rate?: number } | null;
+        setBlockedRate(typeof blocked?.rate === 'number' ? blocked : null);
         setLoading(false);
       })
       .catch(() => {
@@ -204,6 +209,7 @@ export function AdminAiOutboundPage() {
         calls={calls}
         leads={leads}
         metrics={metrics}
+        blockedRate={blockedRate && (blockedRate.rate ?? 0) > 10 ? blockedRate : null}
         busy={busy}
         dailyCap={dailyCap}
         maxLines={maxLines}
