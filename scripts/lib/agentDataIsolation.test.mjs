@@ -170,6 +170,7 @@ const BROWSER_CALLABLE_FUNCTIONS = [
   'us_sms_consent',
   'us_prepare_sample',
   'control_us_dialer',
+  'tune_us_dialer',
   'reserve_us_test',
   'resolve_us_callback',
   'reschedule_us_callback',

@@ -52,17 +52,39 @@ export async function importUsLeads(
   campaignId: string,
   rows: { raw_phone: string; business_name: string; contact_name: string; business_type: string; consent_ref: string }[]
 ): Promise<number> {
-  const { data, error } = await getSupabaseClient().from('us_leads').insert(
-    rows.map((row) => ({ ...row, campaign_id: campaignId }))
-  ).select('id');
-  if (error) throw new Error('No se pudieron importar los contactos de EE. UU.');
-  return data?.length ?? 0;
+  // Batched: a 10,000-row import is too large for one statement.
+  const supabase = getSupabaseClient();
+  const CHUNK = 500;
+  let inserted = 0;
+  for (let from = 0; from < rows.length; from += CHUNK) {
+    const chunk = rows.slice(from, from + CHUNK).map((row) => ({ ...row, campaign_id: campaignId }));
+    const { data, error } = await supabase.from('us_leads').insert(chunk).select('id');
+    if (error) throw new Error('No se pudieron importar los contactos de EE. UU.');
+    inserted += data?.length ?? 0;
+  }
+  return inserted;
 }
 
 export async function reclassifyUsLeads(campaignId: string): Promise<number> {
   const { data, error } = await getSupabaseClient().rpc('us_classify_lead_rows', { p_campaign_id: campaignId });
   if (error) throw new Error('No se pudo clasificar la lista.');
   return Number((data as { classified?: number })?.classified ?? 0);
+}
+
+/** Counted server-side (head requests) so a 10,000-row import gets a real summary. */
+export async function countUsLeadOutcomes(campaignId: string): Promise<{ dup: number; invalid: number }> {
+  const supabase = getSupabaseClient();
+  const countOf = async (dest: string) => {
+    const { count, error } = await supabase
+      .from('us_leads')
+      .select('id', { count: 'exact', head: true })
+      .eq('campaign_id', campaignId)
+      .eq('dest', dest);
+    if (error) return 0;
+    return count ?? 0;
+  };
+  const [dup, invalid] = await Promise.all([countOf('dup'), countOf('invalid')]);
+  return { dup, invalid };
 }
 
 export async function addUsToDnc(leadId: string): Promise<void> {

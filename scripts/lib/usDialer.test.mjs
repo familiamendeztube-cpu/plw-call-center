@@ -97,11 +97,11 @@ test('the US claim follows each business clock, skips do-not-call and never redi
     assert.equal(await claimAt(tx, '2026-12-05T17:00:00Z'), null);
   }));
 
-test('Anna runs up to max_lines calls at once (5 live), and no more', async () =>
+test('Anna runs up to max_lines calls at once (10 live), and no more', async () =>
   fixture(async (tx, campaign) => {
     await tx.exec(READY);
-    assert.equal((await tx.query('SELECT max_lines FROM us_dialer_runtime')).rows[0].max_lines, 5);
-    for (let n = 1; n <= 7; n++) await lead(tx, campaign, n, `+1305555010${n}`, 'America/New_York');
+    assert.equal((await tx.query('SELECT max_lines FROM us_dialer_runtime')).rows[0].max_lines, 10);
+    for (let n = 1; n <= 12; n++) await lead(tx, campaign, n, `+1305555${String(1000 + n).slice(-4)}`, 'America/New_York');
     const at = '2026-12-01T17:00:00Z';
     await tx.query(
       "UPDATE staff_presence SET availability='active',operational=NULL,last_heartbeat_at=$1 WHERE staff_id='agent-2'",
@@ -109,9 +109,9 @@ test('Anna runs up to max_lines calls at once (5 live), and no more', async () =
     );
     await as(tx);
     const claimed = [];
-    for (let i = 0; i < 7; i++) claimed.push((await tx.query('SELECT claim_us_call($1) AS c', [at])).rows[0].c);
-    assert.equal(claimed.filter(Boolean).length, 5, 'five calls in progress');
-    assert.equal(new Set(claimed.filter(Boolean).map((c) => c.call.phone)).size, 5, 'five different businesses');
+    for (let i = 0; i < 12; i++) claimed.push((await tx.query('SELECT claim_us_call($1) AS c', [at])).rows[0].c);
+    assert.equal(claimed.filter(Boolean).length, 10, 'ten calls in progress');
+    assert.equal(new Set(claimed.filter(Boolean).map((c) => c.call.phone)).size, 10, 'ten different businesses');
     await tx.exec('RESET ROLE');
     await tx.query("UPDATE us_calls SET state='completed', finished_at=$1 WHERE id=$2", [at, claimed[0].call.id]);
     await as(tx);

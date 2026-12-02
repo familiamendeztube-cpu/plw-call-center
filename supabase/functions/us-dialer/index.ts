@@ -74,12 +74,23 @@ Deno.serve(async (req) => {
     if (input.action === 'configure') return await configureUs(db, apiKey, input.callerNumber);
 
     if (input.action === 'control') {
-      if (!['start', 'pause'].includes(input.state))
+      if (!['start', 'pause', 'stop'].includes(input.state))
         return json({ error: 'Acción no válida.' }, 400);
+      // stop = pause that never auto-resumes (a scheduler heartbeat must not clear it).
       const { error } = await userDb.rpc('control_us_dialer', { p_action: input.state });
       if (error)
         return json({ error: error.message || 'No se pudo cambiar el estado. Revise el latido del servidor.' }, 409);
       return json({ ok: true });
+    }
+
+    if (input.action === 'tune') {
+      const cap = Number(input.dailyCap);
+      const lines = Number(input.maxLines);
+      if (!Number.isInteger(cap) || !Number.isInteger(lines))
+        return json({ error: 'Límites no válidos: escriba números enteros.' }, 400);
+      const { data, error } = await userDb.rpc('tune_us_dialer', { p_daily_cap: cap, p_max_lines: lines });
+      if (error) return json({ error: error.message || 'No se pudieron guardar los límites.' }, 409);
+      return json({ ok: true, ...data });
     }
 
     if (input.action === 'test') {

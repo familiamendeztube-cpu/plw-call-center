@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { getSupabaseClient } from '@/integrations/supabase/client';
+import { postStaffFunction, readStaffFunctionError } from '@/integrations/supabase/callStaffFunction';
 import {
   UsDialerCard,
   type UsCall,
@@ -9,6 +10,30 @@ import {
   type UsRuntime,
   type UsSmsMessage,
 } from '@/features/ai-outbound/components/UsDialerCard';
+import {
+  UsDialerLivePanel,
+  type DialerMetrics,
+} from '@/features/ai-outbound/components/UsDialerLivePanel';
+
+const PAGE_SIZE = 1000;
+
+async function readAllLeads(): Promise<UsLead[]> {
+  const supabase = getSupabaseClient();
+  const all: UsLead[] = [];
+  // Paginated so a 10,000-row import shows complete counts, never a 500-row cut.
+  for (let from = 0; from < 20000; from += PAGE_SIZE) {
+    const { data, error } = await supabase
+      .from('us_leads')
+      .select('id,raw_phone,phone_e164,dest,contact_name,business_name,business_type,timezone,consent_ref,sms_mobile,sms_consent,excluded_reason,last_call_at,created_at')
+      .order('created_at', { ascending: true })
+      .range(from, from + PAGE_SIZE - 1);
+    if (error) return all;
+    const rows = (data ?? []) as unknown as UsLead[];
+    all.push(...rows);
+    if (rows.length < PAGE_SIZE) break;
+  }
+  return all;
+}
 
 /** The AI dialer calls the US only (owner, 2026-11-26); Costa Rica is inbound-only. */
 export function AdminAiOutboundPage() {
@@ -18,20 +43,27 @@ export function AdminAiOutboundPage() {
   const [leads, setLeads] = useState<UsLead[]>([]);
   const [callbacks, setCallbacks] = useState<UsCallback[]>([]);
   const [sms, setSms] = useState<UsSmsMessage[]>([]);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [panelMessage, setPanelMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
+  const [dailyCap, setDailyCap] = useState('');
+  const [maxLines, setMaxLines] = useState('');
 
   const reload = () => {
     const supabase = getSupabaseClient();
     void Promise.all([
-      supabase.from('us_dialer_runtime').select('scheduler_ready,paused,last_tick_at,last_error,provider_agent_id,config_verified_at,transfer_uri,caller_e164,dialed_today,daily_cap,max_lines,allowed_from,allowed_to').eq('id', 1).maybeSingle(),
-      supabase.from('us_calls').select('id,created_at,phone,state,outcome,summary,error,is_test,lead:us_leads(business_name)').order('created_at', { ascending: false }).limit(10),
-      supabase.from('us_leads').select('id,raw_phone,phone_e164,dest,contact_name,business_name,business_type,timezone,consent_ref,sms_mobile,sms_consent,excluded_reason,last_call_at,created_at').order('created_at', { ascending: true }).limit(500),
+      supabase.from('us_dialer_runtime').select('scheduler_ready,paused,last_tick_at,last_error,provider_agent_id,config_verified_at,transfer_uri,caller_e164,dialed_today,daily_cap,max_lines,allowed_from,allowed_to,stop_requested').eq('id', 1).maybeSingle(),
+      supabase.from('us_calls').select('id,created_at,finished_at,phone,state,outcome,summary,error,is_test,lead:us_leads(business_name)').order('created_at', { ascending: false }).limit(500),
+      readAllLeads(),
       supabase.from('us_callbacks').select('id,phone,scheduled_for,timezone,status,fail_reason,lead:us_leads(business_name)').order('scheduled_for', { ascending: true }).limit(20),
       supabase.from('us_sms_messages').select('id,lead_id,to_e164,body,web_url,secretary_url,status,created_at').order('created_at', { ascending: false }).limit(20),
     ]).then(([runtimeRow, callRows, leadRows, callbackRows, smsRows]) => {
       setRuntimeError(runtimeRow.error ? 'No se pudo leer el estado del marcador de EE. UU.' : null);
-      setRuntime((runtimeRow.data as UsRuntime | null) ?? null);
+      const runtimeData = (runtimeRow.data as UsRuntime | null) ?? null;
+      setRuntime(runtimeData);
+      setDailyCap((current) => (current === '' && runtimeData ? String(runtimeData.daily_cap ?? '') : current));
+      setMaxLines((current) => (current === '' && runtimeData ? String(runtimeData.max_lines ?? '') : current));
       setCalls(callRows.error ? [] : ((callRows.data ?? []) as unknown as UsCall[]));
-      setLeads(leadRows.error ? [] : ((leadRows.data ?? []) as unknown as UsLead[]));
+      setLeads(leadRows);
       setCallbacks(callbackRows.error ? [] : ((callbackRows.data ?? []) as unknown as UsCallback[]));
       setSms(smsRows.error ? [] : ((smsRows.data ?? []) as unknown as UsSmsMessage[]));
     });
@@ -39,9 +71,72 @@ export function AdminAiOutboundPage() {
 
   useEffect(() => {
     reload();
-    const timer = setInterval(reload, 30000);
+    const timer = setInterval(reload, 7000);
     return () => clearInterval(timer);
   }, []);
+
+  // All numbers on the panel come from the database, never from the card's own bookkeeping.
+  const metrics = useMemo<DialerMetrics>(() => {
+    const now = Date.now();
+    const todayStart = new Date();
+    todayStart.setHours(0, 0, 0, 0);
+    const startedCalls = calls.filter(
+      (call) => !call.is_test && new Date(call.created_at).getTime() >= todayStart.getTime()
+    );
+    // Active = still open on the wire, counted from history; there is no counter column.
+    const activeCalls = calls.filter((call) => !call.is_test && ['reserved', 'started', 'uncertain'].includes(call.state)).length;
+    const outcomes = {
+      human: startedCalls.filter((call) => call.outcome === 'INTERESTED_FOLLOW_UP' || call.outcome === 'APPOINTMENT_CONFIRMED' || call.outcome === 'CALLBACK_REQUESTED' || call.outcome === 'DEMO_SCHEDULED' || call.outcome === 'EMAIL_INFO_REQUESTED' || call.outcome === 'DECISION_MAKER_UNAVAILABLE').length,
+      voicemail: startedCalls.filter((call) => call.outcome === 'VOICEMAIL').length,
+      ivr: startedCalls.filter((call) => call.outcome === 'IVR_NO_HUMAN').length,
+      noAnswer: startedCalls.filter((call) => call.outcome === 'NO_ANSWER' || call.outcome === 'HUNG_UP' || call.outcome === 'WRONG_NUMBER').length,
+      failed: startedCalls.filter((call) => call.outcome === 'TECHNICAL_FAILURE' || call.state === 'failed').length,
+      blocked: startedCalls.filter((call) => (call.error ?? '').includes('603')).length,
+      callbacks: callbacks.filter((callback) => callback.status === 'pending').length,
+      interested: startedCalls.filter((call) => call.outcome === 'INTERESTED_FOLLOW_UP' || call.outcome === 'APPOINTMENT_CONFIRMED' || call.outcome === 'DEMO_SCHEDULED').length,
+    };
+    const last15 = calls.filter((call) => now - new Date(call.created_at).getTime() <= 15 * 60000).length;
+    const ready = leads.filter((lead) => lead.dest === 'us').length;
+    const pacePerMin = last15 / 15;
+    const remaining = Math.max(0, (runtime?.daily_cap ?? 0) - (runtime?.dialed_today ?? 0));
+    const etaMinutes = ready > 0 && pacePerMin > 0.01 ? Math.ceil(ready / pacePerMin) : ready > 0 ? null : 0;
+    return {
+      activeCalls,
+      todayOutcomes: outcomes,
+      paceLast15: Math.round(pacePerMin * 10) / 10,
+      etaMinutes,
+      queue: {
+        ready,
+        never: leads.filter((lead) => lead.dest === 'us' && !lead.last_call_at).length,
+        total: leads.length,
+        excluded: leads.filter((lead) => lead.dest !== 'us').length,
+      },
+    };
+  }, [calls, leads, callbacks, runtime]);
+
+  const run = async (payload: Record<string, unknown>, busyKey: string, okText: string) => {
+    setBusy(busyKey);
+    setPanelMessage(null);
+    try {
+      const response = await postStaffFunction('us-dialer', payload);
+      if (!response.ok) {
+        const error = await readStaffFunctionError(response);
+        setPanelMessage({ kind: 'error', text: error.message });
+        return;
+      }
+      setPanelMessage({ kind: 'ok', text: okText });
+      reload();
+    } catch (error) {
+      setPanelMessage({ kind: 'error', text: error instanceof Error ? error.message : 'Error inesperado.' });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const confirmRun = (question: string, payload: Record<string, unknown>, busyKey: string, okText: string) => {
+    if (!window.confirm(question)) return;
+    void run({ action: 'control', ...payload }, busyKey, okText);
+  };
 
   return (
     <div className="flex flex-col gap-6 p-4 sm:p-6 lg:p-8">
@@ -49,6 +144,35 @@ export function AdminAiOutboundPage() {
         title="Marcador IA"
         description="Anna llama a negocios de EE. UU. con la línea de EE. UU. Costa Rica solo recibe llamadas."
       />
+      <UsDialerLivePanel
+        runtime={runtime}
+        runtimeError={runtimeError}
+        calls={calls}
+        leads={leads}
+        metrics={metrics}
+        busy={busy}
+        dailyCap={dailyCap}
+        maxLines={maxLines}
+        onDailyCapChange={setDailyCap}
+        onMaxLinesChange={setMaxLines}
+        onSaveLimits={() => {
+          const cap = Number(dailyCap);
+          const lines = Number(maxLines);
+          if (!Number.isInteger(cap) || cap < 1 || cap > 10000 || !Number.isInteger(lines) || lines < 1 || lines > 10) {
+            setPanelMessage({ kind: 'error', text: 'Límites no válidos: tope diario 1–10000, líneas 1–10.' });
+            return;
+          }
+          void run({ action: 'tune', dailyCap: cap, maxLines: lines }, 'tune', 'Límites guardados.');
+        }}
+        onStart={() => confirmRun('¿Iniciar o reanudar el marcador de Anna?', { state: 'start' }, 'start', 'Marcador activo.')}
+        onPause={() => confirmRun('¿Pausar el marcador? Podrá reanudarlo con Iniciar.', { state: 'pause' }, 'pause', 'Pausado.')}
+        onStop={() => confirmRun('¿Detener el marcador? Queda en pausa sin reanudarse solo.', { state: 'stop' }, 'stop', 'Detenido: en pausa sin reanudación automática.')}
+      />
+      {panelMessage && (
+        <p role="alert" className={`text-sm ${panelMessage.kind === 'ok' ? 'text-success-700' : 'text-danger-700'}`}>
+          {panelMessage.text}
+        </p>
+      )}
       <UsDialerCard
         runtime={runtime}
         runtimeError={runtimeError}

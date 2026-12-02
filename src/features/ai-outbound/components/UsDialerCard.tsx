@@ -10,6 +10,7 @@ import { getSupabaseClient } from '@/integrations/supabase/client';
 import { buildPreviewUrl } from '@/features/site-draft/models/siteDraft';
 import {
   addUsToDnc,
+  countUsLeadOutcomes,
   getUsCampaign,
   importUsLeads,
   prepareUsSample,
@@ -36,6 +37,7 @@ export interface UsRuntime {
   max_lines: number;
   allowed_from: string;
   allowed_to: string;
+  stop_requested: boolean;
 }
 
 export interface UsCall {
@@ -163,8 +165,8 @@ export function UsDialerCard({ runtime, runtimeError, calls, leads, callbacks, s
         setMessage({ kind: 'error', text: 'No hay filas con teléfono en la lista.' });
         return;
       }
-      if (draft.length > 500) {
-        setMessage({ kind: 'error', text: 'La lista pasa de 500 filas; divídala en dos importaciones.' });
+      if (draft.length > 10000) {
+        setMessage({ kind: 'error', text: 'La lista pasa de 10 000 filas; divídala en dos importaciones.' });
         return;
       }
       const campaign = await getUsCampaign();
@@ -174,9 +176,10 @@ export function UsDialerCard({ runtime, runtimeError, calls, leads, callbacks, s
       }
       const inserted = await importUsLeads(campaign.id, draft);
       const classified = await reclassifyUsLeads(campaign.id);
+      const after = await countUsLeadOutcomes(campaign.id);
       setMessage({
         kind: 'ok',
-        text: `Registradas ${inserted} filas nuevas; clasificación actualizada (${classified} revisadas). Revise la tabla: Costa Rica, inválidos y repetidos quedan visibles fuera de cola.`,
+        text: `Importación terminada: ${inserted} nuevos, ${after.dup} repetidos, ${after.invalid} inválidos (${classified} filas revisadas). Revise la tabla: Costa Rica, inválidos y repetidos quedan visibles fuera de cola.`,
       });
       setPastedCsv('');
       setImported(true);
@@ -318,7 +321,7 @@ export function UsDialerCard({ runtime, runtimeError, calls, leads, callbacks, s
             Anna llama de lunes a viernes, {runtime?.allowed_from ?? '08:00'}–{runtime?.allowed_to ?? '16:00'} hora local de
             cada negocio (zona horaria propia, con horario de verano). Máximo {runtime?.daily_cap ?? 100} llamadas por día,
             hasta {runtime?.max_lines ?? 1} a la vez. Sin transferencias en vivo: si hay interés, Anna agenda una llamada del
-            equipo de PLW dentro de las próximas 24 horas. Número de EE. UU.: {runtime?.caller_e164 ?? 'pendiente: escríbalo y presione Configurar'}.
+            equipo de PLW dentro de los próximos 45 días. Número de EE. UU.: {runtime?.caller_e164 ?? 'pendiente: escríbalo y presione Configurar'}.
           </p>
         </div>
         <Badge tone={status === 'Marcando' ? 'success' : status === 'Pausado' ? 'warning' : 'neutral'}>
@@ -584,7 +587,7 @@ export function UsDialerCard({ runtime, runtimeError, calls, leads, callbacks, s
 
       <div className="border-t border-neutral-200 pt-5">
         <label className="block text-sm font-medium text-neutral-700" htmlFor="us-csv">
-          Lista de leads EE. UU. (CSV, hasta 500 por importación; columnas: teléfono, negocio, contacto, tipo, referencia de inscripción)
+          Lista de leads EE. UU. (CSV, hasta 10 000 por importación; columnas: teléfono, negocio, contacto, tipo, referencia de inscripción)
         </label>
         <input
           id="us-csv"
