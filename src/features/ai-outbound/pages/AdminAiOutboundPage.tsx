@@ -61,7 +61,12 @@ export function AdminAiOutboundPage() {
       supabase.from('us_dialer_alerts').select('reason,created_at').order('created_at', { ascending: false }).limit(1),
     ])
       .then(([runtimeRow, callRows, leadRows, callbackRows, smsRows, alertRows]) => {
-        setRuntimeError(runtimeRow.error ? 'No se pudo leer el estado del marcador de EE. UU.' : null);
+        // Surface the real database error (e.g. a missing grant) instead of a generic text:
+        // the owner sees the actual cause while the parts that did load still render.
+        const firstError = [runtimeRow, callRows, callbackRows, smsRows, alertRows].find(
+          (row) => row.error
+        )?.error;
+        setRuntimeError(firstError ? `No se pudo leer el estado del marcador: ${firstError.message}` : null);
         const runtimeData = (runtimeRow.data as UsRuntime | null) ?? null;
         setRuntime(runtimeData);
         setDailyCap((current) => (current === '' && runtimeData ? String(runtimeData.daily_cap ?? '') : current));

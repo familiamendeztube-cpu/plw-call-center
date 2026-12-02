@@ -58,6 +58,8 @@ const US_DIALER_TABLES = [
   'us_campaigns',
   'us_dialer_alerts',
   'us_dialer_runtime',
+  // SMS sent to US customers; admin read only (the dialer panel shows them).
+  'us_sms_messages',
   'us_leads',
 ];
 const SHARED_TABLES = ['sales_materials', 'settings'];
