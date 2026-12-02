@@ -54,7 +54,7 @@ export function AdminAiOutboundPage() {
     const supabase = getSupabaseClient();
     void Promise.all([
       supabase.from('us_dialer_runtime').select('scheduler_ready,paused,last_tick_at,last_error,provider_agent_id,config_verified_at,transfer_uri,caller_e164,dialed_today,daily_cap,max_lines,allowed_from,allowed_to,stop_requested').eq('id', 1).maybeSingle(),
-      supabase.from('us_calls').select('id,created_at,finished_at,phone,state,outcome,summary,error,is_test,lead:us_leads(business_name)').order('created_at', { ascending: false }).limit(500),
+      supabase.from('us_calls').select('id,created_at,finished_at,phone,state,outcome,summary,error,is_test,conversation_id,lead:us_leads(business_name)').order('created_at', { ascending: false }).limit(500),
       readAllLeads(),
       supabase.from('us_callbacks').select('id,phone,scheduled_for,timezone,status,fail_reason,lead:us_leads(business_name)').order('scheduled_for', { ascending: true }).limit(20),
       supabase.from('us_sms_messages').select('id,lead_id,to_e164,body,web_url,secretary_url,status,created_at').order('created_at', { ascending: false }).limit(20),

@@ -31,8 +31,8 @@ export async function setAiCallStatus(requestId: string, status: AiCallStatus): 
   if (error) throw new Error('No se pudo cambiar el estado.');
 }
 
-/** A customer's AI request, or one of Anna's dental calls. */
-export type CallAudioTarget = { requestId: string } | { dentalCallId: string };
+/** A customer's AI request, one of Anna's dental calls, or one of Anna's US dialer calls. */
+export type CallAudioTarget = { requestId: string } | { dentalCallId: string } | { usCallId: string };
 
 /** The call recording, fetched through the server so the ElevenLabs key never reaches the browser. */
 export async function loadAiCallAudio(target: CallAudioTarget): Promise<Blob> {

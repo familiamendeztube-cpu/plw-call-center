@@ -47,21 +47,24 @@ Deno.serve(async (req) => {
   if (!authorization.startsWith('Bearer ')) return json({ error: 'Sesión no válida.' }, 401);
   const token = authorization.slice(7);
   const body = await req.json().catch(() => null);
-  // A customer's AI request, one of Anna's dental calls, or an admin download request.
+  // A customer's AI request, one of Anna's dental calls, one of Anna's US dialer calls,
+  // or an admin download request.
   const dental = typeof body?.dentalCallId === 'string';
-  const adminExport = body?.adminExport === true && dental;
-  const id = dental ? body.dentalCallId : typeof body?.requestId === 'string' ? body.requestId : '';
+  const usCall = typeof body?.usCallId === 'string';
+  const adminExport = body?.adminExport === true && (dental || usCall);
+  const id = dental ? body.dentalCallId : usCall ? body.usCallId : typeof body?.requestId === 'string' ? body.requestId : '';
   if (!UUID.test(id)) return json({ error: 'Solicitud no válida.' }, 400);
 
   // The caller's own session: row-level security returns the call only to the customer's
   // agent (or, for a dental call, the agent who owns it) or an administrator, and rejects
-  // revoked sessions.
+  // revoked sessions. US dialer calls are admin-only, enforced by the same row-level rules.
   const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_ANON_KEY')!, {
     global: { headers: { Authorization: authorization } },
     auth: { persistSession: false, autoRefreshToken: false },
   });
+  const table = dental ? 'dental_calls' : usCall ? 'us_calls' : 'ai_call_requests';
   const { data, error } = await db
-    .from(dental ? 'dental_calls' : 'ai_call_requests')
+    .from(table)
     .select('conversation_id')
     .eq('id', id)
     .maybeSingle();

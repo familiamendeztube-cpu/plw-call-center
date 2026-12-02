@@ -7,6 +7,7 @@ import { isRecord, postStaffFunction, readStaffFunctionError } from '@/integrati
 import { parseCsvText } from '@/features/ai-outbound/models/outboundLead';
 import { readLeadFile } from '@/features/ai-outbound/models/leadFile';
 import { getSupabaseClient } from '@/integrations/supabase/client';
+import { UsCallDetail } from '@/features/ai-outbound/components/UsCallDetail';
 import { buildPreviewUrl } from '@/features/site-draft/models/siteDraft';
 import {
   addUsToDnc,
@@ -50,6 +51,7 @@ export interface UsCall {
   summary: string;
   error: string;
   is_test: boolean;
+  conversation_id: string | null;
   lead: { business_name: string } | null;
 }
 
@@ -414,6 +416,7 @@ export function UsDialerCard({ runtime, runtimeError, calls, leads, callbacks, s
                 {call.summary || call.error ? (
                   <p className="line-clamp-2 text-neutral-600">{call.summary || call.error}</p>
                 ) : null}
+                <UsCallDetail call={call} />
               </li>
             ))}
           </ul>
