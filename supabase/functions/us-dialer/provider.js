@@ -22,6 +22,70 @@ const LEAD_SITES = { 'elclasificado.com': 'en El Clasificado', 'usdirectory.com'
  * (us_leads.consent_ref_note starts with the site: "elclasificado.com · Los Angeles, CA").
  * Never empty: ElevenLabs needs every variable the prompt names.
  */
+// Anna's greeting and voicemail name the lead's REAL trade (owner, 2026-12-02): the lead's
+// business_type wins; otherwise it is guessed from the business name; empty means Anna asks
+// "¿Qué tipo de servicio ofrecen?" instead of guessing (never a default "plomería").
+const TRADES = [
+  ['plomer', 'plomería'],
+  ['handyman', 'handyman'],
+  ['rootor', 'reparación de techos'],
+  ['roof', 'reparación de techos'],
+  ['techos', 'reparación de techos'],
+  ['electr', 'electricidad'],
+  ['air cond', 'aire acondicionado'],
+  ['hvac', 'clima'],
+  ['ac repair', 'aire acondicionado'],
+  ['heating', 'calefacción'],
+  ['landscap', 'jardinería'],
+  ['lawn', 'jardinería'],
+  ['jardin', 'jardinería'],
+  ['gardening', 'jardinería'],
+  ['pintur', 'pintura'],
+  ['paint', 'pintura'],
+  ['clean', 'limpieza'],
+  ['limp', 'limpieza'],
+  ['maid', 'limpieza'],
+  ['construc', 'construcción'],
+  ['remodel', 'remodelación'],
+  ['reparac', 'reparaciones'],
+  ['repair', 'reparaciones'],
+  ['lock', 'cerrajería'],
+  ['garage', 'puertas de garaje'],
+  ['moving', 'mudanzas'],
+  ['mudan', 'mudanzas'],
+  ['tree', 'poda de árboles'],
+  ['pest', 'control de plagas'],
+  ['plaga', 'control de plagas'],
+  ['fumig', 'fumigación'],
+  ['tile', 'azulejos'],
+  ['drywall', 'drywall'],
+  ['floor', 'pisos'],
+  ['piso', 'pisos'],
+  ['glass', 'vidrios'],
+  ['auto', 'taller automotriz'],
+  ['mecan', 'taller automotriz'],
+  ['taller', 'taller automotriz'],
+  ['llanter', 'llantas'],
+  ['tire', 'llantas'],
+  ['tow', 'grúas'],
+  ['grua', 'grúas'],
+  ['carpinter', 'carpintería'],
+  ['carpentr', 'carpintería'],
+  ['herrer', 'herrería'],
+  ['soldad', 'soldadura'],
+  ['weld', 'soldadura'],
+  ['pool', 'piscinas'],
+  ['piscina', 'piscinas'],
+  ['albañil', 'albañilería'],
+];
+export function usBusinessType(businessType, businessName = '') {
+  const declared = String(businessType ?? '').trim();
+  if (declared && declared.toLowerCase() !== 'servicios') return declared;
+  const name = String(businessName ?? '').toLowerCase();
+  for (const [needle, trade] of TRADES) if (name.includes(needle)) return trade;
+  return '';
+}
+
 export function usCallReason(note, businessType) {
   const site = LEAD_SITES[String(note ?? '').split('·')[0].trim().toLowerCase()];
   const type = String(businessType ?? '').trim().toLowerCase();

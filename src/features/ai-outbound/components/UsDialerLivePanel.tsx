@@ -1,5 +1,4 @@
 import { useMemo } from 'react';
-import { APP_TIME_ZONE } from '@/app/dates';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { TextField } from '@/components/ui/TextField';
@@ -26,6 +25,7 @@ export interface DialerMetrics {
 interface Props {
   runtime: UsRuntime | null;
   runtimeError: string | null;
+  loading: boolean;
   calls: UsCall[];
   leads: UsLead[];
   metrics: DialerMetrics;
@@ -51,7 +51,7 @@ const RESULT_LABELS: Record<string, string> = {
 };
 
 const usTime = (iso: string) =>
-  new Date(iso).toLocaleString('es-CR', { timeZone: APP_TIME_ZONE, dateStyle: 'short', timeStyle: 'short' });
+  new Date(iso).toLocaleString('es-CR', { timeZone: 'America/Costa_Rica', dateStyle: 'short', timeStyle: 'short' });
 
 const durationOf = (call: UsCall) => {
   const start = new Date(call.created_at).getTime();
@@ -63,6 +63,7 @@ const durationOf = (call: UsCall) => {
 export function UsDialerLivePanel({
   runtime,
   runtimeError,
+  loading,
   calls,
   leads,
   metrics,
@@ -88,6 +89,7 @@ export function UsDialerLivePanel({
   const queueExcluded = metrics.queue.excluded;
 
   const state = useMemo(() => {
+    if (loading) return { tone: 'neutral' as const, label: 'CARGANDO…', reason: 'Leyendo el estado del marcador.' };
     if (runtimeError) return { tone: 'danger' as const, label: 'ERROR DE LECTURA', reason: 'No se pudo leer el estado del marcador.' };
     if (!runtime || !verified) return { tone: 'neutral' as const, label: 'SIN CONFIGURAR', reason: 'Falta el número o la voz verificada; presione Configurar más abajo.' };
     if (runtime.paused && runtime.stop_requested) return { tone: 'neutral' as const, label: 'DETENIDO', reason: 'Pausa que no se reanuda sola: presione Reanudar para volver a marcar.' };
@@ -95,16 +97,16 @@ export function UsDialerLivePanel({
     if (dialed >= cap && cap > 0) return { tone: 'warning' as const, label: 'LÍMITE DIARIO ALCANZADO', reason: `Se marcaron ${dialed} de ${cap} llamadas de hoy.` };
     if (queueReady === 0) return { tone: 'neutral' as const, label: 'SIN LEADS', reason: 'No quedan negocios listos para llamar en este momento.' };
     const now = new Date();
-    const la = new Date(now.toLocaleString('en-US', { timeZone: 'America/Los_Angeles' }));
+    const cr = new Date(now.toLocaleString('en-US', { timeZone: 'America/Costa_Rica' }));
     const from = runtime.allowed_from ?? '08:00';
     const to = runtime.allowed_to ?? '16:00';
-    const minutesLA = la.getHours() * 60 + la.getMinutes();
+    const minutesCR = cr.getHours() * 60 + cr.getMinutes();
     const [fh, fm] = from.split(':').map(Number);
     const [th, tm] = to.split(':').map(Number);
-    if (minutesLA < fh * 60 + fm || minutesLA >= th * 60 + tm)
+    if (minutesCR < fh * 60 + fm || minutesCR >= th * 60 + tm)
       return { tone: 'neutral' as const, label: 'FUERA DE HORARIO', reason: `Anna llama de ${from} a ${to} en cada zona horaria local; vuelva dentro de esa franja.` };
     return { tone: 'success' as const, label: 'MARCANDO', reason: 'Anna está llamando negocios ahora mismo.' };
-  }, [runtime, runtimeError, verified, dialed, cap, queueReady]);
+  }, [runtime, runtimeError, loading, verified, dialed, cap, queueReady]);
 
   return (
     <section className="flex flex-col gap-5 rounded-2xl border border-neutral-200 bg-white p-6">
@@ -210,7 +212,7 @@ export function UsDialerLivePanel({
               ? '—'
               : metrics.etaMinutes <= 0
                 ? 'lista para terminar hoy'
-                : `${new Date(Date.now() + metrics.etaMinutes * 60000).toLocaleTimeString('es-CR', { timeZone: APP_TIME_ZONE, hour: '2-digit', minute: '2-digit' })} (${metrics.etaMinutes} min)`}
+                : `${new Date(Date.now() + metrics.etaMinutes * 60000).toLocaleTimeString('es-CR', { timeZone: 'America/Costa_Rica', hour: '2-digit', minute: '2-digit' })} (${metrics.etaMinutes} min)`}
           </p>
         </div>
       </div>

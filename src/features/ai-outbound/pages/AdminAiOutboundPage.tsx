@@ -44,6 +44,7 @@ export function AdminAiOutboundPage() {
   const [callbacks, setCallbacks] = useState<UsCallback[]>([]);
   const [sms, setSms] = useState<UsSmsMessage[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
   const [panelMessage, setPanelMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
   const [dailyCap, setDailyCap] = useState('');
   const [maxLines, setMaxLines] = useState('');
@@ -66,6 +67,7 @@ export function AdminAiOutboundPage() {
       setLeads(leadRows);
       setCallbacks(callbackRows.error ? [] : ((callbackRows.data ?? []) as unknown as UsCallback[]));
       setSms(smsRows.error ? [] : ((smsRows.data ?? []) as unknown as UsSmsMessage[]));
+      setLoading(false);
     });
   };
 
@@ -85,8 +87,15 @@ export function AdminAiOutboundPage() {
     );
     // Active = still open on the wire, counted from history; there is no counter column.
     const activeCalls = calls.filter((call) => !call.is_test && ['reserved', 'started', 'uncertain'].includes(call.state)).length;
+    // «Humano en vivo detectado»: any call where a person actually spoke (owner, 2026-12-02),
+    // not just the interested ones: a hang-up, a “no”, an opt-out or a receptionist all spoke.
+    const HUMAN_OUTCOMES = [
+      'INTERESTED_FOLLOW_UP', 'APPOINTMENT_CONFIRMED', 'CALLBACK_REQUESTED', 'DEMO_SCHEDULED',
+      'EMAIL_INFO_REQUESTED', 'DECISION_MAKER_UNAVAILABLE', 'RECEPTIONIST_CONTACT',
+      'NOT_INTERESTED', 'DO_NOT_CALL', 'WRONG_NUMBER', 'HUNG_UP',
+    ];
     const outcomes = {
-      human: startedCalls.filter((call) => call.outcome === 'INTERESTED_FOLLOW_UP' || call.outcome === 'APPOINTMENT_CONFIRMED' || call.outcome === 'CALLBACK_REQUESTED' || call.outcome === 'DEMO_SCHEDULED' || call.outcome === 'EMAIL_INFO_REQUESTED' || call.outcome === 'DECISION_MAKER_UNAVAILABLE').length,
+      human: startedCalls.filter((call) => HUMAN_OUTCOMES.includes(call.outcome ?? '')).length,
       voicemail: startedCalls.filter((call) => call.outcome === 'VOICEMAIL').length,
       ivr: startedCalls.filter((call) => call.outcome === 'IVR_NO_HUMAN').length,
       noAnswer: startedCalls.filter((call) => call.outcome === 'NO_ANSWER' || call.outcome === 'HUNG_UP' || call.outcome === 'WRONG_NUMBER').length,
@@ -147,6 +156,7 @@ export function AdminAiOutboundPage() {
       <UsDialerLivePanel
         runtime={runtime}
         runtimeError={runtimeError}
+        loading={loading}
         calls={calls}
         leads={leads}
         metrics={metrics}

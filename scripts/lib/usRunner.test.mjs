@@ -6,7 +6,7 @@ import {
   runUsTick,
   syncUsCalls,
 } from '../../supabase/functions/us-dialer/runner.js';
-import { businessNow, usAgentConfig, usAsrKeywords, usCallReason, usCallResults, usEndDetails, usFallbackOutcome, usConfigFailures, normalizeUsPhone, looksLikeUsWithCountryCode, findPhoneNumberId } from '../../supabase/functions/us-dialer/provider.js';
+import { businessNow, usAgentConfig, usAsrKeywords, usBusinessType, usCallReason, usCallResults, usEndDetails, usFallbackOutcome, usConfigFailures, normalizeUsPhone, looksLikeUsWithCountryCode, findPhoneNumberId } from '../../supabase/functions/us-dialer/provider.js';
 import {
   US_SCRIPT_VERSION,
   US_FIRST_MESSAGE,
@@ -65,6 +65,12 @@ test('the US first message is empty and the opening is the owner\'s step 1, then
   assert.ok(
     prompt.includes('1. PRIMER TURNO, dentro de 1 segundo, palabra por palabra: "Hi, good afternoon! How you doing? This is Anna with Professional Latino Workers. You guys do [oficio], right?"')
   );
+  // Owner (2026-12-02): the greeting names the lead's REAL trade — never a default "plomería".
+  assert.match(prompt, /REGLA DEL OFICIO/);
+  assert.match(prompt, /NUNCA use "plomería" por defecto/);
+  assert.match(prompt, /\u00bfQu\u00e9 tipo de servicio ofrecen\?/);
+  assert.match(prompt, /What kind of service do you guys offer\?/);
+  assert.match(US_SCRIPT_VERSION, /anna-2026-12-02-us-es2/, 'script version bumped for the trade rule');
   assert.match(prompt, /¿Quién le contesta las llamadas después de horario, o cuando está en un trabajo\?/);
   assert.match(prompt, /SU ÚNICO OBJETIVO: agendar una llamada de 10 minutos con alguien de PLW/);
   assert.match(prompt, /Usted NO es una clienta que busca el servicio del negocio/);
@@ -78,8 +84,20 @@ test('the US first message is empty and the opening is the owner\'s step 1, then
   assert.match(prompt, /ESTADOS UNIDOS/);
 });
 
-test('Anna’s reason to call comes from where the lead was found, and is never empty', () => {
-  assert.equal(usCallReason('elclasificado.com · Los Angeles, CA', 'Plomería'), 'vi su anuncio de plomería en El Clasificado');
+// Owner (2026-12-02): the greeting and voicemail use the lead's real trade. business_type wins;
+// otherwise it is guessed from the business name; unknown stays empty (Anna asks, never guesses).
+test('the dialer sends Anna the lead’s real trade, guessed from the name when missing', () => {
+  assert.equal(usBusinessType('Handyman', 'Jorge Services'), 'Handyman');
+  assert.equal(usBusinessType('', 'Jorge Handyman Services'), 'handyman');
+  assert.equal(usBusinessType('', 'ABC Roofing LLC'), 'reparación de techos');
+  assert.equal(usBusinessType('', 'Rudy’s Painting'), 'pintura');
+  assert.equal(usBusinessType('', 'Clean Pro Services'), 'limpieza');
+  assert.equal(usBusinessType('', 'Miami Construction Group'), 'construcción');
+  assert.equal(usBusinessType('servicios', 'Sin pista'), '', 'generic type + no clue: Anna asks, nothing invented');
+  assert.equal(usBusinessType('', ''), '');
+});
+
+test('Anna’s reason to call comes from where the lead was found, and is never empty', () => {  assert.equal(usCallReason('elclasificado.com · Los Angeles, CA', 'Plomería'), 'vi su anuncio de plomería en El Clasificado');
   assert.equal(usCallReason('elclasificado.com · Miami, FL · anuncio: Handyman', 'Handyman'), 'vi su anuncio de handyman en El Clasificado');
   assert.equal(usCallReason('usdirectory.com · Dallas, TX', 'Plomería'), 'vi su negocio de plomería en un directorio de negocios en internet');
   assert.equal(usCallReason('elclasificado.com', ''), 'vi su anuncio en El Clasificado');
