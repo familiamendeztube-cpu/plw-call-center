@@ -498,6 +498,10 @@ for (const [name, cutOff] of [
     'an agent whose session expired',
     `UPDATE auth.sessions SET not_after = now() - interval '1 hour' WHERE user_id = '${AGENT_1.userId}'`,
   ],
+  [
+    'an agent idle beyond the 12-hour window',
+    `UPDATE auth.sessions SET updated_at = now() - interval '13 hours' WHERE user_id = '${AGENT_1.userId}'`,
+  ],
 ]) {
   test(`${name} stops seeing their clients at once`, async () => {
     await db.transaction(async (tx) => {
