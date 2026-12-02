@@ -1,7 +1,8 @@
 // US campaign ElevenLabs agent config. Copies the verified tourism agent shape (no shared
 // imports between edge functions) with the bilingual US prompt, US timezone. Since 2026-11-27
 // there is NO transfer_to_number on the US agent: the only next step after interest is a
-// PLW callback agreed inside 24 hours, so no live-agent availability is ever needed.
+// 10-minute PLW call, agreed on any future day up to 45 days out (owner, 2026-12-02), so no
+// live-agent availability is ever needed.
 import {
   US_FIRST_MESSAGE,
   US_VOICE_MODEL,
@@ -177,7 +178,7 @@ const DETAIL_FIELDS = {
   plw_language: detail("Language the conversation settled on: 'es' for Spanish, 'en' for English, empty if unclear."),
   plw_callback_date: {
     type: 'string',
-    description: 'Callback day as YYYY-MM-DD, only if the person confirmed that exact day for an authorized business callback. Anna repeats the weekday, day and month when confirming: use that day and month. Empty if only suggested or unknown.',
+    description: 'Callback day as YYYY-MM-DD, only if the person confirmed that exact day for an authorized business callback, any future day up to 45 days out. Anna repeats the weekday, day and month when confirming: use that day and month. Empty if only suggested or unknown.',
   },
   plw_callback_clock: {
     type: 'string',
@@ -196,7 +197,7 @@ const OUTCOME_FIELD = {
       'INTERESTED_FOLLOW_UP, EMAIL_INFO_REQUESTED, CALLBACK_REQUESTED, RECEPTIONIST_CONTACT, ' +
       'DECISION_MAKER_UNAVAILABLE, NOT_INTERESTED, DO_NOT_CALL, WRONG_NUMBER, NO_ANSWER, ' +
       'VOICEMAIL, IVR_NO_HUMAN, TECHNICAL_FAILURE. Use CALLBACK_REQUESTED only when a PLW callback ' +
-      'inside the next 24 hours was explicitly agreed by the person. Use DEMO_SCHEDULED only when the person confirmed ' +
+      'on a confirmed future day (up to 45 days out) was explicitly agreed by the person. Use DEMO_SCHEDULED only when the person confirmed ' +
       'both day and time for the demo. Use DO_NOT_CALL whenever the person asked not to be called again. ' +
       'IVR_NO_HUMAN only when the call stayed inside a phone menu with no human. A recording is never NOT_INTERESTED. ' +
       'HUNG_UP when a person answered but the call ended before any of the other results (they hung up or the line dropped).',

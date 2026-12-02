@@ -338,7 +338,7 @@ test("an interested business or an agreed callback becomes Alejandro's customer,
       );
     await call(1, 1, 'INTERESTED_FOLLOW_UP', {});
     // The owner was out; the receptionist agreed a time: still Alejandro's, with the follow-up.
-    // The agreed slot sits inside the next 24 hours of the call in the business's own zone.
+    // The agreed slot sits inside the next 45 days of the call in the business's own zone.
     const tomorrow = (await tx.query("SELECT to_char((now() + interval '20 hours') AT TIME ZONE 'America/New_York','YYYY-MM-DD') AS d, to_char((now() + interval '20 hours') AT TIME ZONE 'America/New_York','HH24:MI') AS h")).rows[0];
     await call(2, 2, 'DECISION_MAKER_UNAVAILABLE', {
       callback_confirmed: 'true', callback_date: tomorrow.d, callback_clock: tomorrow.h, contact_name: 'Rosa',
@@ -347,27 +347,43 @@ test("an interested business or an agreed callback becomes Alejandro's customer,
     assert.ok((await tx.query('SELECT us_call_to_customer($1) AS r', [id(901)])).rows[0].r, 'interested business');
     assert.ok((await tx.query('SELECT us_call_to_customer($1) AS r', [id(902)])).rows[0].r, 'agreed callback');
     await tx.query('SELECT us_call_to_customer($1)', [id(902)]); // a second sync adds nothing
-    // A slot beyond 24 hours is never booked, even with explicit agreement.
+    // Any future day the business names is bookable now (owner, 2026-12-02): 40 hours out too.
     const later = (await tx.query("SELECT to_char((now() + interval '40 hours') AT TIME ZONE 'America/New_York','YYYY-MM-DD') AS d, to_char((now() + interval '40 hours') AT TIME ZONE 'America/New_York','HH24:MI') AS h")).rows[0];
     await call(3, 1, 'CALLBACK_REQUESTED', {
       callback_confirmed: 'true', callback_date: later.d, callback_clock: later.h,
     });
     await tx.query('SELECT us_call_to_customer($1)', [id(903)]);
+    // Beyond 45 days is never booked, even with explicit agreement.
+    const far = (await tx.query("SELECT to_char((now() + interval '46 days') AT TIME ZONE 'America/Los_Angeles','YYYY-MM-DD') AS d, to_char((now() + interval '46 days') AT TIME ZONE 'America/Los_Angeles','HH24:MI') AS h")).rows[0];
+    await call(4, 1, 'CALLBACK_REQUESTED', {
+      callback_confirmed: 'true', callback_date: far.d, callback_clock: far.h,
+    });
+    await tx.query('SELECT us_call_to_customer($1)', [id(904)]);
     await tx.exec('RESET ROLE');
     const followups = (
       await tx.query(
-        "SELECT f.agent_id, f.kind, to_char(f.due_at AT TIME ZONE 'America/New_York','YYYY-MM-DD HH24:MI') AS due, f.title FROM followups f JOIN prospects p ON p.id = f.prospect_id WHERE p.idempotency_key LIKE 'us:%'"
+        "SELECT f.agent_id, f.kind, to_char(f.due_at AT TIME ZONE 'America/New_York','YYYY-MM-DD HH24:MI') AS due, f.title FROM followups f JOIN prospects p ON p.id = f.prospect_id WHERE p.idempotency_key LIKE 'us:%' ORDER BY f.due_at"
       )
     ).rows;
-    assert.equal(followups.length, 1);
+    assert.equal(followups.length, 2);
     assert.equal(followups[0].agent_id, 'agent-2');
     assert.equal(followups[0].kind, 'callback');
     assert.equal(followups[0].due, `${tomorrow.d} ${tomorrow.h}`, 'the agreed slot in New York time');
     assert.match(followups[0].title, new RegExp(`${tomorrow.h} hora local \\(America\\/New_York\\)`));
-    const countBeyond = (
-      await tx.query("SELECT count(*)::int AS n FROM followups f JOIN prospects p ON p.id = f.prospect_id WHERE p.idempotency_key LIKE 'us:%' AND f.due_at > now() + interval '24 hours'")
+    // Every agreed slot is recorded for the dialer: pending blocks a re-call of the lead.
+    const callbacks = (
+      await tx.query(
+        "SELECT to_char(scheduled_for AT TIME ZONE timezone,'YYYY-MM-DD HH24:MI') AS due, status, phone FROM us_callbacks ORDER BY scheduled_for"
+      )
+    ).rows;
+    assert.deepEqual(callbacks, [
+      { due: `${tomorrow.d} ${tomorrow.h}`, status: 'pending', phone: '+13055550102' },
+      { due: `${later.d} ${later.h}`, status: 'pending', phone: '+13055550101' },
+    ]);
+    const countBeyond45 = (
+      await tx.query("SELECT count(*)::int AS n FROM followups f JOIN prospects p ON p.id = f.prospect_id WHERE p.idempotency_key LIKE 'us:%' AND f.due_at > now() + interval '45 days'")
     ).rows[0].n;
-    assert.equal(countBeyond, 0, 'nothing booked beyond 24 hours');
+    assert.equal(countBeyond45, 0, 'nothing booked beyond 45 days');
   }));
 
 test('a business Anna called that calls back: agents see it ringing, the one who answers gets the customer, Anna never redials it', async () =>

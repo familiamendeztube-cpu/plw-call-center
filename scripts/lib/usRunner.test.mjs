@@ -53,23 +53,23 @@ function fakeDb(rows) {
 const agentJson = (config) => ({ ok: true, status: 200, json: async () => config });
 
 // Empty automatic first message: the person always speaks first, same rule as tourism.
-test('the US first message is empty and the opening confirms the business, then gives a reason, who calls and one question', () => {
+test('the US first message is empty and the opening is the owner\'s step 1, then the who-answers question', () => {
   assert.equal(US_FIRST_MESSAGE, '');
   assert.equal(
     usAgentConfig('Alejandro', ROUTE).conversation_config.agent.first_message,
     ''
   );
   const prompt = usPrompt();
-  // 2026-11-30: 58 of 129 people hung up right after "…asistente virtual… ¿Tiene un minutito?".
-  assert.ok(prompt.includes('a) Primer turno, solo esto: "Buenos días, ¿hablo con {{business_name}}?"'));
+  // Owner's 9-step flow (2026-12-02): one goal — a 10-minute PLW call — and the greeting
+  // answered within 1 second, in the language the person answers in.
   assert.ok(
-    prompt.includes('"Le llamo porque {{call_reason}}. Soy Anna, asistente virtual de Professional Latino Workers; ayudamos a negocios como el suyo a no perder llamadas de clientes. ¿Quién le contesta el teléfono cuando usted está en un trabajo?"')
+    prompt.includes('1. PRIMER TURNO, dentro de 1 segundo, palabra por palabra: "Hi, good afternoon! How you doing? This is Anna with Professional Latino Workers. You guys do [oficio], right?"')
   );
-  // 30b: after "vi su anuncio", 3 of 6 plumbers took Anna for a customer.
+  assert.match(prompt, /¿Quién le contesta las llamadas después de horario, o cuando está en un trabajo\?/);
+  assert.match(prompt, /SU ÚNICO OBJETIVO: agendar una llamada de 10 minutos con alguien de PLW/);
   assert.match(prompt, /Usted NO es una clienta que busca el servicio del negocio/);
   assert.match(prompt, /Nunca pregunte si tiene un minuto/);
   assert.doesNotMatch(prompt, /palabra por palabra:\s*"[^"]*minutito/, 'no permission question to say');
-  assert.match(prompt, /Su presentación como asistente virtual va siempre en ese segundo turno, antes de cualquier pregunta del servicio/);
   assert.match(prompt, /ACEPTE \("Sí, por favor, gracias"\)/, 'a staff transfer is accepted');
   assert.match(prompt, /¿a qué hora le llamo hoy o mañana\?/, 'busy people get a callback time');
   assert.ok(prompt.includes('(754) 799-1065') && /Nunca diga que no tiene un número/.test(prompt), 'Anna has PLW’s number');
@@ -113,6 +113,8 @@ test('the US prompt handles the English menu and the Spanish human without assum
   assert.match(prompt, /Espere en silencio mientras suena música o grabaciones/);
   assert.match(prompt, /responda en inglés con una o dos palabras/);
   assert.match(prompt, /no presente nada: cuelgue sin pitch/);
+  assert.match(prompt, /FILTRO DE LLAMADAS DE GOOGLE/);
+  assert.match(prompt, /no deje ahí el pitch ni el mensaje de buzón/);
   // The multilingual demo uses only provable voices and never promises every language.
   assert.match(prompt, /Gracias por llamar, ¿en qué le puedo ayudar\?/);
   assert.match(prompt, /Thanks for calling\. How can I help you\?/);
@@ -275,39 +277,41 @@ test('a finished US call syncs results and hands the agreed callback to Alejandr
   assert.ok(!order.includes('prospects'), 'no direct prospects read: the service role has no grant');
 });
 
-// Owner rules 2026-11-27: fixed price spoken, trade examples, callback-only closing,
-// honest AI disclosure, no live transfers.
-test('the US prompt sells with a trade example, the fixed price and a 24-hour PLW callback', () => {
+// Owner rules 2026-12-02: the 10-minute call is the only closing, fixed price only on ask or
+// clear interest, any future day up to 45 days, AI hidden until the closing.
+test('the US prompt sells the 10-minute call, the fixed price and a callback up to 45 days out', () => {
   const prompt = usPrompt();
-  // One trade example per call, chosen by business type, short turns.
-  assert.match(prompt, /Plomería: "Mientras usted arregla una fuga/);
-  assert.match(prompt, /Taller: "Cuando usted está debajo de un carro/);
-  assert.match(prompt, /Pintura: "Mientras pinta/);
-  assert.match(prompt, /elija UNO según la actividad/);
-  // Fixed price: 200 USD monthly, site design included, cancel anytime; no invented offers.
+  // The owner's step 7 ask, in both languages, with the morning/afternoon choice.
+  assert.match(prompt, /SU ÚNICO OBJETIVO: agendar una llamada de 10 minutos con alguien de PLW/);
+  assert.match(prompt, /quick ten-minute call to show you how it works/);
+  assert.match(prompt, /¿Le parece si alguien de nuestro equipo le llama diez minutitos/);
+  assert.match(prompt, /What's better, tomorrow morning or tomorrow afternoon\?/);
+  // Turn style: under 8 seconds, one idea, listen; reply within 1 second of the greeting.
+  assert.match(prompt, /MENOS DE 8 SEGUNDOS/);
+  assert.match(prompt, /Responda dentro de 1 segundo/);
+  // Fixed price: 200 USD monthly, cancel anytime; spoken only when asked or right before the ask.
   assert.match(prompt, /200 dólares al mes, precio fijo/);
-  assert.match(prompt, /valor estimado por PLW de 2,000 a 5,000 dólares/);
   assert.match(prompt, /cancelación cuando quiera/);
-  assert.match(prompt, /No hay promociones temporales/);
-  // The only closing: a PLW callback inside 24 hours, explicit interest and consent.
-  assert.match(prompt, /DEVOLUCIÓN DE LLAMADA \(único cierre; nunca transfiera/);
-  assert.match(prompt, /dentro de las próximas 24 horas/);
-  assert.match(prompt, /No ofrezca conectar a nadie ahora mismo/);
-  // Honest AI: never passes as human, discloses at the natural close.
-  assert.match(prompt, /Nunca se haga pasar por humana/);
-  assert.match(prompt, /Por cierto, soy una asistente de inteligencia artificial/);
+  assert.match(prompt, /No hay promociones/);
+  // The callback: any future day up to 45 days, real date/time confirmations, never a bare "mañana".
+  assert.match(prompt, /hasta 45 días/);
+  assert.match(prompt, /nunca con un "hoy o mañana" suelto/);
+  assert.match(prompt, /ofrezca conectar a nadie en vivo/);
+  // Honest AI: never in the opening, revealed at the close or immediately when asked.
+  assert.match(prompt, /NO mencione que es una IA ni "asistente virtual" en la apertura/);
+  assert.match(prompt, /Did you know I am an artificial intelligence\?/);
+  assert.match(prompt, /dígalo de inmediato/);
   assert.match(prompt, /Yo contesto por usted, tomo los datos y le aviso por mensaje de texto/);
-  // Confirmed appointment times only.
-  assert.match(prompt, /solo dé lugar y hora como confirmados cuando de verdad lo estén/);
-  // Owner rules 2026-11-27b: proactive selling on interest, no WhatsApp in the US market,
-  // the exact AI-disclosure closing line, real date/time confirmations, no promised sends.
+  // Owner rules: proactive selling, no WhatsApp in the US market, no statistics, no promised sends.
   assert.match(prompt, /venda de forma PROACTIVA en turnos cortos/);
   assert.ok(!/WhatsApp/i.test(prompt), 'no WhatsApp in the US sales flow');
-  assert.match(prompt, /Así puedo contestar por su negocio/);
-  assert.match(prompt, /nunca con un "hoy o mañana" suelto/);
+  assert.match(prompt, /NUNCA diga estadísticas/);
   assert.match(prompt, /no prometa enviar nada ni diga que algo ya fue enviado/i);
   assert.match(prompt, /frase de muestra en mandarín/);
   assert.match(prompt, /No prometa "todos los idiomas" ni soporte completo en mandarín/);
+  // Objections: one answer and the ask again; "no me llame más" is honored at once.
+  assert.match(prompt, /¿Es porque ya tiene a alguien de noche\?/);
+  assert.match(prompt, /respete la solicitud de inmediato/);
 });
 
 // An unconfirmed callback suggestion never books a slot.
@@ -390,16 +394,19 @@ test('a call ElevenLabs never closes frees its line after 15 minutes', async () 
   assert.equal((await run(5))[0].state, undefined, 'a young call keeps its line');
 });
 
-test('a voicemail gets PLW’s number: Spanish by the tool, English said by Anna on an English greeting', () => {
-  assert.match(US_VOICEMAIL_MESSAGE, /\{\{call_reason\}\}/);
-  assert.match(US_VOICEMAIL_MESSAGE, /siete, cinco, cuatro; siete, nueve, nueve; diez, sesenta y cinco[\s\S]*Otra vez: siete, cinco, cuatro/, 'number twice, as digits in words');
-  assert.ok(US_VOICEMAIL_MESSAGE.split(/\s+/).length <= 55, 'about 15–18 seconds');
+test('a voicemail gets PLW’s number once, under 20 seconds, in the greeting’s language', () => {
+  assert.match(US_VOICEMAIL_MESSAGE, /\{\{call_reason\}\}/, 'the lead’s real trade, not a fixed one');
+  assert.match(US_VOICEMAIL_MESSAGE, /siete, cinco, cuatro; siete, nueve, nueve; diez, sesenta y cinco/, 'the number, as digits in words');
+  assert.equal((US_VOICEMAIL_MESSAGE.match(/siete, cinco, cuatro/g) ?? []).length, 1, 'the number is said once');
+  assert.ok(US_VOICEMAIL_MESSAGE.split(/\s+/).length <= 45, 'under 20 seconds');
+  assert.ok(!/presione|Otra vez|marque el 5/i.test(US_VOICEMAIL_MESSAGE), 'no press-5 SMS notice, no repeated number');
   const config = usAgentConfig('Alejandro', ROUTE);
   assert.equal(config.conversation_config.agent.prompt.built_in_tools.voicemail_detection.params.voicemail_message, US_VOICEMAIL_MESSAGE);
   const prompt = usPrompt();
-  assert.match(prompt, /BUZÓN DE VOZ: el español es el idioma principal/);
-  assert.match(prompt, /Solo si el saludo es claramente en inglés, NO use esa herramienta[\s\S]*Call us at 754-799-1065\. Again, 754-799-1065\./);
-  assert.doesNotMatch(prompt, /No venda ni deje mensajes en grabaciones/);
+  assert.match(prompt, /BUZÓN DE VOZ: deje el mensaje EN EL IDIOMA DEL SALUDO del buzón/);
+  assert.match(prompt, /MENOS DE 20 SEGUNDOS, nombra el oficio real del lead/);
+  assert.match(prompt, /nunca pide marcar 5 ni ningún dígito/);
+  assert.doesNotMatch(prompt, /Call us at 754-799-1065\. Again/);
   const live = structuredClone({ ...config, agent_id: 'us_agent' });
   delete live.conversation_config.agent.prompt.built_in_tools.voicemail_detection.params.voicemail_message;
   assert.ok(usConfigFailures(live, ROUTE).includes('voicemail_message'));

@@ -54,9 +54,11 @@ test('the US receptionist collects exactly what PLW reads, with Anna\'s US voice
   // Owner rules 2026-11-27b: proactive sale on interest, no WhatsApp, exact AI closing,
   // real date/time confirmations, Mandarin as a sample phrase only.
   const rp = receptionPrompt();
-  assert.match(rp, /venda de forma proactiva en turnos cortos/);
+  assert.match(rp, /venda de forma proactiva/);
   assert.ok(!/WhatsApp/i.test(rp), 'no WhatsApp in the US reception flow');
-  assert.match(rp, /Así puedo contestar por su negocio/);
+  assert.match(rp, /¿qué le pareció cómo hablo\? ¿Le sueno bien\?/);
+  assert.match(rp, /¿Sabía que soy una inteligencia artificial\?/);
+  assert.match(rp, /hasta 45 días/);
   assert.match(rp, /nunca con un "hoy o mañana" suelto/);
   assert.match(rp, /No prometas "todos los idiomas" ni soporte completo en mandarín/);
   assert.equal(RECEPTION_FIELDS.preferred_contact.description.includes('whatsapp'), false);
