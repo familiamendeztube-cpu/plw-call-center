@@ -33,7 +33,7 @@ async function readAllLeads(): Promise<UsLead[]> {
   for (let from = 0; from < 20000; from += PAGE_SIZE) {
     const { data, error } = await supabase
       .from('us_leads')
-      .select('id,raw_phone,phone_e164,dest,contact_name,business_name,business_type,timezone,consent_ref,sms_mobile,sms_consent,excluded_reason,last_call_at,created_at')
+      .select('id,raw_phone,phone_e164,dest,contact_name,business_name,business_type,timezone,consent_ref,sms_mobile,sms_consent,excluded_reason,last_call_at,created_at,priority_score')
       .order('created_at', { ascending: true })
       .range(from, from + PAGE_SIZE - 1);
     if (error) return all;

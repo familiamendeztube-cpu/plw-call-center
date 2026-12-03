@@ -485,12 +485,26 @@ export function UsDialerCard({ runtime, runtimeError, calls, leads, callbacks, s
       <div className="border-t border-neutral-200 pt-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-medium text-neutral-700">
-            Cola de marcación ({queueLeads.length})
+            Cola de marcación ({queueLeads.length}) · prioridad
           </h3>
           <Button size="sm" variant="secondary" disabled={busy !== null} onClick={() => void doReclassify()}>
             {busy === 'classify' ? 'Clasificando…' : 'Reclasificar lista'}
           </Button>
         </div>
+        {/* Owner 2026-12-03: how many leads remain at each priority tier (ALTA >= 70, MEDIA 40-69,
+            BAJA < 40). Order-only scoring: every lead stays callable. */}
+        {(() => {
+          const alta = queueLeads.filter((lead) => (lead.priority_score ?? 0) >= 70).length;
+          const media = queueLeads.filter((lead) => (lead.priority_score ?? 0) >= 40 && (lead.priority_score ?? 0) < 70).length;
+          const baja = queueLeads.filter((lead) => (lead.priority_score ?? 0) < 40).length;
+          return (
+            <div className="mt-2 flex flex-wrap gap-2 text-sm">
+              <Badge tone="success">Alta: {alta}</Badge>
+              <Badge tone="warning">Media: {media}</Badge>
+              <Badge tone="neutral">Baja: {baja}</Badge>
+            </div>
+          );
+        })()}
         {queueLeads.length === 0 ? (
           <p className="mt-1 text-sm text-neutral-500">Sin contactos de EE. UU. válidos todavía.</p>
         ) : (

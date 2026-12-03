@@ -36,6 +36,7 @@ export interface UsLead {
   excluded_reason: string;
   last_call_at: string | null;
   created_at: string;
+  priority_score: number;
 }
 
 export async function getUsCampaign(): Promise<{ id: string } | null> {

@@ -168,6 +168,53 @@ test('a lead with no conversation gets one more try on a later day; fresh leads 
     assert.equal(dead.excluded_reason, 'Telnyx 404/604: número inexistente');
   }));
 
+// Owner 2026-12-03: the dialer picks the HIGHEST-PRIORITY lead first inside each group
+// (fresh / retry), order-only: nobody excluded, nothing deleted.
+test('the claim prefers higher priority leads, without excluding anyone', async () =>
+  fixture(async (tx, campaign) => {
+    await tx.exec(READY);
+    // Three never-called leads in New York, all inside the fresh window.
+    await lead(tx, campaign, 1, '+13055550101', 'America/New_York', { type: 'Restaurante' });
+    await lead(tx, campaign, 2, '+13055550102', 'America/New_York', { type: 'Restaurante' });
+    await lead(tx, campaign, 3, '+13055550103', 'America/New_York', { type: 'Restaurante' });
+    // Scores are set directly here; us_lead_priority's own inputs are tested separately.
+    await tx.query('UPDATE us_leads SET priority_score=80 WHERE id=$1', [id(502)]);
+    await tx.query('UPDATE us_leads SET priority_score=30 WHERE id=$1', [id(503)]);
+    await tx.query('UPDATE us_leads SET priority_score=55 WHERE id=$1', [id(501)]);
+    const at = '2026-12-01T15:00:00Z'; // 10:00 New York, inside the fresh window
+    const first = await claimAt(tx, at);
+    assert.equal(first.lead.id, id(502), 'the highest-priority lead goes first');
+    const second = await claimAt(tx, at);
+    assert.equal(second.lead.id, id(501), 'then the middle one');
+    const third = await claimAt(tx, at);
+    assert.equal(third.lead.id, id(503), 'then the lowest one');
+    // Priority only reorders: next day in the morning strip, even the zero-score lead is
+    // called (all three got one call without conversation, so retries apply).
+    await tx.query('UPDATE us_leads SET priority_score=0 WHERE id=$1', [id(503)]);
+    const nextDay = '2026-12-02T13:30:00Z'; // 08:30 New York, in the 07:30-09:00 strip
+    assert.equal((await claimAt(tx, nextDay)).lead.id, id(502), 'priority wins again on retries');
+    assert.equal((await claimAt(tx, nextDay)).lead.id, id(501));
+    assert.equal((await claimAt(tx, nextDay)).lead.id, id(503), 'a zero-score lead is still callable');
+  }));
+
+// The scoring function itself: tiers ALTA >= 70, MEDIA 40-69, BAJA < 40.
+test('us_lead_priority scores Spanish leads up and chains down', async () =>
+  fixture(async (tx) => {
+    const score = async (business, contact, ref, note = '') =>
+      (await tx.query('SELECT us_lead_priority($1,$2,$3,$4,false,false) AS s', [business, contact, ref, note])).rows[0].s;
+    const clasificado = await score('Jorge Handyman Services', 'Jorge', 'elclasificado.com · Miami');
+    assert.ok(clasificado >= 70, `El Clasificado + trade + contact is ALTA (${clasificado})`);
+    const online = await score('Jorge Handyman Services', 'Jorge', 'usdirectory.com');
+    assert.ok(online >= 70, `same lead from a directory stays ALTA (${online})`);
+    const chain = await score('Mr. Rooter Plumbing of Miami', '', 'usdirectory.com');
+    assert.ok(chain < 40, `a franchise lands BAJA (${chain})`);
+    const plain = await score('Miami Services LLC', '', '');
+    assert.ok(plain >= 40 && plain < 70, `no signals: MEDIA (${plain})`);
+    // Ties in priority keep the east-coast-first, then creation order (tested via claim).
+    await tx.exec('RESET ROLE');
+    await tx.query("SELECT set_config('request.jwt.claims','{}',true)");
+  }));
+
 test('nothing is claimed without the US number', async () =>
   fixture(async (tx, campaign) => {
     await tx.exec(READY);
