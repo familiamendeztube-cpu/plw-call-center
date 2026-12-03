@@ -149,7 +149,12 @@ export function AdminAiOutboundPage() {
         (callbacks.find((cb) => cb.phone === call.phone)?.scheduled_for
           ? new Date((callbacks.find((cb) => cb.phone === call.phone) as { scheduled_for: string }).scheduled_for).toLocaleString('es-CR', { timeZone: 'America/Costa_Rica', dateStyle: 'short', timeStyle: 'short' })
           : '');
-      return { name: call.lead?.business_name || call.phone, phone: call.phone, slot };
+      return {
+        name: call.lead?.business_name || call.phone,
+        phone: call.phone,
+        email: String(detail.contact_email ?? ''),
+        slot,
+      };
     });
     const durations = startedCalls
       .map((call) => (call.finished_at ? (new Date(call.finished_at).getTime() - new Date(call.created_at).getTime()) / 1000 : NaN))

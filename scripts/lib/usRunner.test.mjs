@@ -82,12 +82,19 @@ test('the US first message is empty and the opening is the owner’s one-turn gr
   assert.match(prompt, /le agendo la cita o el estimado directo en su calendario/);
   assert.match(prompt, /book the quote right on your calendar/);
   // Email or text info request: take it, confirm it, a human sends the summary (owner 2026-12-03).
-  assert.match(prompt, /REPÍTALO para confirmarlo/);
+  assert.match(prompt, /REPÍTALO LETRA POR LETRA para confirmarlo/);
   assert.match(prompt, /el resumen con el enlace después de esta llamada/);
+  // Email capture on ANY interest signal: once, at most one retry, letter-by-letter confirm
+  // (owner, 2026-12-03 evening).
+  assert.match(prompt, /CORREO ELECTRÓNICO/);
+  assert.match(prompt, /pida el correo UNA sola vez/);
+  assert.match(prompt, /intente UNA segunda vez como máximo/);
+  assert.match(prompt, /REPÍTALO LETRA POR LETRA para confirmarlo \(\"¿Le repito\?/);
+  assert.match(prompt, /Si no hay señal de interés, NO pida el correo/);
   // "No tengo trabajo ahorita" / sick: offer another day and book it (owner 2026-12-03).
   assert.match(prompt, /SIN TRABAJO AHORITA O ENFERMO/);
   assert.match(prompt, /¿Le llamo el jueves en la mañana o mejor en la tarde\?/);
-  assert.match(US_SCRIPT_VERSION, /anna-2026-12-03-us-c1/, 'script version bumped for the conversion pass');
+  assert.match(US_SCRIPT_VERSION, /anna-2026-12-03-us-c2/, 'script version bumped for the email-capture pass');
   // Owner's 9-step flow (2026-12-02): one goal — a 10-minute PLW call.
   assert.match(prompt, /REGLA DEL OFICIO/);
   assert.match(prompt, /NUNCA use "plomería" por defecto/);

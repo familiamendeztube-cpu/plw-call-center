@@ -451,6 +451,58 @@ test("an interested business or an agreed callback becomes Alejandro's customer,
     assert.equal(countBeyond45, 0, 'nothing booked beyond 45 days');
   }));
 
+test('the email Anna captured lands on the lead, the callback and the AI request, and the panel list', async () =>
+  fixture(async (tx, campaign) => {
+    await lead(tx, campaign, 1, '+13055550101', 'America/New_York');
+    await lead(tx, campaign, 2, '+13055550102', 'America/New_York');
+    const call = (n, leadN, outcome, details) =>
+      tx.query(
+        `INSERT INTO us_calls(id,lead_id,campaign_id,staff_id,phone,provider_agent_id,conversation_id,state,outcome,ended_reason,details,summary,finished_at)
+         VALUES($1,$2,$3,'agent-2',$4,'us_agent',$5,'completed',$6,'human',$7,'Resumen',now())`,
+        [id(900 + n), id(500 + leadN), campaign, `+1305555010${leadN}`, `conv_${n}`, outcome, details]
+      );
+    const tomorrow = (await tx.query("SELECT to_char((now() + interval '20 hours') AT TIME ZONE 'America/New_York','YYYY-MM-DD') AS d, to_char((now() + interval '20 hours') AT TIME ZONE 'America/New_York','HH24:MI') AS h")).rows[0];
+    // Interested, gave and confirmed the email (captured lowercased by the sync).
+    await call(1, 1, 'INTERESTED_FOLLOW_UP', { contact_email: 'jose@example.com' });
+    // Agreed callback WITH an email: saved on the callback too.
+    await call(2, 2, 'CALLBACK_REQUESTED', {
+      callback_confirmed: 'true', callback_date: tomorrow.d, callback_clock: tomorrow.h,
+      contact_email: 'rosa@example.com', contact_name: 'Rosa',
+    });
+    // Interested but NO email captured: nothing breaks, the empty fallback must not write.
+    await call(3, 1, 'INTERESTED_FOLLOW_UP', {});
+    await as(tx);
+    assert.ok((await tx.query('SELECT us_call_to_customer($1) AS r', [id(901)])).rows[0].r);
+    assert.ok((await tx.query('SELECT us_call_to_customer($1) AS r', [id(902)])).rows[0].r);
+    assert.ok((await tx.query('SELECT us_call_to_customer($1) AS r', [id(903)])).rows[0].r);
+    await tx.query('SELECT us_call_to_customer($1)', [id(901)]); // idempotent re-run keeps the email
+    await tx.exec('RESET ROLE');
+    const emails = (await tx.query(
+      "SELECT l.contact_email AS lead_email, r.contact_email AS request_email, cb.contact_email AS callback_email FROM us_leads l LEFT JOIN ai_call_requests r ON r.conversation_id = 'conv_1' LEFT JOIN us_callbacks cb ON cb.lead_id = l.id WHERE l.id IN ($1,$2) ORDER BY l.id",
+      [id(501), id(502)]
+    )).rows;
+    assert.equal(emails[0].lead_email, 'jose@example.com', 'the email stays on the lead');
+    assert.equal(emails[0].request_email, 'jose@example.com', 'the team sees the email on the request');
+    assert.equal(emails[0].callback_email, null, 'no callback booked, no callback row');
+    assert.equal(emails[1].lead_email, 'rosa@example.com');
+    assert.equal(emails[1].callback_email, 'rosa@example.com', 'the email rides on the booked callback');
+    // The prospect email is filled (empty before), never overwritten on a later pass.
+    const prospectEmails = (await tx.query(
+      "SELECT p.email, p.idempotency_key FROM prospects p WHERE p.idempotency_key LIKE 'us:%' ORDER BY p.idempotency_key"
+    )).rows;
+    assert.deepEqual(
+      prospectEmails.map((row) => row.email).sort(),
+      ['jose@example.com', 'rosa@example.com'],
+      'both prospect emails filled once'
+    );
+    // The panel SELECT exposes the email next to the interested business.
+    const panel = (await tx.query(
+      "SELECT c.details->>'contact_email' AS email FROM us_calls c WHERE c.conversation_id = 'conv_1'"
+    )).rows[0];
+    assert.equal(panel.email, 'jose@example.com');
+  }));
+
+
 test('a business Anna called that calls back: agents see it ringing, the one who answers gets the customer, Anna never redials it', async () =>
   fixture(async (tx, campaign) => {
     await tx.exec(READY);

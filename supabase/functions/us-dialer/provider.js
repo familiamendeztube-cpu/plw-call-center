@@ -267,7 +267,7 @@ const DETAIL_FIELDS = {
   plw_email_requested: detail("Return the string true only when the person explicitly asked for material by email. Otherwise leave empty."),
   plw_contact_email: {
     type: 'string',
-    description: 'Email the person asked PLW to write to, lowercase, with @ and dots. Only the confirmed last version; empty if not confirmed.',
+    description: "Email the person agreed PLW should send the presentation and free-website proposal to, lowercase, with @ and dots. Use the version confirmed letter by letter; empty if they never gave one or it was not confirmed.",
   },
   plw_callback_phone: detail('Phone number the person asked PLW to call back, digits only.'),
   plw_interest: detail('What the person showed interest in, one short sentence.'),

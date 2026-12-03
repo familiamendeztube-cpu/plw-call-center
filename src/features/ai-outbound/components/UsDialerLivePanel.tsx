@@ -17,7 +17,7 @@ export interface DialerMetrics {
     callbacks: number;
     interested: number;
   };
-  interestedLeads: { name: string; phone: string; slot: string }[];
+  interestedLeads: { name: string; phone: string; email: string; slot: string }[];
   avgDurationSecs: number | null;
   paceLast15: number;
   etaMinutes: number | null;
@@ -241,6 +241,7 @@ export function UsDialerLivePanel({
               <li key={`${lead.name}-${lead.phone}-${lead.slot}`} className="flex flex-wrap items-baseline gap-x-2 py-1.5">
                 <span className="font-medium text-plw-ink">{lead.name}</span>
                 <span className="text-neutral-500">{lead.phone}</span>
+                {lead.email ? <span className="text-neutral-700">{lead.email}</span> : <span className="text-neutral-400">sin correo</span>}
                 <span className="ml-auto text-neutral-700">{lead.slot}</span>
               </li>
             ))}
