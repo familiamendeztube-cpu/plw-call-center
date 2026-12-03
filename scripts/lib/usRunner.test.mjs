@@ -94,7 +94,7 @@ test('the US first message is empty and the opening is the owner’s one-turn gr
   // "No tengo trabajo ahorita" / sick: offer another day and book it (owner 2026-12-03).
   assert.match(prompt, /SIN TRABAJO AHORITA O ENFERMO/);
   assert.match(prompt, /¿Le llamo el jueves en la mañana o mejor en la tarde\?/);
-  assert.match(US_SCRIPT_VERSION, /anna-2026-12-03-us-c2/, 'script version bumped for the email-capture pass');
+  assert.match(US_SCRIPT_VERSION, /anna-2026-12-03-us-c3/, 'script version bumped for the voicemail-language pass');
   // Owner's 9-step flow (2026-12-02): one goal — a 10-minute PLW call.
   assert.match(prompt, /REGLA DEL OFICIO/);
   assert.match(prompt, /NUNCA use "plomería" por defecto/);
@@ -298,9 +298,13 @@ test('the line budget respects the Telnyx channel limit and its open calls', () 
   const runtime = { max_lines: 10 };
   assert.equal(lineBudget(runtime, null), 10, 'no probe data: the dialer keeps its lines');
   assert.equal(lineBudget(runtime, { profileLimit: null, openCalls: 3 }), 7, 'calls open at Telnyx count');
-  assert.equal(lineBudget(runtime, { profileLimit: 8, openCalls: 0 }), 8, 'the profile cap wins');
+  // Owner 2026-12-03: stay ONE channel below the profile limit — the just-hung-up 403s (D3) hit
+  // the real ceiling even with openCalls already subtracted.
+  assert.equal(lineBudget(runtime, { profileLimit: 8, openCalls: 0 }), 7, 'one channel below the profile cap');
+  assert.equal(lineBudget(runtime, { profileLimit: 8, openCalls: 8 }), 0, 'nothing free: no claim');
   assert.equal(lineBudget(runtime, { profileLimit: 8, openCalls: 9 }), 0, 'nothing free: no claim');
   assert.equal(lineBudget({ max_lines: 5 }, { profileLimit: 20, openCalls: 2 }), 3, 'never above max_lines, open calls count');
+  assert.equal(lineBudget({ max_lines: 10 }, { profileLimit: 3, openCalls: 1 }), 1, 'a tiny profile cap still applies (3 - 1 spare - 1 open)');
 });
 
 test('the Telnyx probe is read-only: profile limits plus calls open right now', async () => {
@@ -529,7 +533,14 @@ test('a voicemail gets PLW’s number once, under 15 seconds, in the greeting’
   const config = usAgentConfig('Alejandro', ROUTE);
   assert.equal(config.conversation_config.agent.prompt.built_in_tools.voicemail_detection.params.voicemail_message, US_VOICEMAIL_MESSAGE);
   const prompt = usPrompt();
-  assert.match(prompt, /BUZÓN DE VOZ \(velocidad, regla dura\): use la herramienta de buzón/);
+  // Owner 2026-12-03 late: the voicemail message follows the GREETING's language, never a
+  // Spanish tool message over an English greeting.
+  assert.match(prompt, /BUZÓN DE VOZ \(velocidad \+ idioma, regla dura/);
+  assert.match(prompt, /el idioma del mensaje de voz es SIEMPRE el idioma del SALUDO de la contestadora/);
+  assert.match(prompt, /NUNCA use la herramienta voicemail_detection[\s\S]{0,400}?diga USTED MISMA, palabra por palabra en inglés/);
+  assert.match(prompt, /Hi, this is Anna with Professional Latino Workers\. We answer your calls twenty-four seven/);
+  assert.match(prompt, /Our number is seven, five, four; seven, nine, nine; ten, sixty-five/);
+  assert.match(prompt, /Saludo indistinguible[\s\S]{0,300}?trátelo como inglés/);
   assert.match(prompt, /MENOS DE 15 SEGUNDOS: su nombre, PLW/);
   assert.match(prompt, /contestamos sus llamadas 24\/7 en inglés y español, le volvemos a llamar/);
   assert.match(prompt, /BUZÓN LLENO: si el aviso dice que el buzón está lleno/);

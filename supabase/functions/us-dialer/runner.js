@@ -43,7 +43,11 @@ export function lineBudget(runtime, budget) {
   const max = Math.max(1, runtime?.max_lines ?? 1);
   if (!budget) return max;
   const open = Number.isFinite(budget.openCalls) ? budget.openCalls : 0;
-  const ceiling = Math.min(max, budget.profileLimit ?? max);
+  // Telnyx counts a just-hung-up call against the channel limit for a moment after Anna's own
+  // provider call already got the 403 (16× D3 on 12-03): stay one channel below the profile's
+  // real ceiling. Unknown profile limit keeps max_lines untouched.
+  const profile = Number.isFinite(budget.profileLimit) && budget.profileLimit !== null ? Math.max(1, budget.profileLimit - 1) : null;
+  const ceiling = Math.min(max, profile ?? max);
   return Math.max(0, ceiling - open);
 }
 

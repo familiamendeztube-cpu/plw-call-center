@@ -18,6 +18,31 @@ import {
 
 const PAGE_SIZE = 1000;
 
+/** The queue counts come from the database itself; paging 8,000 rows per reload
+could not fit in the server's time budget and made the panel show zeros. */
+async function readLeadCounts(): Promise<{
+  ready: number;
+  never: number;
+  total: number;
+  excluded: number;
+  alta: number;
+  media: number;
+  baja: number;
+} | null> {
+  const { data, error } = await getSupabaseClient().rpc('us_panel_lead_counts');
+  if (error || !data?.length) return null;
+  const row = data[0] as Record<string, number>;
+  return {
+    ready: Number(row.ready ?? 0),
+    never: Number(row.never_called ?? 0),
+    total: Number(row.total ?? 0),
+    excluded: Number(row.excluded ?? 0),
+    alta: Number(row.alta ?? 0),
+    media: Number(row.media ?? 0),
+    baja: Number(row.baja ?? 0),
+  };
+}
+
 // The owner's day starts at midnight Costa Rica (owner, 2026-12-02): six hours behind UTC.
 const CR_DAY_START = () => {
   const now = new Date();
@@ -27,22 +52,18 @@ const CR_DAY_START = () => {
   return new Date(now.getTime() - offsetMs);
 };
 
-async function readAllLeads(): Promise<UsLead[]> {
+async function readLeadRows(): Promise<UsLead[]> {
   const supabase = getSupabaseClient();
-  const all: UsLead[] = [];
-  // Paginated so a 10,000-row import shows complete counts, never a 500-row cut.
-  for (let from = 0; from < 20000; from += PAGE_SIZE) {
-    const { data, error } = await supabase
-      .from('us_leads')
-      .select('id,raw_phone,phone_e164,dest,contact_name,business_name,business_type,timezone,consent_ref,sms_mobile,sms_consent,excluded_reason,last_call_at,created_at,priority_score')
-      .order('created_at', { ascending: true })
-      .range(from, from + PAGE_SIZE - 1);
-    if (error) return all;
-    const rows = (data ?? []) as unknown as UsLead[];
-    all.push(...rows);
-    if (rows.length < PAGE_SIZE) break;
-  }
-  return all;
+  // One page feeds the card's lead views; the panel's counts come from the DB count
+  // function, so paging the whole table on every 7 s reload (an ~18 s read with the
+  // per-row admin check) is no longer needed and was what made the browser give up.
+  const { data, error } = await supabase
+    .from('us_leads')
+    .select('id,raw_phone,phone_e164,dest,contact_name,business_name,business_type,timezone,consent_ref,sms_mobile,sms_consent,excluded_reason,last_call_at,created_at,priority_score')
+    .order('created_at', { ascending: false })
+    .limit(PAGE_SIZE);
+  if (error) return [];
+  return (data ?? []) as unknown as UsLead[];
 }
 
 /** The AI dialer calls the US only (owner, 2026-11-26); Costa Rica is inbound-only. */
@@ -51,6 +72,7 @@ export function AdminAiOutboundPage() {
   const [runtimeError, setRuntimeError] = useState<string | null>(null);
   const [calls, setCalls] = useState<UsCall[]>([]);
   const [leads, setLeads] = useState<UsLead[]>([]);
+  const [leadCounts, setLeadCounts] = useState<Awaited<ReturnType<typeof readLeadCounts>>>(null);
   const [callbacks, setCallbacks] = useState<UsCallback[]>([]);
   const [sms, setSms] = useState<UsSmsMessage[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
@@ -76,13 +98,14 @@ export function AdminAiOutboundPage() {
     void Promise.all([
       supabase.from('us_dialer_runtime').select('scheduler_ready,paused,last_tick_at,last_error,provider_agent_id,config_verified_at,transfer_uri,caller_e164,dialed_today,daily_cap,max_lines,allowed_from,allowed_to,stop_requested').eq('id', 1).maybeSingle(),
       supabase.from('us_calls').select('id,created_at,finished_at,phone,state,outcome,summary,error,is_test,conversation_id,details,lead:us_leads(business_name)').order('created_at', { ascending: false }).limit(500),
-      readAllLeads(),
+      readLeadRows(),
+      readLeadCounts(),
       supabase.from('us_callbacks').select('id,phone,scheduled_for,timezone,status,fail_reason,lead:us_leads(business_name)').order('scheduled_for', { ascending: true }).limit(20),
       supabase.from('us_sms_messages').select('id,lead_id,to_e164,body,web_url,secretary_url,status,created_at').order('created_at', { ascending: false }).limit(20),
       supabase.from('us_dialer_alerts').select('reason,created_at').order('created_at', { ascending: false }).limit(1),
       supabase.rpc('us_blocked_rate_1h'),
     ])
-      .then(([runtimeRow, callRows, leadRows, callbackRows, smsRows, alertRows, blockedRow]) => {
+      .then(([runtimeRow, callRows, leadRows, counts, callbackRows, smsRows, alertRows, blockedRow]) => {
         // Surface the real database error (e.g. a missing grant) instead of a generic text:
         // the owner sees the actual cause while the parts that did load still render.
         const firstError = [runtimeRow, callRows, callbackRows, smsRows, alertRows].find(
@@ -99,6 +122,7 @@ export function AdminAiOutboundPage() {
         setMaxLines((current) => (current === '' && runtimeData ? String(runtimeData.max_lines ?? '') : current));
         setCalls(callRows.error ? [] : ((callRows.data ?? []) as unknown as UsCall[]));
         setLeads(leadRows);
+        setLeadCounts(counts);
         setCallbacks(callbackRows.error ? [] : ((callbackRows.data ?? []) as unknown as UsCallback[]));
         setSms(smsRows.error ? [] : ((smsRows.data ?? []) as unknown as UsSmsMessage[]));
         const alert = (alertRows.data ?? [])[0] as { reason?: string } | undefined;
@@ -154,10 +178,11 @@ export function AdminAiOutboundPage() {
       interested: startedCalls.filter((call) => call.outcome === 'INTERESTED_FOLLOW_UP' || call.outcome === 'APPOINTMENT_CONFIRMED' || call.outcome === 'DEMO_SCHEDULED').length,
     };
     const last15 = calls.filter((call) => now - new Date(call.created_at).getTime() <= 15 * 60000).length;
-    const ready = leads.filter((lead) => lead.dest === 'us').length;
     const pacePerMin = last15 / 15;
     const remaining = Math.max(0, (runtime?.daily_cap ?? 0) - (runtime?.dialed_today ?? 0));
-    const etaMinutes = ready > 0 && pacePerMin > 0.01 ? Math.ceil(ready / pacePerMin) : ready > 0 ? null : 0;
+    const etaMinutes = leadCounts !== null
+      ? (leadCounts.ready > 0 && pacePerMin > 0.01 ? Math.ceil(leadCounts.ready / pacePerMin) : leadCounts.ready > 0 ? null : 0)
+      : null;
     // Interested with a concrete slot: the callback row (business-local time) when one exists,
     // otherwise the day+time Anna extracted from the call itself.
     const interestedCalls = startedCalls.filter(
@@ -189,13 +214,15 @@ export function AdminAiOutboundPage() {
       paceLast15: Math.round(pacePerMin * 10) / 10,
       etaMinutes,
       queue: {
-        ready,
-        never: leads.filter((lead) => lead.dest === 'us' && !lead.last_call_at).length,
-        total: leads.length,
-        excluded: leads.filter((lead) => lead.dest !== 'us').length,
+        // Counts come from the DB's own count function (fast); the fallback keeps the last
+        // computed values instead of a false 0 when that one read fails.
+        ready: leadCounts?.ready ?? leads.filter((lead) => lead.dest === 'us').length,
+        never: leadCounts?.never ?? leads.filter((lead) => lead.dest === 'us' && !lead.last_call_at).length,
+        total: leadCounts?.total ?? leads.length,
+        excluded: leadCounts?.excluded ?? leads.filter((lead) => lead.dest !== 'us').length,
       },
     };
-  }, [calls, leads, callbacks, runtime]);
+  }, [calls, leads, callbacks, runtime, leadCounts]);
 
   const run = async (payload: Record<string, unknown>, busyKey: string, okText: string) => {
     setBusy(busyKey);
