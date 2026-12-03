@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { getSupabaseClient } from '@/integrations/supabase/client';
 import { postStaffFunction, readStaffFunctionError } from '@/integrations/supabase/callStaffFunction';
@@ -59,9 +60,19 @@ export function AdminAiOutboundPage() {
   const [maxLines, setMaxLines] = useState('');
   const [pauseReason, setPauseReason] = useState<string | null>(null);
   const [blockedRate, setBlockedRate] = useState<{ blocked?: number; rate?: number } | null>(null);
+  const [sessionExpired, setSessionExpired] = useState(false);
+  const navigate = useNavigate();
 
   const reload = () => {
     const supabase = getSupabaseClient();
+    void supabase.auth.getSession().then(({ data: sessionData }) => {
+      // A stale browser token reads every table as an empty set (zero rows, no error).
+      // Detect it here and send the admin to the login instead of a silent CARGANDO.
+      if (!sessionData.session) {
+        setSessionExpired(true);
+        setLoading(false);
+      }
+    });
     void Promise.all([
       supabase.from('us_dialer_runtime').select('scheduler_ready,paused,last_tick_at,last_error,provider_agent_id,config_verified_at,transfer_uri,caller_e164,dialed_today,daily_cap,max_lines,allowed_from,allowed_to,stop_requested').eq('id', 1).maybeSingle(),
       supabase.from('us_calls').select('id,created_at,finished_at,phone,state,outcome,summary,error,is_test,conversation_id,details,lead:us_leads(business_name)').order('created_at', { ascending: false }).limit(500),
@@ -78,6 +89,10 @@ export function AdminAiOutboundPage() {
           (row) => row.error
         )?.error;
         setRuntimeError(firstError ? `No se pudo leer el estado del marcador: ${firstError.message}` : null);
+        // A 401/403 from the reads means the token no longer passes is_admin(): the session
+        // was revoked or expired server-side. Say so and go to the login, never a silent 0.
+        if (firstError && /JWT|expir|sesi|permission denied|row-level|401|403/i.test(firstError.message))
+          setSessionExpired(true);
         const runtimeData = (runtimeRow.data as UsRuntime | null) ?? null;
         setRuntime(runtimeData);
         setDailyCap((current) => (current === '' && runtimeData ? String(runtimeData.daily_cap ?? '') : current));
@@ -105,6 +120,12 @@ export function AdminAiOutboundPage() {
     const timer = setInterval(reload, 7000);
     return () => clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    if (!sessionExpired) return;
+    const go = setTimeout(() => navigate('/acceso-administrador', { replace: true }), 4000);
+    return () => clearTimeout(go);
+  }, [sessionExpired, navigate]);
 
   // All numbers on the panel come from the database, never from the card's own bookkeeping.
   const metrics = useMemo<DialerMetrics>(() => {
@@ -206,6 +227,18 @@ export function AdminAiOutboundPage() {
         title="Marcador IA"
         description="Anna llama a negocios de EE. UU. con la línea de EE. UU. Costa Rica solo recibe llamadas."
       />
+      {sessionExpired && (
+        <div role="alert" className="rounded-lg border border-warning-300 bg-warning-50 p-4 text-sm text-warning-800">
+          Su sesión expiró. Lo estamos llevando a la pantalla de ingreso; si no ocurre, use este botón.
+          <button
+            type="button"
+            onClick={() => navigate('/acceso-administrador', { replace: true })}
+            className="ml-3 rounded-md border border-warning-400 px-3 py-1 font-medium hover:bg-warning-100"
+          >
+            Ingresar de nuevo
+          </button>
+        </div>
+      )}
       <UsDialerLivePanel
         runtime={runtime}
         runtimeError={runtimeError}
