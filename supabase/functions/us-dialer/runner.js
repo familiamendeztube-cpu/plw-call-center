@@ -23,6 +23,11 @@ const OUTBOUND_TIMEOUT_S = 45;
 // Owner speed pass (2026-12-02): 38 lines died stuck for 15 min; max_duration is now 360 s, so
 // three minutes is already generous. Freeing the line sooner keeps all 10 lines busy.
 const STUCK_GIVE_UP_MS = 3 * 60_000;
+// A call ElevenLabs still has open is only given up early when ElevenLabs itself says nobody
+// answered (every stuck call of 12-02/12-03: call_result no_answer, 0 s). Anything else may be
+// a live conversation (up to 360 s after the answer, plus dialing and ringing): forcing it
+// closed at 3 min lost the analysis of the longest calls, the interested ones.
+const OPEN_CALL_GIVE_UP_MS = 8 * 60_000;
 // A 403 channel limit is NOT a pause (owner 2026-12-02): the runner waits this long and retries
 // with fewer lines, per Telnyx's own retry guidance.
 const CHANNEL_BACKOFF_S = 30;
@@ -224,12 +229,16 @@ export async function syncUsCalls(db, apiKey, fetchImpl = fetch) {
         if (['done', 'failed'].includes(data.status)) {
           update.state = data.status === 'done' ? 'completed' : 'failed';
           update.finished_at = call.finished_at || now;
-        } else if (!call.finished_at && Date.now() - Date.parse(call.created_at) > STUCK_GIVE_UP_MS) {
+        } else if (
+          !call.finished_at &&
+          Date.now() - Date.parse(call.created_at) >
+            (usEndDetails(data.metadata).call_result === 'no_answer' ? STUCK_GIVE_UP_MS : OPEN_CALL_GIVE_UP_MS)
+        ) {
           // Calls end by 6 min (max_duration_seconds 360), but ElevenLabs sometimes never closes a
           // no-answer call (seen 12-02): it would hold one of the lines forever.
           update.state = 'failed';
           update.finished_at = now;
-          update.error = 'ElevenLabs no cerró la llamada en 3 minutos; se liberó la línea.';
+          update.error = 'ElevenLabs no cerró la llamada; se liberó la línea.';
         }
         await checked(db.from('us_calls').update(update).eq('id', call.id));
         // Calls run 08:00-16:00 business time, so the Pacific date is the same day on every US coast.
