@@ -119,13 +119,17 @@ function contactMethod(value) {
   return /phone|call|llamad|tel[eé]f/.test(clean) ? 'phone' : null;
 }
 
-/** Turns a verified webhook event into the fields PLW stores, or says why it is skipped. */
-export function callFromEvent(event) {
+/**
+ * Turns a verified webhook event into the fields PLW stores, or says why it is skipped.
+ * `extraAgentIds`: receptionists known only at run time — PLW USA — Recepción's id from
+ * settings us_reception_agent, which changed when she moved to the US account (2026-12-03).
+ */
+export function callFromEvent(event, extraAgentIds = []) {
   if (typeof event !== 'object' || event === null) return { invalid: 'malformed' };
   if (event.type !== 'post_call_transcription') return { ignore: 'event_type' };
   const data = event.data;
   if (typeof data !== 'object' || data === null) return { invalid: 'malformed' };
-  if (!RECEPTION_AGENT_IDS.has(data.agent_id)) return { ignore: 'other_agent' };
+  if (!RECEPTION_AGENT_IDS.has(data.agent_id) && !extraAgentIds.includes(data.agent_id)) return { ignore: 'other_agent' };
   if (typeof data.conversation_id !== 'string' || !CONVERSATION_ID.test(data.conversation_id)) {
     return { invalid: 'malformed' };
   }

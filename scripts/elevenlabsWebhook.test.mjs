@@ -180,6 +180,10 @@ test('ignores other event types and other agents, refuses malformed events', () 
   us.data.agent_id = 'agent_8501m8cq6azdfjdafr3x94rfec0a';
   us.data.metadata = { ...us.data.metadata, phone_call: { external_number: '+1 (305) 555-1234' } };
   assert.equal(callFromEvent(us).call.caller_phone, '+13055551234');
+  // Rebuilt on the US account (2026-12-03): her new id comes from settings, passed at run time.
+  us.data.agent_id = 'agent_us_account_reception';
+  assert.deepEqual(callFromEvent(us), { ignore: 'other_agent' });
+  assert.equal(callFromEvent(us, ['agent_us_account_reception']).call.caller_phone, '+13055551234');
   const bad = postCallEvent();
   bad.data.conversation_id = '../../etc';
   assert.deepEqual(callFromEvent(bad), { invalid: 'malformed' });

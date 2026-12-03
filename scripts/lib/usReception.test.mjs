@@ -24,7 +24,7 @@ const CR_AGENT = {
   platform_settings: { workspace_overrides: { webhooks: { post_call_webhook_id: 'wh_plw', events: ['transcript'] } } },
 };
 
-test('the US receptionist collects exactly what PLW reads, with Anna\'s US voices and the Costa Rica webhook', () => {
+test('the US receptionist collects exactly what PLW reads, with Anna\'s US voices and the US account\'s own webhook', () => {
   assert.equal(CR_RECEPTION_AGENT_ID, PLW_AGENT_ID, 'copies the receptionist the webhook already trusts');
   assert.deepEqual(Object.keys(RECEPTION_FIELDS).sort(), [...FIELD_IDS].sort());
   assert.equal(RECEPTION_FIELDS.callback_consent.type, 'boolean');
@@ -41,7 +41,8 @@ test('the US receptionist collects exactly what PLW reads, with Anna\'s US voice
   assert.equal(agent.prompt.reasoning_effort, 'minimal');
   assert.equal(agent.prompt.temperature, 0.3, 'speech tuning still comes from Costa Rica');
   assert.deepEqual(config.conversation_config.turn, { turn_timeout: 7 });
-  assert.deepEqual(config.platform_settings.workspace_overrides.webhooks, { post_call_webhook_id: 'wh_plw', events: ['transcript'] });
+  // The Costa Rica webhook id lives on the old account; the US account uses its default webhook.
+  assert.equal(config.platform_settings.workspace_overrides, undefined);
   assert.equal(agent.prompt.timezone, 'America/Los_Angeles');
   // Owner's entry line (2026-11-27): why they call comes first, no language announcement.
   assert.equal(agent.first_message, 'Gracias por llamar a Professional Latino Workers. Soy Anna. ¿En qué le puedo ayudar?');
@@ -74,20 +75,20 @@ test('the receptionist is created once and updated in place after that', async (
     }),
   };
   const fetchImpl = async (url, init) => {
-    sent.push(`${init.method} ${url.replace('https://api.elevenlabs.io/v1/convai', '')}`);
+    sent.push(`${init.method} ${url.replace('https://api.elevenlabs.io/v1/convai', '')} ${init.headers['xi-api-key']}`);
     const body = url.endsWith(CR_RECEPTION_AGENT_ID) ? CR_AGENT : { agent_id: 'agent_us_reception' };
     return { ok: true, status: 200, json: async () => body };
   };
-  const first = await ensureUsReception(db, 'key', fetchImpl);
+  // The Costa Rica receptionist is read on the old account; the US one lives on the US account.
+  const first = await ensureUsReception(db, 'us-key', fetchImpl, 'cr-key');
   assert.equal(first.agent_id, 'agent_us_reception');
-  assert.equal(first.webhook, 'copied from Costa Rica');
   assert.equal(saved.value.agent_id, 'agent_us_reception');
-  await ensureUsReception(db, 'key', fetchImpl);
+  await ensureUsReception(db, 'us-key', fetchImpl, 'cr-key');
   assert.deepEqual(sent, [
-    `GET /agents/${CR_RECEPTION_AGENT_ID}`,
-    'POST /agents/create',
-    `GET /agents/${CR_RECEPTION_AGENT_ID}`,
-    'PATCH /agents/agent_us_reception',
+    `GET /agents/${CR_RECEPTION_AGENT_ID} cr-key`,
+    'POST /agents/create us-key',
+    `GET /agents/${CR_RECEPTION_AGENT_ID} cr-key`,
+    'PATCH /agents/agent_us_reception us-key',
   ]);
 });
 

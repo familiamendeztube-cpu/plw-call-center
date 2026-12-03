@@ -74,13 +74,13 @@ const pick = (source, keys) =>
 
 /**
  * The receptionist's ElevenLabs config. From the Costa Rica receptionist it keeps what is proven
- * on calls (speech settings, speech recognition, turn taking, background noise, call limits) and
- * its post-call webhook override when it has one. Voices, voice model and LLM are Anna's US ones.
+ * on calls (speech settings, speech recognition, turn taking, background noise, call limits).
+ * Voices, voice model and LLM are Anna's US ones. Since 2026-12-03 she lives on the US account,
+ * where the Costa Rica webhook id does not exist: she uses the US workspace's default webhook.
  */
 export function usReceptionConfig(crAgent) {
   const cr = crAgent?.conversation_config ?? {};
   const crPrompt = cr.agent?.prompt ?? {};
-  const webhooks = crAgent?.platform_settings?.workspace_overrides?.webhooks;
   return {
     name: RECEPTION_NAME,
     tags: ['plw-us', 'recepcion'],
@@ -114,7 +114,6 @@ export function usReceptionConfig(crAgent) {
     },
     platform_settings: {
       data_collection: RECEPTION_FIELDS,
-      ...(webhooks ? { workspace_overrides: { webhooks } } : {}),
     },
   };
 }
@@ -124,8 +123,8 @@ export function usReceptionConfig(crAgent) {
  * (us_reception_agent). It never touches a phone number: assigning it to the Hollywood number
  * is a separate, deliberate step in ElevenLabs.
  */
-export async function ensureUsReception(db, apiKey, fetchImpl = fetch) {
-  const cr = await providerRequest(apiKey, `/agents/${CR_RECEPTION_AGENT_ID}`, undefined, fetchImpl);
+export async function ensureUsReception(db, apiKey, fetchImpl = fetch, crApiKey = apiKey) {
+  const cr = await providerRequest(crApiKey, `/agents/${CR_RECEPTION_AGENT_ID}`, undefined, fetchImpl);
   if (!cr.ok || !cr.data) return { ok: false, error: `No se pudo leer la recepción de Costa Rica (HTTP ${cr.status}).` };
   const config = usReceptionConfig(cr.data);
 
@@ -154,7 +153,6 @@ export async function ensureUsReception(db, apiKey, fetchImpl = fetch) {
     ok: true,
     agent_id: agentId,
     name: RECEPTION_NAME,
-    webhook: config.platform_settings.workspace_overrides ? 'copied from Costa Rica' : 'workspace default',
     voice_id: config.conversation_config.tts?.voice_id ?? null,
     model_id: config.conversation_config.tts?.model_id ?? null,
   };

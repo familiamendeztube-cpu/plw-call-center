@@ -19,15 +19,18 @@ async function logFailure(db: SupabaseClient, reason: string, conversationId: st
 
 Deno.serve(async req => {
   if (req.method !== 'POST') return reply({ error: 'Method not allowed' }, 405);
-  const secret = Deno.env.get('ELEVENLABS_WEBHOOK_SECRET') ?? '';
+  // Two ElevenLabs accounts sign with their own secret: Costa Rica + clients, and the US campaign.
+  const secrets = [Deno.env.get('ELEVENLABS_WEBHOOK_SECRET'), Deno.env.get('ELEVENLABS_US_WEBHOOK_SECRET')]
+    .filter((secret): secret is string => (secret ?? '').length >= 16);
   // 503 so ElevenLabs retries instead of dropping calls while the secret is being set.
-  if (secret.length < 16) return reply({ error: 'Not configured' }, 503);
+  if (!secrets.length) return reply({ error: 'Not configured' }, 503);
 
   const raw = await readLimited(req);
   if (raw === null) return reply({ error: 'Too large' }, 413);
-  if (!await verifySignature(req.headers.get('ElevenLabs-Signature'), raw, secret)) {
-    return reply({ error: 'Unauthorized' }, 401);
-  }
+  const signature = req.headers.get('ElevenLabs-Signature');
+  let signed = false;
+  for (const secret of secrets) signed ||= await verifySignature(signature, raw, secret);
+  if (!signed) return reply({ error: 'Unauthorized' }, 401);
 
   const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, {
     auth: { persistSession: false, autoRefreshToken: false },
@@ -40,7 +43,9 @@ Deno.serve(async req => {
     return reply({ error: 'Invalid JSON' }, 400);
   }
 
-  const result = callFromEvent(event);
+  const { data: usReception } = await db.from('settings').select('value').eq('key', 'us_reception_agent').maybeSingle();
+  const usReceptionId = usReception?.value?.agent_id;
+  const result = callFromEvent(event, typeof usReceptionId === 'string' ? [usReceptionId] : []);
   if (result.ignore) return reply({ ignored: result.ignore });
   if (result.invalid || !result.call) {
     await logFailure(db, result.invalid ?? 'malformed', result.conversationId ?? null);

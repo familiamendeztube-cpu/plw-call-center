@@ -31,7 +31,9 @@ Deno.serve(async (req) => {
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
       { auth: { persistSession: false, autoRefreshToken: false } }
     );
-    const apiKey = Deno.env.get('ELEVENLABS_API_KEY') ?? '';
+    // Owner 2026-12-03: the US campaign runs on its own ElevenLabs account, so it can never use
+    // up the credits of the clients' receptionists and the Costa Rica lines (old account).
+    const apiKey = Deno.env.get('ELEVENLABS_US_API_KEY') ?? '';
     const runnerKey = req.headers.get('X-PLW-Runner');
     if (runnerKey) {
       // Same runner key as the other dialers: the campaign cron carries it; never a browser.
@@ -40,7 +42,9 @@ Deno.serve(async (req) => {
       if (!apiKey) return json({ error: 'Falta configurar ElevenLabs.' }, 503);
       const body = await req.json().catch(() => null);
       // Creates or updates PLW USA — Recepción. Only the server holds the runner key (in Vault).
-      if (body?.action === 'reception') return json(await ensureUsReception(db, apiKey));
+      // The Costa Rica receptionist it copies stays on the old account (ELEVENLABS_API_KEY).
+      if (body?.action === 'reception')
+        return json(await ensureUsReception(db, apiKey, fetch, Deno.env.get('ELEVENLABS_API_KEY') ?? ''));
       if (body?.action === 'inspect') return json(await inspectUs(db, apiKey));
       if (body?.action === 'number_agent') return json(await usNumberAgent(db, apiKey));
       if (body?.action === 'assign_reception') return json(await assignUsReception(db, apiKey));
@@ -207,6 +211,9 @@ async function configureUs(
     provider_agent_id: runtime.data.provider_agent_id,
   };
   let providerId = runtime.data.provider_agent_id;
+  // A stored agent this account doesn't have (moved to a new ElevenLabs account): build Anna here.
+  if (providerId && (await providerRequest(apiKey, `/agents/${encodeURIComponent(providerId)}`)).status === 404)
+    providerId = null;
   if (!providerId) {
     const created = await providerRequest(
       apiKey,

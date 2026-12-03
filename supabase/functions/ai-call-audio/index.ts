@@ -30,11 +30,19 @@ function sessionIdFromJwt(jwt: string): string | null {
   }
 }
 
-async function fetchRecording(apiKey: string, conversationId: string) {
-  return await fetch(
-    `https://api.elevenlabs.io/v1/convai/conversations/${encodeURIComponent(conversationId)}/audio`,
-    { headers: { 'xi-api-key': apiKey } }
-  );
+// Tries each account in order: US calls since 2026-12-03 live on the US account, older ones on
+// the original account. A 404 means "not in this account", so the next key gets a turn.
+async function fetchRecording(apiKeys: string[], conversationId: string) {
+  let response!: Response;
+  for (const apiKey of apiKeys) {
+    response = await fetch(
+      `https://api.elevenlabs.io/v1/convai/conversations/${encodeURIComponent(conversationId)}/audio`,
+      { headers: { 'xi-api-key': apiKey } }
+    );
+    if (response.status !== 404) return response;
+    await response.body?.cancel();
+  }
+  return response;
 }
 
 Deno.serve(async (req) => {
@@ -54,6 +62,10 @@ Deno.serve(async (req) => {
   const adminExport = body?.adminExport === true && (dental || usCall);
   const id = dental ? body.dentalCallId : usCall ? body.usCallId : typeof body?.requestId === 'string' ? body.requestId : '';
   if (!UUID.test(id)) return json({ error: 'Solicitud no válida.' }, 400);
+  // Anna's US calls start on the US account; everything else (and PLW USA — Recepción's
+  // requests, which can be on either) starts on the original one.
+  const usKey = Deno.env.get('ELEVENLABS_US_API_KEY') ?? '';
+  const apiKeys = (usCall ? [usKey, apiKey] : [apiKey, usKey]).filter(Boolean);
 
   // The caller's own session: row-level security returns the call only to the customer's
   // agent (or, for a dental call, the agent who owns it) or an administrator, and rejects
@@ -92,7 +104,7 @@ Deno.serve(async (req) => {
     const row = Array.isArray(resolved) ? resolved[0] : resolved;
     if (row?.staff_role !== 'admin') return json({ error: 'No autorizado.' }, 403);
 
-    const upstream = await fetchRecording(apiKey, data.conversation_id);
+    const upstream = await fetchRecording(apiKeys, data.conversation_id);
     if (!upstream.ok || !upstream.body) {
       console.error('ai-call-audio export upstream', upstream.status);
       return upstream.status === 404
@@ -128,7 +140,7 @@ Deno.serve(async (req) => {
     return json({ url: signed.signedUrl, expiresIn: SIGN_TTL_SECONDS });
   }
 
-  const upstream = await fetchRecording(apiKey, data.conversation_id);
+  const upstream = await fetchRecording(apiKeys, data.conversation_id);
   if (!upstream.ok || !upstream.body) {
     console.error('ai-call-audio upstream', upstream.status);
     return upstream.status === 404
