@@ -140,14 +140,22 @@ test("a call nobody answered becomes a callback on the agent's list, once, unles
     await phoneCall('3055550105', 18, { staff: 'agent-2' });
     await phoneCall('7865550106', 25, { staff: 'agent-2', direction: 'outbound' });
     await phoneCall('3055550101', 2); // too recent to judge
+    // Alejandro talked with this customer; their next try a minute later rang out (12-03).
+    await tx.query(
+      "INSERT INTO prospects(id,business_name,phone,owner_id) VALUES($1,'Carlos El Plomero','+13055550107','agent-2')",
+      [id(502)]
+    );
+    await phoneCall('3055550107', 21, { staff: 'agent-2' });
+    await phoneCall('3055550107', 20, { disposition: 'NO ANSWER' });
 
     assert.equal((await tx.query('SELECT handle_missed_calls() AS made')).rows[0].made, 2);
     const verdicts = (await tx.query('SELECT unique_id, missed FROM asterisk_calls ORDER BY started_at, unique_id')).rows;
     assert.deepEqual(
       verdicts.map((row) => [row.unique_id, row.missed]),
       [
-        ['call-1', true], ['call-2', true], ['call-8', false], ['call-3', true], ['call-4', true],
-        ['call-5', false], ['call-6', true], ['call-7', false], ['call-9', null],
+        ['call-1', true], ['call-2', true], ['call-8', false], ['call-10', false], ['call-11', true],
+        ['call-3', true], ['call-4', true], ['call-5', false], ['call-6', true], ['call-7', false],
+        ['call-9', null],
       ]
     );
     const followups = (await tx.query(
