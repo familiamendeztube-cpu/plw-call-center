@@ -80,3 +80,7 @@ verify_jwt = false
 [functions.elevenlabs-read-probe]
 # One-off read-only ElevenLabs probe (phone numbers + outbound rejection reason); scheduler key only.
 verify_jwt = false
+
+[functions.elevenlabs-reimport-us]
+# ONE-OFF: re-imports the US number into ElevenLabs after it vanished, assigns Anna, saves the id.
+verify_jwt = false

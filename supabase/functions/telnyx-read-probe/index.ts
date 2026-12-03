@@ -13,6 +13,8 @@ const json = (body: unknown, status = 200) =>
     headers: { ...cors, 'Content-Type': 'application/json' },
   });
 
+const fcDataSafe = (d: unknown) => d;
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { headers: cors });
   if (req.method !== 'POST') return json({ error: 'Método no permitido.' }, 405);
@@ -49,6 +51,79 @@ Deno.serve(async (req) => {
       : profilesData;
   } catch (e) {
     out.error_profiles = String(e).slice(0, 300);
+  }
+
+  // SIP connections + the US number's connection (for the ElevenLabs re-import), read-only.
+  try {
+    const conns = await fetch('https://api.telnyx.com/v2/telephony_credentials?page_size=50', {
+      headers: auth,
+      signal: AbortSignal.timeout(15000),
+    });
+    const connsData = await conns.json().catch(() => null);
+    out.sip_connections_status = conns.status;
+    out.sip_connections = Array.isArray(connsData?.data)
+      ? (connsData.data as Record<string, unknown>[]).map((c) => ({
+          id: c.id,
+          connection_name: c.connection_name ?? c.name,
+          active: c.active,
+          sip_signaling_host: c.sip_signaling_host,
+          fqdn: c.fqdn,
+          user_name: c.user_name,
+          has_password: Boolean(c.password),
+          password_field_present: 'password' in c,
+          keys: Object.keys(c).join(','),
+        }))
+      : connsData;
+  } catch (e) {
+    out.error_sip_connections = String(e).slice(0, 300);
+  }
+
+  // The FQDN connection the US number rides on (ElevenLabs re-import needs its host + credentials).
+  try {
+    const fqdns = await fetch('https://api.telnyx.com/v2/fqdns?page_size=50', {
+      headers: auth,
+      signal: AbortSignal.timeout(15000),
+    });
+    const fData = await fqdns.json().catch(() => null);
+    out.fqdns_status = fqdns.status;
+    out.fqdns = Array.isArray(fData?.data)
+      ? (fData.data as Record<string, unknown>[]).map((f) => ({
+          id: f.id,
+          fqdn: f.fqdn,
+          port: f.port,
+          connection_id: f.connection_id,
+        }))
+      : fData;
+  } catch (e) {
+    out.error_fqdns = String(e).slice(0, 300);
+  }
+
+  try {
+    const fqdncs = await fetch('https://api.telnyx.com/v2/fqdn_connections?page_size=50', {
+      headers: auth,
+      signal: AbortSignal.timeout(15000),
+    });
+    const fcData = await fqdncs.json().catch(() => null);
+    out.fqdn_connections_status = fqdncs.status;
+    out.fqdn_connections = Array.isArray(fcData?.data) ? fcData.data : fcDataSafe(fcData);
+  } catch (e) {
+    out.error_fqdn_connections = String(e).slice(0, 300);
+  }
+
+  try {
+    const nums = await fetch('https://api.telnyx.com/v2/phone_numbers?limit=50', {
+      headers: auth,
+      signal: AbortSignal.timeout(15000),
+    });
+    const numsData = await nums.json().catch(() => null);
+    out.phone_numbers_status = nums.status;
+    out.phone_numbers = Array.isArray(numsData?.data)
+      ? (numsData.data as Record<string, unknown>[])
+          .filter((n) => String(n.phone_number ?? '').includes('7547991065'))
+          .map((n) => ({ id: n.id, phone_number: n.phone_number, connection_id: n.connection_id, status: n.status }))
+      : numsData;
+  } catch (e) {
+    out.error_phone_numbers = String(e).slice(0, 300);
   }
 
   try {
