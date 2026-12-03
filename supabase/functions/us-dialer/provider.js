@@ -11,7 +11,6 @@ import {
   US_VOICE_ES,
   US_VOICE_EN,
   US_SCRIPT_VERSION,
-  US_VOICEMAIL_MESSAGE,
   usPrompt,
 } from './usScript.js';
 
@@ -36,7 +35,7 @@ export function usLeadSource(ref, note) {
  * (us_leads.consent_ref_note starts with the site: "elclasificado.com · Los Angeles, CA").
  * Never empty: ElevenLabs needs every variable the prompt names.
  */
-// Anna's greeting and voicemail name the lead's REAL trade (owner, 2026-12-02): the lead's
+// Anna's greeting names the lead's REAL trade (owner, 2026-12-02): the lead's
 // business_type wins; otherwise it is guessed from the business name; empty means Anna asks
 // "¿Qué tipo de servicio ofrecen?" instead of guessing (never a default "plomería").
 const TRADES = [
@@ -357,12 +356,13 @@ export function usAgentConfig(staffName, route, { basicTurn = false } = {}) {
           timezone: 'America/Los_Angeles',
           built_in_tools: {
             end_call: { type: 'system', name: 'end_call', params: { system_tool_type: 'end_call' } },
-            // Owner 2026-11-30: leave the Spanish message (ElevenLabs plays it, then hangs up).
-            // English greetings: Anna says the English one herself (prompt, BUZÓN DE VOZ).
+            // Owner 2026-12-03 night: no voicemails, only people. Without a voicemail_message
+            // ElevenLabs hangs up as soon as it detects voicemail (same as the dental dialer).
+            // null, not omitted: the PATCH must clear the old message on the live agent.
             voicemail_detection: {
               type: 'system',
               name: 'voicemail_detection',
-              params: { system_tool_type: 'voicemail_detection', voicemail_message: US_VOICEMAIL_MESSAGE },
+              params: { system_tool_type: 'voicemail_detection', voicemail_message: null },
             },
             language_detection: LANGUAGE_TOOL,
             skip_turn: SKIP_TURN_TOOL,
@@ -495,7 +495,7 @@ export function usConfigFailures(config, route) {
   if (Object.entries(built).some(([name, value]) => value && !BUILT_IN_TOOLS.includes(name)))
     failures.push('extra_builtin_tool');
   if (!built.voicemail_detection) failures.push('voicemail_detection');
-  else if (text(built.voicemail_detection.params?.voicemail_message) !== text(US_VOICEMAIL_MESSAGE)) failures.push('voicemail_message');
+  else if (text(built.voicemail_detection.params?.voicemail_message)) failures.push('voicemail_message');
   if (!built.language_detection) failures.push('language_detection');
   if (!built.skip_turn) failures.push('skip_turn');
   if (!built.play_keypad_touch_tone) failures.push('keypad');

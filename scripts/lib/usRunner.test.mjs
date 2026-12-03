@@ -14,7 +14,6 @@ import {
   US_FIRST_MESSAGE,
   usPrompt,
   PLW_US_ADDRESS,
-  US_VOICEMAIL_MESSAGE,
 } from '../../supabase/functions/us-dialer/usScript.js';
 
 const ROUTE = { provider_agent_id: 'us_agent' };
@@ -94,7 +93,7 @@ test('the US first message is empty and the opening is the owner’s one-turn gr
   // "No tengo trabajo ahorita" / sick: offer another day and book it (owner 2026-12-03).
   assert.match(prompt, /SIN TRABAJO AHORITA O ENFERMO/);
   assert.match(prompt, /¿Le llamo el jueves en la mañana o mejor en la tarde\?/);
-  assert.match(US_SCRIPT_VERSION, /anna-2026-12-03-us-c3/, 'script version bumped for the voicemail-language pass');
+  assert.match(US_SCRIPT_VERSION, /anna-2026-12-03-us-c4/, 'script version bumped for the no-voicemail pass');
   // Owner's 9-step flow (2026-12-02): one goal — a 10-minute PLW call.
   assert.match(prompt, /REGLA DEL OFICIO/);
   assert.match(prompt, /NUNCA use "plomería" por defecto/);
@@ -111,7 +110,7 @@ test('the US first message is empty and the opening is the owner’s one-turn gr
   assert.match(prompt, /ESTADOS UNIDOS/);
 });
 
-// Owner (2026-12-02): the greeting and voicemail use the lead's real trade. business_type wins;
+// Owner (2026-12-02): the greeting uses the lead's real trade. business_type wins;
 // otherwise it is guessed from the business name; unknown stays empty (Anna asks, never guesses).
 test('the dialer sends Anna the lead’s real trade, guessed from the name when missing', () => {
   assert.equal(usBusinessType('Handyman', 'Jorge Services'), 'Handyman');
@@ -540,33 +539,24 @@ test('a no-answer call ElevenLabs never closes frees its line after 3 minutes; a
   assert.equal((await run(9, talking))[0].state, 'failed', 'but not past 8 minutes');
 });
 
-test('a voicemail gets PLW’s number once, under 15 seconds, in the greeting’s language', () => {
-  // Owner speed pass (2026-12-02): name, PLW, 24/7 bilingual, callback promise — 15 s and hang up.
-  assert.match(US_VOICEMAIL_MESSAGE, /Anna.*Professional Latino Workers/, 'name and company');
-  assert.match(US_VOICEMAIL_MESSAGE, /veinticuatro siete, en inglés y español, y le volvemos a llamar/);
-  assert.match(US_VOICEMAIL_MESSAGE, /siete, cinco, cuatro; siete, nueve, nueve; diez, sesenta y cinco/, 'the number, as digits in words');
-  assert.equal((US_VOICEMAIL_MESSAGE.match(/siete, cinco, cuatro/g) ?? []).length, 1, 'the number is said once');
-  assert.ok(US_VOICEMAIL_MESSAGE.split(/\s+/).length <= 40, 'under 15 seconds');
-  assert.ok(!/presione|Otra vez|marque el 5/i.test(US_VOICEMAIL_MESSAGE), 'no press-5 SMS notice, no repeated number');
+test('Anna never leaves a voicemail: any mailbox hangs up at once, in any language', () => {
+  // Owner 2026-12-03 night: voicemails were ~half of the credits; Anna only talks to people.
   const config = usAgentConfig('Alejandro', ROUTE);
-  assert.equal(config.conversation_config.agent.prompt.built_in_tools.voicemail_detection.params.voicemail_message, US_VOICEMAIL_MESSAGE);
+  const tool = config.conversation_config.agent.prompt.built_in_tools.voicemail_detection;
+  assert.equal(tool.params.system_tool_type, 'voicemail_detection');
+  assert.equal(tool.params.voicemail_message, null, 'null clears the old message on PATCH; no message = hang up');
   const prompt = usPrompt();
-  // Owner 2026-12-03 late: the voicemail message follows the GREETING's language, never a
-  // Spanish tool message over an English greeting.
-  assert.match(prompt, /BUZÓN DE VOZ \(velocidad \+ idioma, regla dura/);
-  assert.match(prompt, /el idioma del mensaje de voz es SIEMPRE el idioma del SALUDO de la contestadora/);
-  assert.match(prompt, /NUNCA use la herramienta voicemail_detection[\s\S]{0,400}?diga USTED MISMA, palabra por palabra en inglés/);
-  assert.match(prompt, /Hi, this is Anna with Professional Latino Workers\. We answer your calls twenty-four seven/);
-  assert.match(prompt, /Our number is seven, five, four; seven, nine, nine; ten, sixty-five/);
-  assert.match(prompt, /Saludo indistinguible[\s\S]{0,300}?trátelo como inglés/);
-  assert.match(prompt, /MENOS DE 15 SEGUNDOS: su nombre, PLW/);
-  assert.match(prompt, /contestamos sus llamadas 24\/7 en inglés y español, le volvemos a llamar/);
-  assert.match(prompt, /BUZÓN LLENO: si el aviso dice que el buzón está lleno/);
-  assert.match(prompt, /cuelgue de inmediato con end_call/);
-  assert.match(prompt, /Nunca pide marcar 5 ni ningún dígito/);
-  assert.doesNotMatch(prompt, /Call us at 754-799-1065\. Again/);
+  assert.match(prompt, /NUNCA deja mensajes de voz, en ningún idioma/);
+  assert.match(prompt, /use DE INMEDIATO la herramienta voicemail_detection: cuelga sola, sin mensaje/);
+  assert.match(prompt, /NO espere el tono, NO hable/);
+  assert.match(prompt, /filtro de llamadas de Google[\s\S]{0,120}?NO es un buzón/, 'call screening still waits for the person');
+  assert.doesNotMatch(prompt, /palabra por palabra en inglés: "Hi, this is Anna/, 'no spoken English voicemail');
+  assert.doesNotMatch(prompt, /seven, five, four; seven, nine, nine/, 'no number left on a mailbox');
+  assert.doesNotMatch(prompt, /mensaje de buzón/);
+  assert.deepEqual(usConfigFailures({ ...config, agent_id: 'us_agent' }, ROUTE), [], 'the built config passes');
+  // A live agent still holding the old message must be re-configured.
   const live = structuredClone({ ...config, agent_id: 'us_agent' });
-  delete live.conversation_config.agent.prompt.built_in_tools.voicemail_detection.params.voicemail_message;
+  live.conversation_config.agent.prompt.built_in_tools.voicemail_detection.params.voicemail_message = 'Hola, soy Anna…';
   assert.ok(usConfigFailures(live, ROUTE).includes('voicemail_message'));
 });
 
