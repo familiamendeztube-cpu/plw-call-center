@@ -181,6 +181,31 @@ plw-agents rotate agent-1
 - Calls to the Hollywood number go from Telnyx straight to the ElevenLabs agent **PLW USA — Demo** (the number is imported in ElevenLabs as **PLW USA — Hollywood**). They don't ring the agents.
 - Anna's US dialer (Marcador IA): not configured or tested yet. **Configurar** only reads ElevenLabs' number list, creates its own US agent, and saves the number and Alejandro's transfer address in PLW. It doesn't touch the Demo agent, the number's inbound assistant or Telnyx. Her transfer to Alejandro is still open: it's a SIP REFER to his browser login on this server, which only works if her calls run through this server.
 
+### Calls to the US number that drop (found 2026-12-03)
+
+Since 11-26 most calls to the US number that no agent answers are cut at 0 seconds: the phone server picks up, finds nobody in the queue and hangs up. The AI receptionist hasn't taken a single call since 11-26. The Costa Rica route (`plw-dental-ring` in `dental/plw-dental.sh`) does it right: 30 s in the queue, then the AI. Make the US route do the same. PLW now turns every missed call from a customer or a business Anna called into a "Devolver llamada perdida" follow-up, but the caller should reach someone the first time.
+
+1. **Find the route** (as root): `grep -n -B2 -A8 'plw-inbound' /etc/asterisk/extensions*.conf` and `asterisk -rx 'dialplan show from-telnyx'` (use whatever context the Telnyx number lands in). If the lines after `Queue(plw-inbound,...)` are only `Hangup()`, that's the bug.
+2. **Fix it**: keep the first line(s) as they are and replace everything from `Queue(` down with this. `elevenlabs-overflow` is the AI receptionist that Costa Rica calls already reach.
+   ```
+    same => n,Queue(plw-inbound,,,,30)
+    same => n,GotoIf($["${QUEUESTATUS}" = "JOINEMPTY"]?ai)
+    same => n,GotoIf($["${QUEUESTATUS}" = "LEAVEEMPTY"]?ai)
+    same => n,GotoIf($["${QUEUESTATUS}" = "JOINUNAVAIL"]?ai)
+    same => n,GotoIf($["${QUEUESTATUS}" = "LEAVEUNAVAIL"]?ai)
+    same => n,GotoIf($["${QUEUESTATUS}" = "TIMEOUT"]?ai)
+    same => n,GotoIf($["${QUEUESTATUS}" = "FULL"]?ai)
+    same => n,Hangup()
+    same => n(ai),Dial(PJSIP/elevenlabs-overflow,45)
+    same => n,Hangup()
+   ```
+   Then `asterisk -rx 'dialplan reload'`. Nothing else changes; calls in progress aren't dropped.
+3. **Test from a mobile phone**, calling the US number:
+   - Every agent logged out of the browser phone: the AI answers within a few seconds (no silence, no hang-up). Ask it for a callback: a request appears in PLW under *Solicitudes IA* within about 2 minutes.
+   - Alejandro logged in but not answering: it rings about 30 s, then the AI answers.
+   - Alejandro answers: a normal call.
+   - 5 minutes later, *Resumen > Llamadas perdidas* in PLW doesn't list the two AI calls.
+
 Everything below was the original plan for a server without a US line, kept for reference only.
 
 Every outbound call goes to the US (owner, 2026-11-26); Costa Rica calls still come in. The Telnyx number carries Anna's US calls, the agents' calls from the browser phone, and the US texts. Anna's calls go ElevenLabs → this server → Telnyx, so her transfers still ring Alejandro's browser phone. Calls to the US number join the same queue as Costa Rica calls; the app labels every caller **EE. UU.** or **Costa Rica**. The app only lets agents dial US numbers; their old Costa Rica lines on this server are left in place. `telnyx/plw-telnyx.sh` adds this next to Vocex without editing anything that exists. It needs `plw-dental` installed first.

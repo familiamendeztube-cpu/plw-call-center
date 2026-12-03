@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { PhoneCallReport } from '@/features/admin/components/PhoneCallReport';
 import { MissedCallsCard } from '@/features/admin/components/MissedCallsCard';
+import { UncontactedAiCallsCard } from '@/features/admin/components/UncontactedAiCallsCard';
 import { CreateInquiryDialog } from '@/features/assignment/components/CreateInquiryDialog';
 import {
   Activity,
@@ -99,6 +100,7 @@ function OverviewContent({
           icon={<FileText size={18} aria-hidden="true" />}
         />
       </div>
+      <UncontactedAiCallsCard agentNames={agentNames} />
       <MissedCallsCard
         prospects={snapshot.prospects}
         agentNames={agentNames}

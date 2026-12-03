@@ -5,7 +5,12 @@ import {
   supabaseAnonKeyValue,
   supabaseFunctionsUrl,
 } from '@/integrations/supabase/client';
-import { AI_CALL_COLUMNS, type AiCall, type AiCallStatus } from '@/features/ai-calls/models/aiCall';
+import {
+  AI_CALL_COLUMNS,
+  type AiCall,
+  type AiCallStatus,
+  type ContactMethod,
+} from '@/features/ai-calls/models/aiCall';
 
 const REFRESH_MS = 30_000;
 
@@ -23,12 +28,20 @@ async function loadAiCalls(prospectId?: string, status?: AiCallStatus): Promise<
   return data as unknown as AiCall[];
 }
 
-export async function setAiCallStatus(requestId: string, status: AiCallStatus): Promise<void> {
+/** Completado needs how the customer was reached and a note; the server refuses it otherwise. */
+export async function setAiCallStatus(
+  requestId: string,
+  status: AiCallStatus,
+  contact?: { method: ContactMethod; note: string }
+): Promise<void> {
   const { error } = await getSupabaseClient().rpc('set_ai_call_status', {
     p_request_id: requestId,
     p_status: status,
+    p_contact_method: contact?.method ?? null,
+    p_contact_note: contact?.note ?? null,
   });
-  if (error) throw new Error('No se pudo cambiar el estado.');
+  // 22023 is the server explaining what is missing; show it as it is.
+  if (error) throw new Error(error.code === '22023' ? error.message : 'No se pudo cambiar el estado.');
 }
 
 /** A customer's AI request, one of Anna's dental calls, or one of Anna's US dialer calls. */

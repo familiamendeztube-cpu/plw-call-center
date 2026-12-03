@@ -109,6 +109,8 @@ const BROWSER_CALLABLE_FUNCTIONS = [
   'admin_save_material',
   'admin_set_gmail_sync',
   'admin_set_setting',
+  // Overdue AI requests, admins only: scripts/lib/aiCallFollowThrough.test.mjs.
+  'admin_uncontacted_ai_calls',
   'admin_update_staff',
   'agent_create_prospect',
   'assign_dental_leads',
@@ -193,7 +195,7 @@ const OWNER_ACTIONS = [
   ['move a follow-up', `SELECT public.reschedule_followup($1, now() + interval '1 day')`],
   ['mark the conversation read', 'SELECT public.mark_conversation_read($1)'],
   ['save a reply draft', `SELECT public.save_draft($1, 'Borrador', 1)`],
-  ['change an AI call status', `SELECT public.set_ai_call_status($1, 'completed')`],
+  ['change an AI call status', `SELECT public.set_ai_call_status($1, 'completed', 'phone', 'Lo llamé y quedamos para el lunes')`],
   ['mark the WhatsApp chat read', 'SELECT public.mark_whatsapp_read($1)'],
 ];
 

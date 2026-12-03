@@ -23,10 +23,12 @@ import {
   AI_CALL_STATUSES,
   AI_CALL_STATUS_LABELS,
   CONTACT_LABELS,
+  MIN_CONTACT_NOTE,
   contactNumber,
   waitingLabel,
   type AiCall,
   type AiCallStatus,
+  type ContactMethod,
 } from '@/features/ai-calls/models/aiCall';
 
 interface AiCallCardProps {
@@ -142,11 +144,19 @@ export function AiCallCard({ call, agentNames, canDial, onChanged }: AiCallCardP
   const dialable = toUsNumber(number ?? '');
   const ownerId = call.prospect?.ownerId ?? null;
 
-  async function changeStatus(status: AiCallStatus) {
+  // Completado opens the contact form instead of saving; requests completed before the rule
+  // (no note) keep it open until the agent fills it in.
+  const [completing, setCompleting] = useState(false);
+  const [method, setMethod] = useState<ContactMethod | null>(null);
+  const [note, setNote] = useState('');
+  const needsNote = call.status === 'completed' && !call.contactNote;
+
+  async function changeStatus(status: AiCallStatus, contact?: { method: ContactMethod; note: string }) {
     setSaving(true);
     try {
-      await setAiCallStatus(call.id, status);
+      await setAiCallStatus(call.id, status, contact);
       setError(null);
+      setCompleting(false);
       onChanged();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'No se pudo cambiar el estado.');
@@ -251,9 +261,13 @@ export function AiCallCard({ call, agentNames, canDial, onChanged }: AiCallCardP
             Estado
             <select
               className="rounded-lg border border-neutral-300 px-2 py-1"
-              value={call.status}
+              value={completing ? 'completed' : call.status}
               disabled={saving}
-              onChange={(event) => void changeStatus(event.target.value as AiCallStatus)}
+              onChange={(event) => {
+                const status = event.target.value as AiCallStatus;
+                if (status === 'completed') setCompleting(true);
+                else void changeStatus(status);
+              }}
             >
               {AI_CALL_STATUSES.map((status) => (
                 <option key={status} value={status}>
@@ -264,6 +278,62 @@ export function AiCallCard({ call, agentNames, canDial, onChanged }: AiCallCardP
           </label>
         ) : null}
       </div>
+      {call.prospectId && (completing || needsNote) ? (
+        <form
+          className="mt-3 flex flex-col gap-2 rounded-lg border border-neutral-200 p-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (method) void changeStatus('completed', { method, note });
+          }}
+        >
+          <fieldset className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+            <legend className="mb-1 font-medium text-plw-ink">
+              {needsNote ? 'Falta anotar cómo contactaste al cliente' : '¿Cómo contactaste al cliente?'}
+            </legend>
+            {(Object.keys(CONTACT_LABELS) as ContactMethod[]).map((value) => (
+              <label key={value} className="flex items-center gap-1.5">
+                <input
+                  type="radio"
+                  name={`contact-${call.id}`}
+                  required
+                  checked={method === value}
+                  onChange={() => setMethod(value)}
+                />
+                {CONTACT_LABELS[value]}
+              </label>
+            ))}
+          </fieldset>
+          <textarea
+            aria-label="Nota del contacto"
+            required
+            minLength={MIN_CONTACT_NOTE}
+            maxLength={500}
+            rows={2}
+            value={note}
+            onChange={(event) => setNote(event.target.value)}
+            placeholder="Ej.: Lo llamé, le interesa la demo; quedamos el lunes a las 10."
+            className="rounded-lg border border-neutral-300 px-2 py-1 text-sm"
+          />
+          <div className="flex gap-2">
+            <Button size="sm" type="submit" disabled={saving}>
+              Guardar y completar
+            </Button>
+            {completing && !needsNote ? (
+              <Button size="sm" variant="ghost" type="button" onClick={() => setCompleting(false)}>
+                Cancelar
+              </Button>
+            ) : null}
+          </div>
+        </form>
+      ) : null}
+      {call.contactNote ? (
+        <p className="mt-3 text-sm text-neutral-700">
+          <span className="font-medium">
+            Contacto{call.contactMethod ? ` por ${CONTACT_LABELS[call.contactMethod]}` : ''}:
+          </span>{' '}
+          {call.contactNote}
+        </p>
+      ) : null}
       {error ? (
         <p role="alert" className="mt-2 text-sm text-danger-700">
           {error}

@@ -10,6 +10,10 @@ export const AI_CALL_STATUS_LABELS: Record<AiCallStatus, string> = {
 export const AI_CALL_STATUSES = Object.keys(AI_CALL_STATUS_LABELS) as AiCallStatus[];
 
 export const CONTACT_LABELS = { phone: 'Llamada', whatsapp: 'WhatsApp', email: 'Correo' } as const;
+export type ContactMethod = keyof typeof CONTACT_LABELS;
+
+/** Same minimum as set_ai_call_status, which refuses Completado without it. */
+export const MIN_CONTACT_NOTE = 10;
 
 export interface AiCall {
   id: string;
@@ -21,7 +25,7 @@ export interface AiCall {
   businessName: string | null;
   businessType: string | null;
   reason: string | null;
-  preferredContact: keyof typeof CONTACT_LABELS | null;
+  preferredContact: ContactMethod | null;
   preferredTime: string | null;
   consent: boolean | null;
   summary: string | null;
@@ -30,6 +34,9 @@ export interface AiCall {
   status: AiCallStatus;
   statusBy: string | null;
   statusAt: string | null;
+  /** How the agent reached the customer, recorded when marking Completado. */
+  contactMethod: ContactMethod | null;
+  contactNote: string | null;
   prospect: { ownerId: string | null } | null;
 }
 
@@ -53,6 +60,8 @@ export const AI_CALL_COLUMNS = [
   'status',
   'statusBy:status_by',
   'statusAt:status_at',
+  'contactMethod:contact_method',
+  'contactNote:contact_note',
   'prospect:prospects(ownerId:owner_id)',
 ].join(',');
 

@@ -9,6 +9,8 @@ export interface PhoneRecord {
   disposition: string;
   talkSeconds: number;
   startedAt: string;
+  /** The server's verdict 5 minutes after the call (handle_missed_calls); null until then. */
+  missed: boolean | null;
 }
 
 export interface MissedCall {
@@ -20,8 +22,9 @@ export interface MissedCall {
 }
 
 /**
- * Inbound calls nobody answered: no agent and not the AI receptionist (her answer is a leg too,
- * and those callers are in Solicitudes IA). Newest first.
+ * Inbound calls nobody answered: no agent and not the AI receptionist (those callers are in
+ * Solicitudes IA). The server decides, since a call it picked up and dropped at 0 s also says
+ * ANSWERED. Newest first.
  */
 export function missedCalls(records: PhoneRecord[]): MissedCall[] {
   const calls = new Map<string, PhoneRecord[]>();
@@ -33,15 +36,14 @@ export function missedCalls(records: PhoneRecord[]): MissedCall[] {
   const missed: MissedCall[] = [];
   for (const legs of calls.values()) {
     const [first] = legs;
-    if (first.direction !== 'inbound' || legs.some((leg) => leg.disposition === 'ANSWERED'))
-      continue;
+    if (first.direction !== 'inbound' || !legs.some((leg) => leg.missed)) continue;
     const digits = phoneKey(first.number);
     const later = records
       .filter(
         (record) =>
           phoneKey(record.number) === digits &&
           record.startedAt > first.startedAt &&
-          (record.direction === 'outbound' || record.disposition === 'ANSWERED')
+          (record.direction === 'outbound' || record.staffId !== null || record.missed === false)
       )
       .sort((a, b) => a.startedAt.localeCompare(b.startedAt))[0];
     missed.push({

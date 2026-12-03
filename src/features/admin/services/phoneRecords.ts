@@ -10,6 +10,7 @@ interface PhoneRecordRow {
   disposition: string;
   talk_seconds: number;
   started_at: string;
+  missed: boolean | null;
 }
 
 /** The phone server's call legs (administrators read them all), newest first. */
@@ -17,7 +18,7 @@ export async function loadPhoneRecords(days: number, number?: string): Promise<P
   const since = new Date(Date.now() - days * 86_400_000).toISOString();
   let query = getSupabaseClient()
     .from('asterisk_calls')
-    .select('linked_id,staff_id,direction,number,disposition,talk_seconds,started_at')
+    .select('linked_id,staff_id,direction,number,disposition,talk_seconds,started_at,missed')
     .gte('started_at', since)
     .order('started_at', { ascending: false })
     .limit(5000);
@@ -32,5 +33,6 @@ export async function loadPhoneRecords(days: number, number?: string): Promise<P
     disposition: row.disposition,
     talkSeconds: row.talk_seconds,
     startedAt: row.started_at,
+    missed: row.missed,
   }));
 }
