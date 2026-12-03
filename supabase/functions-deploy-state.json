@@ -25,6 +25,14 @@
       "hasChanged": false,
       "hash": "92934cc4cc6544b8107afc8ca6152be22fe7a204005d8566907c705f7a7138c2"
     },
+    "elevenlabs-assign-us": {
+      "hasChanged": false,
+      "hash": "606a0e32d0522ef14fe34f4165cab65acf51955268e9242b9245053af856caf4"
+    },
+    "elevenlabs-list-agents": {
+      "hasChanged": false,
+      "hash": "54b86ec5dd85a583c694eafe2a03149c35006089305fc311c96feb7d62d3d57e"
+    },
     "elevenlabs-read-probe": {
       "hasChanged": false,
       "hash": "a4c654ac80ab77f916944ac67e8772fdcf1ac846b1e45e3f7edaaa9309669c8d"
@@ -83,7 +91,7 @@
     },
     "us-dialer": {
       "hasChanged": false,
-      "hash": "30181d650610a7cfe336001392595030f4e70b805347b1fa9e2908b29b31c53b"
+      "hash": "85ce3bff92a37bb59f0cafa7a3baaf8ebc9e4b378f3fb374524f65638153801d"
     },
     "us-sms": {
       "hasChanged": false,
@@ -92,14 +100,6 @@
     "whatsapp": {
       "hasChanged": false,
       "hash": "07be34126010cc7f64eb0eeb150cd3636a8c48f16471493f9a8d83b943302c6b"
-    },
-    "elevenlabs-list-agents": {
-      "hasChanged": false,
-      "hash": "54b86ec5dd85a583c694eafe2a03149c35006089305fc311c96feb7d62d3d57e"
-    },
-    "elevenlabs-assign-us": {
-      "hasChanged": false,
-      "hash": "606a0e32d0522ef14fe34f4165cab65acf51955268e9242b9245053af856caf4"
     }
   }
 }

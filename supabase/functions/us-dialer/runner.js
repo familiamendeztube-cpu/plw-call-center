@@ -35,20 +35,18 @@ const CHANNEL_BACKOFF_S = 30;
 export const isPaused = (runtime) => runtime.paused === true;
 
 /**
- * How many lines may claim a call right now: the dialer's own max_lines, minus the calls
- * Telnyx still has open even if the DB called them finished, and never above the profile's
- * concurrent_call_limit. Unknown numbers never reduce the budget below max_lines.
+ * How many lines may claim a call right now: the dialer's own max_lines, never above the
+ * profile's concurrent_call_limit minus one spare channel. Owner 2026-12-03 evening: Telnyx's
+ * "active calls" list kept counting hung-up calls for minutes (channels release late), which
+ * throttled the dialer to 1-2 calls/tick with 10 lines free. The real in-flight count is the
+ * DB's own (claim_us_call counts reserved/started/uncertain under its lock), so the stale
+ * Telnyx list is no longer subtracted; the spare channel absorbs the just-hung-up 403s (D3).
  */
 export function lineBudget(runtime, budget) {
   const max = Math.max(1, runtime?.max_lines ?? 1);
   if (!budget) return max;
-  const open = Number.isFinite(budget.openCalls) ? budget.openCalls : 0;
-  // Telnyx counts a just-hung-up call against the channel limit for a moment after Anna's own
-  // provider call already got the 403 (16× D3 on 12-03): stay one channel below the profile's
-  // real ceiling. Unknown profile limit keeps max_lines untouched.
   const profile = Number.isFinite(budget.profileLimit) && budget.profileLimit !== null ? Math.max(1, budget.profileLimit - 1) : null;
-  const ceiling = Math.min(max, profile ?? max);
-  return Math.max(0, ceiling - open);
+  return Math.min(max, profile ?? max);
 }
 
 export async function telnyxLineBudget(fetchImpl = fetch, apiKey = globalThis.Deno?.env?.get('TELNYX_API_KEY') ?? '') {
@@ -68,9 +66,9 @@ export async function telnyxLineBudget(fetchImpl = fetch, apiKey = globalThis.De
     .map((p) => Number(p?.concurrent_call_limit))
     .filter((n) => Number.isFinite(n) && n > 0);
   const profileLimit = limits.length ? Math.min(...limits) : null;
-  const active = await get('https://api.telnyx.com/v2/calls?filter[status]=active&page_size=100');
-  const openCalls = Number.isFinite(Number(active?.data?.length)) ? active.data.length : null;
-  return profileLimit === null && openCalls === null ? null : { profileLimit, openCalls };
+  // No "active calls" read: that list lags minutes behind (channels release late) and starved
+  // the dialer. claim_us_call's own DB count is the source of truth for lines in flight.
+  return profileLimit === null ? null : { profileLimit };
 }
 
 async function checked(query) {

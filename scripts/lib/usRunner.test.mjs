@@ -341,22 +341,20 @@ test('403 refusals are classified: channel waits, daily pauses, lead rejections 
   assert.equal(usRefusalKind(null), '');
 });
 
-// The runner never opens more lines than Telnyx allows, counting calls still open there even
-// when the DB already closed them; on a failed read the own max_lines wins.
-test('the line budget respects the Telnyx channel limit and its open calls', () => {
+// The runner never opens more lines than Telnyx's profile allows (minus one spare channel for
+// the just-hung-up 403s); on a failed read the own max_lines wins. The "active calls" list is
+// NOT subtracted: it lags minutes behind (channels release late) and starved the dialer (12-03).
+test('the line budget respects the Telnyx profile cap without the stale open-calls list', () => {
   const runtime = { max_lines: 10 };
   assert.equal(lineBudget(runtime, null), 10, 'no probe data: the dialer keeps its lines');
-  assert.equal(lineBudget(runtime, { profileLimit: null, openCalls: 3 }), 7, 'calls open at Telnyx count');
-  // Owner 2026-12-03: stay ONE channel below the profile limit — the just-hung-up 403s (D3) hit
-  // the real ceiling even with openCalls already subtracted.
-  assert.equal(lineBudget(runtime, { profileLimit: 8, openCalls: 0 }), 7, 'one channel below the profile cap');
-  assert.equal(lineBudget(runtime, { profileLimit: 8, openCalls: 8 }), 0, 'nothing free: no claim');
-  assert.equal(lineBudget(runtime, { profileLimit: 8, openCalls: 9 }), 0, 'nothing free: no claim');
-  assert.equal(lineBudget({ max_lines: 5 }, { profileLimit: 20, openCalls: 2 }), 3, 'never above max_lines, open calls count');
-  assert.equal(lineBudget({ max_lines: 10 }, { profileLimit: 3, openCalls: 1 }), 1, 'a tiny profile cap still applies (3 - 1 spare - 1 open)');
+  assert.equal(lineBudget(runtime, { profileLimit: null }), 10, 'unknown profile limit keeps max_lines');
+  assert.equal(lineBudget(runtime, { profileLimit: 8 }), 7, 'one channel below the profile cap');
+  assert.equal(lineBudget(runtime, { profileLimit: 11 }), 10, 'never above max_lines');
+  assert.equal(lineBudget({ max_lines: 5 }, { profileLimit: 20 }), 5, 'never above max_lines');
+  assert.equal(lineBudget({ max_lines: 10 }, { profileLimit: 3 }), 2, 'a tiny profile cap still applies');
 });
 
-test('the Telnyx probe is read-only: profile limits plus calls open right now', async () => {
+test('the Telnyx probe is read-only: profile limits only, no stale active-calls read', async () => {
   const sent = [];
   const fetchImpl = async (url, init) => {
     sent.push({ url, auth: init.headers.Authorization });
@@ -364,9 +362,9 @@ test('the Telnyx probe is read-only: profile limits plus calls open right now', 
       return { ok: true, json: async () => ({ data: [{ concurrent_call_limit: 10 }, { concurrent_call_limit: null }] }) };
     return { ok: true, json: async () => ({ data: [{}, {}, {}] }) };
   };
-  assert.deepEqual(await telnyxLineBudget(fetchImpl, 'tk'), { profileLimit: 10, openCalls: 3 });
+  assert.deepEqual(await telnyxLineBudget(fetchImpl, 'tk'), { profileLimit: 10 });
   assert.match(sent[0].url, /outbound_voice_profiles/);
-  assert.match(sent[1].url, /filter\[status\]=active/);
+  assert.ok(sent.every((s) => !/filter\[status\]=active/.test(s.url)), 'no active-calls read');
   assert.ok(sent.every((s) => s.auth === 'Bearer tk'), 'read-only with the account key');
   assert.equal(await telnyxLineBudget(fetchImpl, ''), null, 'no key: no probe, the dialer keeps max_lines');
   const failing = async () => {
