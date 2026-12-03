@@ -22,3 +22,6 @@ dist-ssr
 *.sw?
 .env
 supabase/.temp
+
+# TypeScript incremental build cache
+*.tsbuildinfo
