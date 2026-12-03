@@ -71,6 +71,7 @@ export function toProspect(row: Record<string, unknown>): Prospect {
     nextAction: readString(row, 'next_action'),
     nextFollowUpAt: readNullableString(row, 'next_follow_up_at'),
     createdAt: readString(row, 'created_at'),
+    updatedAt: readString(row, 'updated_at'),
   };
 }
 

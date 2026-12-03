@@ -18,6 +18,7 @@ export function buildDemoProspects(now: Date): Prospect[] {
       nextAction: 'Confirmar fecha de demostración con la gerencia',
       nextFollowUpAt: hoursFrom(now, 3),
       createdAt: hoursFrom(now, -72),
+      updatedAt: hoursFrom(now, -72),
     },
     {
       id: 'prospect-martillo',
@@ -34,6 +35,7 @@ export function buildDemoProspects(now: Date): Prospect[] {
       nextAction: 'Responder consulta sobre planes para tres sucursales',
       nextFollowUpAt: hoursFrom(now, 1),
       createdAt: hoursFrom(now, -5),
+      updatedAt: hoursFrom(now, -5),
     },
     {
       id: 'prospect-sol-tropical',
@@ -50,6 +52,7 @@ export function buildDemoProspects(now: Date): Prospect[] {
       nextAction: 'Preparar demostración del módulo de citas',
       nextFollowUpAt: hoursFrom(now, 26),
       createdAt: hoursFrom(now, -120),
+      updatedAt: hoursFrom(now, -120),
     },
     {
       id: 'prospect-rias',
@@ -66,6 +69,7 @@ export function buildDemoProspects(now: Date): Prospect[] {
       nextAction: 'Revisar dudas sobre la propuesta enviada',
       nextFollowUpAt: hoursFrom(now, -4),
       createdAt: hoursFrom(now, -240),
+      updatedAt: hoursFrom(now, -240),
     },
     {
       id: 'prospect-monteverde',
@@ -82,6 +86,7 @@ export function buildDemoProspects(now: Date): Prospect[] {
       nextAction: 'Llamar para conocer el resultado de la revisión interna',
       nextFollowUpAt: hoursFrom(now, 6),
       createdAt: hoursFrom(now, -300),
+      updatedAt: hoursFrom(now, -300),
     },
     {
       id: 'prospect-cartago',
@@ -98,6 +103,7 @@ export function buildDemoProspects(now: Date): Prospect[] {
       nextAction: 'Programar capacitación inicial del equipo',
       nextFollowUpAt: null,
       createdAt: hoursFrom(now, -500),
+      updatedAt: hoursFrom(now, -500),
     },
     {
       id: 'prospect-san-rafael',
@@ -114,6 +120,7 @@ export function buildDemoProspects(now: Date): Prospect[] {
       nextAction: 'Sin acción pendiente',
       nextFollowUpAt: null,
       createdAt: hoursFrom(now, -800),
+      updatedAt: hoursFrom(now, -800),
     },
     {
       id: 'prospect-brisas',
@@ -130,6 +137,7 @@ export function buildDemoProspects(now: Date): Prospect[] {
       nextAction: 'Asignar agente y responder primera consulta',
       nextFollowUpAt: null,
       createdAt: hoursFrom(now, -2),
+      updatedAt: hoursFrom(now, -2),
     },
     {
       id: 'prospect-cafe-valle',
@@ -146,6 +154,7 @@ export function buildDemoProspects(now: Date): Prospect[] {
       nextAction: 'Asignar agente y revisar formulario recibido',
       nextFollowUpAt: null,
       createdAt: hoursFrom(now, -1),
+      updatedAt: hoursFrom(now, -1),
     },
   ];
 }

@@ -2,6 +2,7 @@ import type { AgentId } from '@/features/auth/models/agent';
 
 export const SALES_STAGES = [
   'new',
+  'interested',
   'contacted',
   'demo_scheduled',
   'proposal_sent',
@@ -14,6 +15,7 @@ export type SalesStage = (typeof SALES_STAGES)[number];
 
 export const SALES_STAGE_LABELS: Record<SalesStage, string> = {
   new: 'Nuevo',
+  interested: 'Interesado',
   contacted: 'Contactado',
   demo_scheduled: 'Demo agendada',
   proposal_sent: 'Propuesta enviada',
@@ -48,4 +50,5 @@ export interface Prospect {
   nextAction: string;
   nextFollowUpAt: string | null;
   createdAt: string;
+  updatedAt: string;
 }

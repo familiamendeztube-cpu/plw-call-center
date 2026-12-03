@@ -1,6 +1,7 @@
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { authorizeAdmin } from './auth.ts';
 import { runUsTick, dispatchUsCall, syncUsCalls, reconcileUsStuckCalls } from './runner.js';
+import { runRemarkerTick, syncRemarkerCalls, reconcileRemarkerCalls, dispatchRemarkerCall } from './remarkerRunner.js';
 import { assignUsReception, ensureUsReception, usNumberAgent } from './reception.js';
 import {
   findPhoneNumberId,
@@ -50,6 +51,12 @@ Deno.serve(async (req) => {
       if (body?.action === 'assign_reception') return json(await assignUsReception(db, apiKey));
       if (body?.action === 'configure') return await configureUs(db, apiKey, body.callerNumber);
       if (body?.action === 'voices') return json(await usVoices(db, apiKey));
+      // The remarker's own cron tick (same runner key, action remarker_tick): it never dials
+      // while the main dialer runs — claim_remarker_call enforces that under its lock.
+      if (body?.action === 'remarker_tick') {
+        await runRemarkerTick(db, apiKey);
+        return json({ ok: true });
+      }
       await runUsTick(db, apiKey);
       return json({ ok: true });
     }
@@ -73,6 +80,25 @@ Deno.serve(async (req) => {
       await syncUsCalls(db, apiKey);
       await reconcileUsStuckCalls(db, apiKey).catch(() => {});
       return json({ ok: true });
+    }
+
+    if (input.action === 'remarker_sync') {
+      await syncRemarkerCalls(db, apiKey);
+      await reconcileRemarkerCalls(db, apiKey).catch(() => {});
+      return json({ ok: true });
+    }
+
+    if (input.action === 'remarker_test') {
+      const phone = normalizeUsPhone(input.phone);
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.requestId ?? ''))
+        return json({ error: 'Solicitud de prueba no válida: vuelva a abrir la página e inténtelo de nuevo.' }, 400);
+      if (!phone)
+        return json({ error: 'Revise el teléfono: use un número de EE. UU. de 10 dígitos con área, con o sin el 1 inicial.' }, 400);
+      const { data: claim, error } = await userDb.rpc('reserve_remarker_test', { p_id: input.requestId, p_phone: phone });
+      if (error || !claim)
+        return json({ error: `No se pudo reservar la prueba${error?.message ? `: ${error.message.slice(0, 200)}` : '.'}` }, 409);
+      if (claim.claimed) await dispatchRemarkerCall(db, apiKey, claim);
+      return json({ ok: true, id: claim.call.id });
     }
 
     if (input.action === 'configure') return await configureUs(db, apiKey, input.callerNumber);

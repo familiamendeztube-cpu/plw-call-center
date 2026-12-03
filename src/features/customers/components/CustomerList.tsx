@@ -27,6 +27,10 @@ const STAGE_COLORS: Record<SalesStage, TagColors> = {
     tag: 'bg-sky-400/15 text-sky-200 ring-sky-400/30 hover:bg-sky-400/25',
     active: 'bg-sky-700 text-white ring-sky-700',
   },
+  interested: {
+    tag: 'bg-lime-400/15 text-lime-200 ring-lime-400/30 hover:bg-lime-400/25',
+    active: 'bg-lime-700 text-white ring-lime-700',
+  },
   contacted: {
     tag: 'bg-indigo-400/15 text-indigo-200 ring-indigo-400/30 hover:bg-indigo-400/25',
     active: 'bg-indigo-600 text-white ring-indigo-600',

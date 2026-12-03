@@ -58,6 +58,7 @@ export function createDemoAssignmentService(state: DemoState): AssignmentService
         nextAction: '',
         nextFollowUpAt: null,
         createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
       };
       state.prospects = [prospect, ...state.prospects];
       return prospect.id;

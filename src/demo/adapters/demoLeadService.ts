@@ -61,6 +61,7 @@ export function createDemoLeadService(state: DemoState): LeadService {
         nextAction: '',
         nextFollowUpAt: null,
         createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
       };
       state.prospects = [prospect, ...state.prospects];
       return { ...prospect };

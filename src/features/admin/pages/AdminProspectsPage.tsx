@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/Button';
 import { ReassignDialog } from '@/features/assignment/components/ReassignDialog';
 import { AdminCustomerDrawer } from '@/features/admin/components/AdminCustomerDrawer';
 import { AdminSnapshotBoundary } from '@/features/admin/components/AdminSnapshotBoundary';
+import { ProspectRemarkerPanel } from '@/features/admin/components/ProspectRemarkerPanel';
 import { useAdminSnapshot } from '@/features/admin/hooks/useAdminSnapshot';
 import type { AdminSnapshot } from '@/features/admin/models/overview';
 import { buildAgentNameMap } from '@/features/admin/models/lookups';
@@ -49,7 +50,12 @@ export function AdminProspectsPage() {
         actions={<DemoDataNote />}
       />
       <AdminSnapshotBoundary state={state} reload={reload}>
-        {(snapshot) => <ProspectsTable snapshot={snapshot} onChanged={refresh} />}
+        {(snapshot) => (
+          <div className="flex flex-col gap-6">
+            <ProspectRemarkerPanel />
+            <ProspectsTable snapshot={snapshot} onChanged={refresh} />
+          </div>
+        )}
       </AdminSnapshotBoundary>
     </div>
   );
@@ -76,8 +82,21 @@ function ProspectsTable({
   );
   const sources = [...new Set(snapshot.prospects.map((prospect) => prospect.source))].sort();
   const now = Date.now();
+  // Owner rule 4: a prospect re-engaged by the remarker (stage "interested") jumps to the top,
+  // most recent contact first.
+  const ordered = useMemo(
+    () =>
+      [...snapshot.prospects].sort((a, b) => {
+        const ai = a.stage === 'interested' ? 1 : 0;
+        const bi = b.stage === 'interested' ? 1 : 0;
+        if (ai !== bi) return bi - ai;
+        if (ai) return b.updatedAt.localeCompare(a.updatedAt);
+        return 0;
+      }),
+    [snapshot.prospects]
+  );
 
-  const visible = snapshot.prospects.filter(
+  const visible = ordered.filter(
     (prospect) =>
       matchesCustomerQuery(prospect, query) &&
       (owner === ALL ||
