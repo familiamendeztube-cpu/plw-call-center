@@ -72,11 +72,33 @@ async function handleLogin(body: Record<string, unknown>) {
 
   const email = `${staffId}@staff.plw-callcenter.example`;
   let authUserId = result.auth_user_id ?? null;
-  const password = authUserId ? '' : randomPassword();
 
-  if (!authUserId) {
-    // The password is set ONCE here and NEVER rotated: updating it on every sign-in made
-    // Supabase Auth revoke the user's live sessions, killing other open devices mid-shift.
+  // The auth password is stored once per staff member in staff_auth_secrets and reused for
+  // every later sign-in. It is NEVER rotated: rotating it made Supabase Auth revoke the
+  // user's live sessions, killing other open devices mid-shift. The table is invisible to
+  // browsers (RLS, service_role only); only the session tokens go back to the client.
+  let password = '';
+  if (authUserId) {
+    const { data: stored, error: secretError } = await admin
+      .from('staff_auth_secrets')
+      .select('secret')
+      .eq('staff_id', staffId)
+      .maybeSingle();
+    if (secretError) throw secretError;
+    if (stored?.secret) {
+      password = stored.secret;
+    } else {
+      // First login after the stable-password deploy: set the stored password exactly once.
+      password = randomPassword();
+      const { error: updateError } = await admin.auth.admin.updateUserById(authUserId, { password });
+      if (updateError) throw updateError;
+      const { error: insertError } = await admin
+        .from('staff_auth_secrets')
+        .insert({ staff_id: staffId, secret: password });
+      if (insertError) throw insertError;
+    }
+  } else {
+    password = randomPassword();
     const { data: created, error: createError } = await admin.auth.admin.createUser({
       email,
       email_confirm: true,
@@ -89,6 +111,10 @@ async function handleLogin(body: Record<string, unknown>) {
       p_auth_user_id: authUserId,
     });
     if (linkError) throw linkError;
+    const { error: insertError } = await admin
+      .from('staff_auth_secrets')
+      .insert({ staff_id: staffId, secret: password });
+    if (insertError) throw insertError;
   }
 
   const anon = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
