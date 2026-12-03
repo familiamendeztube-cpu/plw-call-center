@@ -200,6 +200,9 @@ export function isLineRefusal(message) {
 // pause the campaign and the alert names the cause. Anything else is the lead's own line.
 export function usRefusalKind(message) {
   const text = String(message ?? '');
+  // D24: that number's per-minute price is above the outbound profile's max destination rate.
+  // It is the lead's own line, not ours: it never pauses the campaign (it still says SIP 403).
+  if (/destination rate limit/i.test(text)) return '';
   if (/channel limit/i.test(text)) return 'channel';
   if (/SIP 403|403 Forbidden|Daily OB profile limit|AI agent you are trying to reach is not available/i.test(text))
     return 'daily';

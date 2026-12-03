@@ -180,6 +180,9 @@ export async function dispatchUsCall(db, apiKey, claim, fetchImpl = fetch) {
   );
   if (rejected) {
     await recordUsResult(db, { ...call, error: `El proveedor rechazó la llamada${reason}.` }, reason);
+    // Refused by our own side (lines full, daily limit, no credits): the business never heard a
+    // ring, so the lead gets its attempt back and stays fresh (61 leads lost one on 12-03).
+    if (usRefusalKind(reason)) await checked(db.rpc('us_give_back_refused_call', { p_call_id: call.id }));
     // 404/604 = the number does not exist anywhere: mark the lead so no later day redials it
     // (owner 2026-12-02; today's batch is already backfilled by migration).
     if (/SIP (404|604)/.test(reason) && call.lead_id)

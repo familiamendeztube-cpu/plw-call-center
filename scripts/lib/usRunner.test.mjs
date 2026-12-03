@@ -277,6 +277,22 @@ test('ElevenLabs out of credits pauses the campaign like a Telnyx 403; a dead nu
   assert.deepEqual(await dial({ success: false, message: 'dial failed with 404 Not Found (SIP 404)' }), ['']);
 });
 
+// 12-03: 61 leads lost their first try to Telnyx channel 403s; the business never heard a ring.
+test('a call our own side refused gives the lead its attempt back; the lead’s own line does not', async () => {
+  const givenBack = async (message) => {
+    const db = fakeDb({ us_dialer_runtime: RUNTIME });
+    await dispatchUsCall(db, 'key', { call: { id: 'c', is_test: false, phone: '+13055551234', lead_id: 'l' }, lead: {} }, async () => ({
+      ok: true, status: 200, json: async () => ({ success: false, message }),
+    }));
+    return db.rpcs.filter((r) => r.name === 'us_give_back_refused_call').map((r) => r.args.p_call_id);
+  };
+  assert.deepEqual(await givenBack('dial failed with 403 Connection channel limit exceeded D3 (SIP 403)'), ['c']);
+  assert.deepEqual(await givenBack('dial failed with 403 Daily OB profile limit exceeded D7 (SIP 403)'), ['c']);
+  assert.deepEqual(await givenBack('dial failed with 404 Not Found (SIP 404)'), []);
+  assert.deepEqual(await givenBack('dial failed with 603 Network Blocked (SIP 603)'), []);
+  assert.deepEqual(await givenBack('dial failed with 403 Maximum destination rate limit exceeded D24 (SIP 403)'), []);
+});
+
 // Owner 2026-12-02: the 22:17 pause was a CHANNEL 403 (D3), not money. Channels wait 30 s and
 // retry with fewer lines; only the daily profile limit (D7) or credits pause, and the alert
 // names the cause.
@@ -288,6 +304,8 @@ test('403 refusals are classified: channel waits, daily pauses, lead rejections 
   assert.equal(usRefusalKind('The AI agent you are trying to reach is not available.'), 'daily');
   assert.equal(usRefusalKind('dial failed with 603 Network Blocked (SIP 603)'), '');
   assert.equal(usRefusalKind('dial failed with 404 Not Found (SIP 404)'), '');
+  // D24 = that number costs more per minute than the profile allows: the lead's line, never a pause.
+  assert.equal(usRefusalKind('dial failed with 403 Maximum destination rate limit exceeded D24 (SIP 403)'), '');
   assert.equal(usRefusalKind(''), '');
   assert.equal(usRefusalKind(null), '');
 });

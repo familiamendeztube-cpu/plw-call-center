@@ -210,6 +210,11 @@ test('us_lead_priority scores Spanish leads up and chains down', async () =>
     assert.ok(chain < 40, `a franchise lands BAJA (${chain})`);
     const plain = await score('Miami Services LLC', '', '');
     assert.ok(plain >= 40 && plain < 70, `no signals: MEDIA (${plain})`);
+    // Chains match as words (\m \M; \b is a backspace in Postgres): the franchise sinks, an
+    // independent "Ace" or "Angie's" business does not.
+    assert.ok((await score('Ace Handyman Services', '', '')) < (await score('Ace Pools', '', '')), 'Ace Handyman is the chain');
+    assert.equal(await score("Angie's Cleaning Service", '', ''), await score('Rosa Cleaning Service', '', ''), 'Angie is not Angi');
+    assert.ok((await score('Angi Services', '', '')) < (await score('Rosa Cleaning Service', '', '')), 'Angi is');
     // Ties in priority keep the east-coast-first, then creation order (tested via claim).
     await tx.exec('RESET ROLE');
     await tx.query("SELECT set_config('request.jwt.claims','{}',true)");
@@ -576,6 +581,54 @@ test('line refusals pause the campaign on the second DAILY one, once, and a call
     // Only the runner may count.
     await as(tx, ADMIN);
     await denied(tx, "SELECT record_us_line_result('daily')", [], /permission denied/);
+  }));
+
+// 12-03: 61 leads lost a try to channel 403s that never rang. The runner gives them back.
+test('a refused call is given back: the lead is fresh again and the dial is returned', () =>
+  fixture(async (tx, campaign) => {
+    await tx.exec(READY);
+    await lead(tx, campaign, 1, '+13055550101', 'America/New_York');
+    await lead(tx, campaign, 2, '+13055550102', 'America/New_York');
+    // Lead 1 had a real voicemail Monday; lead 2 was never called before.
+    await tx.query(
+      `INSERT INTO us_calls(lead_id,campaign_id,staff_id,phone,provider_agent_id,state,outcome,conversation_id,created_at)
+       VALUES($1,$2,'agent-2','+13055550101','us_agent','completed','VOICEMAIL','conv_1','2026-11-30T15:00:00Z')`,
+      [id(501), campaign]
+    );
+    await tx.query("UPDATE us_leads SET last_call_at='2026-11-30T15:00:00Z' WHERE id=$1", [id(501)]);
+    await tx.query("UPDATE us_dialer_runtime SET checked_at='2026-12-01', dialed_today=0");
+    // Tuesday's claims, each refused by Telnyx at dial time (failed, no conversation).
+    const refusedAt = async (at) => {
+      await as(tx);
+      const claim = (await tx.query('SELECT claim_us_call($1) AS c', [at])).rows[0].c;
+      await tx.exec('RESET ROLE');
+      await tx.query(
+        "UPDATE us_calls SET state='failed', created_at=$2, error='dial failed with 403 Connection channel limit exceeded D3 (SIP 403)' WHERE id=$1",
+        [claim.call.id, at]
+      );
+      return claim;
+    };
+    const claims = [
+      await refusedAt('2026-12-01T15:00:00Z'), // 10:00 New York: the fresh lead 2
+      await refusedAt('2026-12-01T17:30:00Z'), // 12:30 New York pickup strip: lead 1's retry
+    ];
+    assert.deepEqual(claims.map((c) => c.lead.id), [id(502), id(501)]);
+    await as(tx);
+    for (const claim of claims)
+      assert.equal((await tx.query('SELECT us_give_back_refused_call($1) AS ok', [claim.call.id])).rows[0].ok, true);
+    await tx.exec('RESET ROLE');
+    const leads = (await tx.query('SELECT id, last_call_at FROM us_leads WHERE id IN ($1,$2) ORDER BY id', [id(501), id(502)])).rows;
+    assert.equal(leads[0].last_call_at.toISOString(), '2026-11-30T15:00:00.000Z', 'back to its last real call');
+    assert.equal(leads[1].last_call_at, null, 'never really called: fresh again');
+    assert.equal((await tx.query('SELECT count(*)::int n FROM us_calls')).rows[0].n, 1, 'only the real call is left');
+    assert.equal((await tx.query('SELECT dialed_today FROM us_dialer_runtime')).rows[0].dialed_today, 0, 'both dials returned');
+    // A call that reached a conversation is never given back.
+    await as(tx);
+    const real = (await tx.query("SELECT id FROM us_calls WHERE conversation_id='conv_1'")).rows[0].id;
+    assert.equal((await tx.query('SELECT us_give_back_refused_call($1) AS ok', [real])).rows[0].ok, false);
+    // Only the runner may give back.
+    await as(tx, ADMIN);
+    await denied(tx, 'SELECT us_give_back_refused_call($1)', [real], /permission denied/);
   }));
 
 // Owner 2026-12-02: a 403 CHANNEL limit never pauses — it asks for a 30 s backoff instead.
