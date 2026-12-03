@@ -33,8 +33,8 @@ Deno.serve(async (req) => {
   const { data: valid, error } = await db.rpc('dental_runner_key_valid', { p_key: runnerKey });
   if (error || valid !== true) return json({ error: 'No autorizado.' }, 401);
 
-  const apiKey = Deno.env.get('ELEVENLABS_API_KEY') ?? '';
-  if (!apiKey) return json({ error: 'Falta ELEVENLABS_API_KEY.' }, 503);
+  const apiKey = Deno.env.get('ELEVENLABS_US_API_KEY') ?? '';
+  if (!apiKey) return json({ error: 'Falta ELEVENLABS_US_API_KEY.' }, 503);
   const auth = { 'xi-api-key': apiKey, 'Content-Type': 'application/json' };
 
   const out: Record<string, unknown> = { ran_at: new Date().toISOString() };
@@ -92,7 +92,8 @@ Deno.serve(async (req) => {
       .select('provider_agent_id')
       .eq('id', 1)
       .maybeSingle();
-    const agentId = String(runtime?.provider_agent_id ?? 'agent_5001m8csqnrrezqs5bbvg6stt4g8');
+    const agentId = String(runtime?.provider_agent_id ?? '');
+    if (!agentId) return json({ error: 'Sin agente de Anna guardado; presione Configurar primero.' }, 409);
     const patched = await fetch(`https://api.elevenlabs.io/v1/convai/phone-numbers/${encodeURIComponent(phoneNumberId)}`, {
       method: 'PATCH',
       headers: auth,

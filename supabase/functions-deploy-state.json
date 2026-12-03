@@ -7,7 +7,7 @@
     },
     "ai-call-audio": {
       "hasChanged": false,
-      "hash": "26a02728dffdaf1cd5e880f7d7d1891a7f0688adec68ae22a796fa29efd2e2bc"
+      "hash": "07e5b631d9152dcd5e299c67ea045f8d65ec4ea6609a8e0ca73b1f30fe7e674e"
     },
     "ai-outbound-test-call": {
       "hasChanged": false,
@@ -27,11 +27,15 @@
     },
     "elevenlabs-read-probe": {
       "hasChanged": false,
-      "hash": "21b855fb62fc981ecf20e60b3873701c6f8e8a5feef3b48e08c2de6497fdf783"
+      "hash": "a4c654ac80ab77f916944ac67e8772fdcf1ac846b1e45e3f7edaaa9309669c8d"
+    },
+    "elevenlabs-reimport-us": {
+      "hasChanged": false,
+      "hash": "898f7ed195b8a9ea48e0cce4fe3b55b39a61143da40c7cc1afd8f05a6e7af3f7"
     },
     "elevenlabs-webhook": {
       "hasChanged": false,
-      "hash": "bde26b4acc23cba742294fdeaba65e6ca6aec03be38448f6eeb2177d6e4100ac"
+      "hash": "d6fdaf5db68afcec02c82f71962b197b29715fd097f2b3023156d2ebed17b219"
     },
     "google-workspace": {
       "hasChanged": false,
@@ -79,7 +83,7 @@
     },
     "us-dialer": {
       "hasChanged": false,
-      "hash": "bb27d1d536cf2abb83bedaa4ad03b1a1da9cfd231c34e65d04a07ccf72ca6d08"
+      "hash": "30181d650610a7cfe336001392595030f4e70b805347b1fa9e2908b29b31c53b"
     },
     "us-sms": {
       "hasChanged": false,
@@ -89,9 +93,13 @@
       "hasChanged": false,
       "hash": "07be34126010cc7f64eb0eeb150cd3636a8c48f16471493f9a8d83b943302c6b"
     },
-    "elevenlabs-reimport-us": {
+    "elevenlabs-list-agents": {
       "hasChanged": false,
-      "hash": "8095f6f6ada07dc514f1ef59d2078fec9aa610f935897fa042062c9a685e2f67"
+      "hash": "54b86ec5dd85a583c694eafe2a03149c35006089305fc311c96feb7d62d3d57e"
+    },
+    "elevenlabs-assign-us": {
+      "hasChanged": false,
+      "hash": "606a0e32d0522ef14fe34f4165cab65acf51955268e9242b9245053af856caf4"
     }
   }
 }

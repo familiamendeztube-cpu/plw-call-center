@@ -26,8 +26,8 @@ Deno.serve(async (req) => {
   const { data: valid, error } = await db.rpc('dental_runner_key_valid', { p_key: runnerKey });
   if (error || valid !== true) return json({ error: 'No autorizado.' }, 401);
 
-  const apiKey = Deno.env.get('ELEVENLABS_API_KEY') ?? '';
-  if (!apiKey) return json({ error: 'Falta ELEVENLABS_API_KEY.' }, 503);
+  const apiKey = Deno.env.get('ELEVENLABS_US_API_KEY') ?? '';
+  if (!apiKey) return json({ error: 'Falta ELEVENLABS_US_API_KEY.' }, 503);
   const auth = { 'xi-api-key': apiKey };
   const get = async (path: string) => {
     try {
