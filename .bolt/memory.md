@@ -20,6 +20,7 @@
 - UI has a US agent card; live-transfer UI/status text removed.
 - Publishing flow: "Configurar" (sync script/voice to ElevenLabs) then "Iniciar"; dialer kept DETAINED while changes deploy — **except** when owner says not to pause; deploy script changes live while dialer keeps calling, then verify via inspect.
 - Dialer panel shows lead priority breakdown (Alta/Media/Baja counts, active US queue only).
+- Admin panel `/admin/prospectos` includes a remarcador (callback-redialer) panel reading state via RPC functions (snapshot, iniciar, continuar, pausar, detener, guardar límites); load failures surface as "No se pudo cargar el remarcador."
 - Auth UX: "Su sesión expiró" + jump to login for genuine expiry only. Admin login at `/acceso-administrador`; connection errors surface as "No se pudo conectar. Intenta de nuevo." (distinct from wrong-password errors).
 - Debugging discipline for admin auth incidents: inspect function logs, reproduce with a fake credential, never use the real password.
 
@@ -52,19 +53,24 @@
 - Raise: El Clasificado +30, named contact +15, owner-operated +15, Spanish name +10, answered Spanish before +20. Lower: chains −40, receptionist/IVR-only −25. Levels: ≥70 alta, ≥40 media, else baja. Classification in `us_classify_lead_rows`; order by `claim_us_call`; DB + repo mirror edits together.
 - No `unaccent` extension — explicit-accent regex. Failed call counts as retry only from next day.
 
-### Dialer concurrency fix (owner-urgent: always 10 lines; done live, never paused the dialer, no billing/Telnyx-limit changes)
-- Root cause chain: (1) 30 s tick with line refill last; (2) no immediate line release on call end — webhook now frees the line the instant ElevenLabs closes the conversation (late `finished_at` sync had inflated "in flight"); (3) "courtesy channel" removed from the line budget (only real Telnyx channel-limit errors should temporarily lower it, re-raise after 2 min); (4) tick now runs every 10 s (migration).
-- Deeper bottleneck: `claim_us_call` took 13.1 s/claim (full `us_calls` scan per candidate via unindexed `lead_id`); rewritten to aggregate calls per lead in ONE pass → ~0.55 s/claim. Tick reordered: claim + dispatch FIRST, sync/reconcile maintenance after; each dispatch fires as soon as its claim resolves (not batch-waiting). Claims run in parallel.
-- Measured 3-min window post-fix: avg 7.5/10 lines occupied (was ~3–4), 8.3 calls/min (was 3.4). Not 10 because many no-answer/invalid numbers.
-- No index was added on `us_calls.lead_id` — the single-pass aggregation in the function is the fix.
-- Test suite: 30/30 green (one new test pins the tick order: claim before sync).
+### Dialer concurrency fix (owner-urgent: always 10 lines; done live, never paused the dialer)
+- Root cause chain: tick refill last; no immediate line release on call end (webhook now frees line instantly); "courtesy channel" removed from line budget; tick every 10 s (migration).
+- `claim_us_call` rewritten to aggregate calls per lead in ONE pass → ~0.55 s/claim (was 13.1 s); tick reordered: claim + dispatch FIRST, sync after; claims run in parallel.
+- No index on `us_calls.lead_id` — single-pass aggregation is the fix. Post-fix: avg 7.5/10 lines, 8.3 calls/min.
+- 30/30 tests green (one pins tick order: claim before sync).
+
+### Remarcador (callback redialer, /admin/prospectos)
+- **Incident (fixed):** a migration accidentally revoked EXECUTE on `authenticated` for remarker RPC functions ("permission denied for function remarker_snapshot"). Restored EXECUTE for all panel RPCs; each still validates admin internally — never opened to `anon`. **Lesson: migrations must preserve GRANT EXECUTE on `authenticated` for panel functions.**
+- Status confirmed (owner-initiated, untouched): iniciado/active, pausado=false, ronda 5, tics every 10 s.
+- Rule adjustment: a main dialer that already met its daily limit (e.g. 300) counts as "detenido" for line-budget purposes, so the active remarcador can use the 10 lines without anyone pausing the main dialer — owner's states untouched.
+- Calling window 9–17 hora Central; queue snapshot: 46 eligible when open, 510 Costa Rica hidden, 5 future appointments, 0 do-not-call.
 
 ## Open questions & assumptions
 
-- Confirm occupancy holds at ~10 over a second measurement window; explain why auto-returning a test call attempt returned false (test reservation deleted; lead fully restored manually — no call counted).
-- Owner must paste the post-call webhook secret in the new-account panel.
+- Confirm occupancy holds at ~10 over a second measurement window; explain why a test call attempt returned false.
 - Re-run deploys of other serverless functions (us-sms, chatwoot-webhook, plw-hotel-demo, plh-secretary-converse) if cross-function import fixes still pending.
-- Admin auth final fix deployed server-side; owner should confirm login works at `/acceso-administrador` and that simultaneous logins don't kill each other's session.
-- Pending validation: pickup rates in call-screen windows, first-turn hangups, priority-ordering conversion lift, and whether c5's early web mention + email-on-rejection improves lead capture (track via DB).
-- Owner may want weight tuning (e.g., English "plumbing" keywords raising priority); reviewing 10 examples per level via provided SQL query.
+- Admin auth: owner should confirm login at `/acceso-administrador` and that simultaneous logins don't kill each other's session.
+- Verify remarcador panel loads numbers (cola 46, ocultos CR 510) without errors after permission fix, and that first remarcador calls happen at 9 AM Central.
+- Pending validation: pickup rates in call-screen windows, first-turn hangups, priority-ordering conversion lift, c5's early web mention + email-on-rejection lead capture (track via DB).
+- Owner may want priority weight tuning (e.g., English "plumbing" keywords); reviewing 10 examples per level via provided SQL query.
 - Migration mirror file for the 10 s tick could not be created on disk (project safety block); migration applied in DB — recreate mirror when possible.
