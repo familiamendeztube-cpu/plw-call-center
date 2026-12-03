@@ -146,11 +146,22 @@ test('a lead with no conversation gets one more try on a later day; fresh leads 
     // Lead 7 went to voicemail this morning (Tuesday 09:30 New York): not again today.
     await earlier(7, 'completed', 'VOICEMAIL', '2026-12-01T14:30:00Z');
 
+    // 2026-12-03 conversion pass: a retry needs a LATER day than the last attempt AND an owner
+    // pickup strip (07:30-09:00, 12:00-13:00 or 17:00-18:00 the lead's own zone), at most 3
+    // attempts. 10:1x New York is inside the fresh window but outside every strip: only the
+    // fresh lead 6 is claimed; tried leads wait for tomorrow's strips.
     const tuesday = (minute) => `2026-12-01T15:1${minute}:00Z`; // 10:1x in New York
     assert.equal((await claimAt(tx, tuesday(0))).lead.id, id(506), 'a fresh lead goes first');
-    assert.equal((await claimAt(tx, tuesday(1))).lead.id, id(501), 'voicemail: one more try');
-    assert.equal((await claimAt(tx, tuesday(2))).lead.id, id(502), 'hung up before any reply: one more try');
-    assert.equal(await claimAt(tx, tuesday(3)), null, 'a real no, a dead number, two tries and today: final');
+    assert.equal(await claimAt(tx, tuesday(1)), null, 'outside the pickup strips: no retry at 10:1x');
+    // 08:30 New York on Wednesday (13:30Z) is inside the 07:30-09:00 strip: the voicemail, the
+    // hang-up and the twice-tried lead (third and last attempt) all get their retry.
+    const wednesday = (hour, minute) => `2026-12-02T1${hour}:${minute}:00Z`;
+    assert.equal((await claimAt(tx, wednesday(3, '30'))).lead.id, id(501), 'voicemail: one more try, in the strip');
+    assert.equal((await claimAt(tx, wednesday(3, '31'))).lead.id, id(502), 'hung up before any reply: one more try');
+    assert.equal((await claimAt(tx, wednesday(3, '32'))).lead.id, id(506), 'tried once Tuesday: its second try, in the strip');
+    assert.equal((await claimAt(tx, wednesday(3, '33'))).lead.id, id(507), "tried Tuesday morning: its retry is the next day's strip");
+    assert.equal((await claimAt(tx, wednesday(3, '34'))).lead.id, id(505), 'two tries with no conversation: the third is allowed');
+    assert.equal(await claimAt(tx, wednesday(3, '35')), null, 'a real no, a dead number, and a 4th attempt: final');
     // The dead number (lead 4) is excluded at the source now: the runner marks it when the
     // provider rejects with 404/604, so no later day ever redials it.
     const dead = (await tx.query('SELECT excluded_reason FROM us_leads WHERE id=$1', [id(504)])).rows[0];

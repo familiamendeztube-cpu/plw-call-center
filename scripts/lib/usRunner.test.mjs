@@ -8,7 +8,7 @@ import {
   syncUsCalls,
   telnyxLineBudget,
 } from '../../supabase/functions/us-dialer/runner.js';
-import { businessNow, usAgentConfig, usAsrKeywords, usBusinessType, usCallReason, usCallResults, usEndDetails, usFallbackOutcome, usConfigFailures, normalizeUsPhone, looksLikeUsWithCountryCode, findPhoneNumberId, usRefusalKind } from '../../supabase/functions/us-dialer/provider.js';
+import { businessNow, usAgentConfig, usAsrKeywords, usBusinessType, usCallReason, usCallResults, usEndDetails, usFallbackOutcome, usConfigFailures, usLeadSource, normalizeUsPhone, looksLikeUsWithCountryCode, findPhoneNumberId, usRefusalKind } from '../../supabase/functions/us-dialer/provider.js';
 import {
   US_SCRIPT_VERSION,
   US_FIRST_MESSAGE,
@@ -55,26 +55,43 @@ function fakeDb(rows) {
 const agentJson = (config) => ({ ok: true, status: 200, json: async () => config });
 
 // Empty automatic first message: the person always speaks first, same rule as tourism.
-test('the US first message is empty and the opening is the owner\'s step 1, then the who-answers question', () => {
+test('the US first message is empty and the opening is the owner’s one-turn greeting', () => {
   assert.equal(US_FIRST_MESSAGE, '');
   assert.equal(
     usAgentConfig('Alejandro', ROUTE).conversation_config.agent.first_message,
     ''
   );
   const prompt = usPrompt();
-  // Owner's 9-step flow (2026-12-02): one goal — a 10-minute PLW call — and the greeting
-  // answered within 1 second, in the language the person answers in.
-  // Owner speed pass (2026-12-02): the greeting lands the benefit inside the first 8 seconds.
+  // Owner's 2026-12-03 conversion pass: greeting + name + hook question in ONE turn. No
+  // "¿hablo con...?" before it, no "asistente virtual" at the start.
   assert.ok(
-    prompt.includes('1. PRIMER TURNO, dentro de 1 segundo, palabra por palabra (el beneficio llega en los primeros 8 segundos): "Hi, good afternoon! This is Anna with Professional Latino Workers. Quick question: when you are on a job and miss a call, who picks it up?"')
+    prompt.includes('"Hi, good afternoon! This is Anna with Professional Latino Workers. When you are on a job and miss a call, who picks it up?"')
   );
-  // Owner (2026-12-02): the greeting names the lead's REAL trade — never a default "plomería".
+  assert.match(prompt, /APERTURA EN UN SOLO TURNO/);
+  assert.match(prompt, /NUNCA pregunte antes "¿hablo con el dueño\?"/);
+  assert.doesNotMatch(prompt, /Quick question: when you are on a job/);
+  // The source: only the lead's real one, via {{lead_source}} (owner 2026-12-03).
+  assert.match(prompt, /\{\{lead_source\}\}/);
+  assert.match(prompt, /NUNCA diga "El Clasificado" si la variable no lo dice/);
+  // Google call-screening: one sentence, then up to 45 s of silence (owner 2026-12-03).
+  assert.match(prompt, /record your name and reason for calling/);
+  assert.match(prompt, /about answering your business calls/);
+  assert.match(prompt, /hasta 45 segundos/);
+  assert.match(prompt, /el límite de silencio NO aplica mientras suena el aviso/);
+  // The value proposition says WHAT Anna does (owner 2026-12-03).
+  assert.match(prompt, /le agendo la cita o el estimado directo en su calendario/);
+  assert.match(prompt, /book the quote right on your calendar/);
+  // Email or text info request: take it, confirm it, a human sends the summary (owner 2026-12-03).
+  assert.match(prompt, /REPÍTALO para confirmarlo/);
+  assert.match(prompt, /el resumen con el enlace después de esta llamada/);
+  // "No tengo trabajo ahorita" / sick: offer another day and book it (owner 2026-12-03).
+  assert.match(prompt, /SIN TRABAJO AHORITA O ENFERMO/);
+  assert.match(prompt, /¿Le llamo el jueves en la mañana o mejor en la tarde\?/);
+  assert.match(US_SCRIPT_VERSION, /anna-2026-12-03-us-c1/, 'script version bumped for the conversion pass');
+  // Owner's 9-step flow (2026-12-02): one goal — a 10-minute PLW call.
   assert.match(prompt, /REGLA DEL OFICIO/);
   assert.match(prompt, /NUNCA use "plomería" por defecto/);
-  assert.match(prompt, /\u00bfQu\u00e9 tipo de servicio ofrecen\?/);
   assert.match(prompt, /What kind of service do you guys offer\?/);
-  assert.match(US_SCRIPT_VERSION, /anna-2026-12-02-us-es3/, 'script version bumped for the speed pass');
-  assert.match(prompt, /¿Quién le contesta las llamadas después de horario, o cuando está en un trabajo\?/);
   assert.match(prompt, /SU ÚNICO OBJETIVO: agendar una llamada de 10 minutos con alguien de PLW/);
   assert.match(prompt, /Usted NO es una clienta que busca el servicio del negocio/);
   assert.match(prompt, /Nunca pregunte si tiene un minuto/);
@@ -100,17 +117,26 @@ test('the dialer sends Anna the lead’s real trade, guessed from the name when 
   assert.equal(usBusinessType('', ''), '');
 });
 
-test('Anna’s reason to call comes from where the lead was found, and is never empty', () => {  assert.equal(usCallReason('elclasificado.com · Los Angeles, CA', 'Plomería'), 'vi su anuncio de plomería en El Clasificado');
-  assert.equal(usCallReason('elclasificado.com · Miami, FL · anuncio: Handyman', 'Handyman'), 'vi su anuncio de handyman en El Clasificado');
-  assert.equal(usCallReason('usdirectory.com · Dallas, TX', 'Plomería'), 'vi su negocio de plomería en un directorio de negocios en internet');
-  assert.equal(usCallReason('elclasificado.com', ''), 'vi su anuncio en El Clasificado');
-  for (const note of ['', null, 'otro.com · X']) assert.match(usCallReason(note, 'Plomería'), /^quería hacerle una pregunta/);
+test('Anna’s reason to call names the lead’s REAL source, never a guessed El Clasificado', () => {
+  // Owner 2026-12-03: "El Clasificado" was said on 106 calls, even to big English businesses.
+  assert.equal(usCallReason('El Clasificado', 'Plomería'), 'vi su anuncio de plomería en El Clasificado');
+  assert.equal(usCallReason('elclasificado.com', 'Plomería'), 'vi su anuncio de plomería en El Clasificado', 'the raw consent_ref site also matches');
+  assert.equal(usCallReason('un directorio de negocios en internet', 'Plomería'), 'vi su negocio de plomería en un directorio de negocios en internet');
+  assert.equal(usCallReason('', 'Plomería'), 'quería hacerle una pregunta rápida sobre las llamadas de su negocio');
+  assert.equal(usCallReason('', ''), 'quería hacerle una pregunta rápida sobre las llamadas de su negocio');
+  // The label Anna reads is derived from the lead row, not from a guess.
+  assert.equal(usLeadSource('elclasificado.com', 'elclasificado.com · Miami, FL'), 'El Clasificado');
+  assert.equal(usLeadSource('usdirectory.com', ''), 'un directorio de negocios en internet');
+  for (const [ref, note] of [['', ''], [null, null], ['otro.com', 'x']]) assert.equal(usLeadSource(ref, note), '');
 });
 
-test('Anna answers fast: minimal reasoning, normal turn-taking, speculative replies, all verified', () => {
+test('Anna answers fast: minimal reasoning, eager turn-taking, speculative replies, all verified', () => {
   const config = usAgentConfig('Alejandro', ROUTE);
   assert.equal(config.conversation_config.agent.prompt.reasoning_effort, 'minimal');
-  assert.equal(config.conversation_config.turn.turn_eagerness, 'normal');
+  // Owner 2026-12-03 (request 8): half the calls took 3+ s to answer "hello" — eager jumps in
+  // at the earliest chance. (A TTS streaming-latency setting was considered and left out: the
+  // parameter is deprecated and a read-back check could block Configurar forever.)
+  assert.equal(config.conversation_config.turn.turn_eagerness, 'eager');
   assert.equal(config.conversation_config.turn.speculative_turn, true);
   const live = { ...config, agent_id: 'us_agent' };
   live.conversation_config = { ...config.conversation_config, turn: { ...config.conversation_config.turn, turn_eagerness: 'patient' } };
@@ -133,9 +159,9 @@ test('the US prompt handles the English menu and the Spanish human without assum
   assert.match(prompt, /entiéndalas y marque la opción correcta con el teclado/);
   assert.match(prompt, /Espere en silencio mientras suena música o grabaciones/);
   assert.match(prompt, /responda en inglés con una o dos palabras/);
-  assert.match(prompt, /no presente nada: cuelgue sin pitch/);
+  assert.match(prompt, /sin dejar pitch ni mensaje/, 'a 20 s menu with no human ends with no pitch');
   assert.match(prompt, /FILTRO DE LLAMADAS DE GOOGLE/);
-  assert.match(prompt, /no deje ahí el pitch ni el mensaje de buzón/);
+  assert.match(prompt, /sin dejar pitch ni mensaje/, 'no pitch or voicemail in a 20 s menu');
   // The multilingual demo uses only provable voices and never promises every language.
   assert.match(prompt, /Gracias por llamar, ¿en qué le puedo ayudar\?/);
   assert.match(prompt, /Thanks for calling\. How can I help you\?/);
@@ -217,6 +243,7 @@ test('a US call dials the full E.164 number, passes the LA office and skips bloc
   assert.equal(sent[0].conversation_initiation_client_data.dynamic_variables.plw_transfer_uri, undefined, 'no transfer route in the US flow');
   assert.match(sent[0].conversation_initiation_client_data.dynamic_variables.business_now, /de 20\d\d/, 'Anna gets the business date');
   assert.match(sent[0].conversation_initiation_client_data.dynamic_variables.call_reason, /^quería hacerle/, 'no lead row → generic reason, still dialed');
+  assert.equal(sent[0].conversation_initiation_client_data.dynamic_variables.lead_source, '', 'no lead row → no claimed source');
   const source = await (await import('node:fs/promises')).readFile(
     new URL('../../supabase/functions/us-dialer/runner.js', import.meta.url), 'utf8'
   );
@@ -384,10 +411,10 @@ test('the US prompt sells the 10-minute call, the fixed price and a callback up 
   assert.match(prompt, /nunca con un "hoy o mañana" suelto/);
   assert.match(prompt, /ofrezca conectar a nadie en vivo/);
   // Honest AI: never in the opening, revealed at the close or immediately when asked.
-  assert.match(prompt, /NO mencione que es una IA ni "asistente virtual" en la apertura/);
+  assert.match(prompt, /NO la mencione al principio NI en la apertura ni en el pitch/);
   assert.match(prompt, /Did you know I am an artificial intelligence\?/);
-  assert.match(prompt, /dígalo de inmediato/);
-  assert.match(prompt, /Yo contesto por usted, tomo los datos y le aviso por mensaje de texto/);
+  assert.match(prompt, /respóndales con la verdad DE INMEDIATO/);
+  assert.match(prompt, /Yo contesto por usted, tomo los datos del trabajo, le agendo la cita o el estimado directo en su calendario/);
   // Owner rules: proactive selling, no WhatsApp in the US market, no statistics, no promised sends.
   assert.match(prompt, /venda de forma PROACTIVA en turnos cortos/);
   assert.ok(!/WhatsApp/i.test(prompt), 'no WhatsApp in the US sales flow');

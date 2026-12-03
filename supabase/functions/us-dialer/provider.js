@@ -15,7 +15,21 @@ import {
   usPrompt,
 } from './usScript.js';
 
-const LEAD_SITES = { 'elclasificado.com': 'en El Clasificado', 'usdirectory.com': 'en un directorio de negocios en internet' };
+const LEAD_SOURCES = {
+  'elclasificado.com': 'El Clasificado',
+  'usdirectory.com': 'un directorio de negocios en internet',
+};
+
+/**
+ * What Anna says about where she found the business, from us_leads.consent_ref /
+ * consent_ref_note ("elclasificado.com · Los Angeles, CA"). Empty when unknown: the prompt
+ * then falls back to "vi su negocio en línea". Never claims a source the lead does not have.
+ */
+export function usLeadSource(ref, note) {
+  const haystack = `${ref ?? ''} ${note ?? ''}`.toLowerCase();
+  for (const [site, label] of Object.entries(LEAD_SOURCES)) if (haystack.includes(site)) return label;
+  return '';
+}
 
 /**
  * Why Anna calls, as the end of "Le llamo porque …", from where the lead was found
@@ -86,12 +100,17 @@ export function usBusinessType(businessType, businessName = '') {
   return '';
 }
 
-export function usCallReason(note, businessType) {
-  const site = LEAD_SITES[String(note ?? '').split('·')[0].trim().toLowerCase()];
+export function usCallReason(source, businessType) {
+  // The lead's REAL source only (owner 2026-12-03): "El Clasificado" is said ONLY when the lead
+  // really came from there; anything else stays generic ("vi su negocio en línea"). Spaces are
+  // stripped before matching so the label "El Clasificado" matches the site "elclasificado.com".
+  const key = String(source ?? '').toLowerCase().replace(/\s+/g, '');
   const type = String(businessType ?? '').trim().toLowerCase();
-  if (!site) return 'quería hacerle una pregunta rápida sobre las llamadas de su negocio';
-  const what = site === LEAD_SITES['elclasificado.com'] ? 'su anuncio' : 'su negocio';
-  return `vi ${what}${type ? ` de ${type}` : ''} ${site}`;
+  if (key.includes('elclasificado'))
+    return `vi su anuncio${type ? ` de ${type}` : ''} en El Clasificado`;
+  if (key.includes('usdirectory') || key.includes('directorio'))
+    return `vi su negocio${type ? ` de ${type}` : ''} en un directorio de negocios en internet`;
+  return 'quería hacerle una pregunta rápida sobre las llamadas de su negocio';
 }
 
 const ELEVENLABS_ROOT = 'https://api.elevenlabs.io/v1/convai';
@@ -226,7 +245,9 @@ const KEYPAD_TOOL = {
 const BUILT_IN_TOOLS = ['end_call', 'voicemail_detection', 'language_detection', 'skip_turn', 'play_keypad_touch_tone'];
 
 // 2026-11-30: 'patient' made Anna wait ~3 s after "¿Aló?"; normal + speculative replies cut that.
-const BASIC_TURN = { turn_eagerness: 'normal', speculative_turn: true };
+// Owner 2026-12-03 (request 8): half the calls still took 3+ s to answer "hello". Eager makes
+// Anna jump in at the earliest chance (fast back-and-forth); speculative start stays on.
+const BASIC_TURN = { turn_eagerness: 'eager', speculative_turn: true };
 const IGNORED_REPLIES = [
   'sí', 'si', 'ajá', 'aja', 'mhm', 'ujum', 'ok', 'okey', 'ya', 'bueno', 'claro', 'listo',
   'perfecto', 'gracias', 'muchas gracias', 'yes', 'yeah', 'sure', 'uh-huh',
@@ -353,7 +374,7 @@ export function usAgentConfig(staffName, route, { basicTurn = false } = {}) {
       tts: { voice_id: US_VOICE_ES, model_id: US_VOICE_MODEL, expressive_mode: false },
       vad: { background_voice_detection: true },
       turn: basicTurn ? BASIC_TURN : TURN,
-      // Owner speed pass (2026-12-02): 6-minute cap; ElevenLabs ends the call itself at the limit.
+      // Owner 2026-12-02: 6-minute cap; ElevenLabs ends the call itself at the limit.
       conversation: { max_duration_seconds: 360 },
     },
     platform_settings: {
@@ -453,10 +474,14 @@ export function usConfigFailures(config, route) {
   if (p?.llm !== US_LLM) failures.push('llm');
   if (p?.reasoning_effort !== US_REASONING_EFFORT) failures.push('reasoning_effort');
   if (config.conversation_config?.tts?.expressive_mode !== false) failures.push('expressive_mode');
+  // No tts_extra check: optimize_streaming_latency is deprecated and ElevenLabs may not echo it
+  // on read-back — a hard check here would block Configurar (and the dialer) forever.
+  const eagerness = config.conversation_config?.turn?.turn_eagerness;
+  if (eagerness !== BASIC_TURN.turn_eagerness) failures.push('turn_speed');
   if (config.conversation_config?.vad?.background_voice_detection !== true) failures.push('noise_settings');
   if (config.conversation_config?.conversation?.max_duration_seconds !== 360) failures.push('max_duration');
   const turn = config.conversation_config?.turn;
-  if (turn?.turn_eagerness !== BASIC_TURN.turn_eagerness || turn?.speculative_turn !== true) failures.push('turn_speed');
+  if (turn?.speculative_turn !== true) failures.push('turn_speed');
   if (!text(p?.prompt).startsWith(text(usPrompt()))) failures.push('prompt_base');
   if (!text(p?.prompt).includes(US_SCRIPT_VERSION)) failures.push('script_version');
   const collected = config.platform_settings?.data_collection ?? {};

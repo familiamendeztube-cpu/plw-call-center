@@ -14,6 +14,7 @@ import {
   usEndedReason,
   usFallbackOutcome,
   isLineRefusal,
+  usLeadSource,
   usRefusalKind,
 } from './provider.js';
 import { US_SCRIPT_VERSION, PLW_US_ADDRESS } from './usScript.js';
@@ -108,11 +109,12 @@ export async function dispatchUsCall(db, apiKey, claim, fetchImpl = fetch) {
     );
     return;
   }
-  // Where PLW found the lead ("elclasificado.com · …") gives Anna her reason to call. A failed
-  // read only costs the generic reason, never the call.
+  // Where PLW found the lead ("elclasificado.com · …") gives Anna her reason to call, with the
+  // lead's REAL source only (owner 2026-12-03). A failed read only costs the generic reason.
   const { data: found } = lead.id
-    ? await db.from('us_leads').select('consent_ref_note').eq('id', lead.id).maybeSingle()
+    ? await db.from('us_leads').select('consent_ref,consent_ref_note').eq('id', lead.id).maybeSingle()
     : { data: null };
+  const leadSource = usLeadSource(found?.consent_ref, found?.consent_ref_note);
   try {
     result = await fetchImpl('https://api.elevenlabs.io/v1/convai/sip-trunk/outbound-call', {
       method: 'POST',
@@ -129,7 +131,10 @@ export async function dispatchUsCall(db, apiKey, claim, fetchImpl = fetch) {
             contact_name: lead.contact_name || '',
             business_type: usBusinessType(lead.business_type, lead.business_name),
             business_now: businessNow(lead.timezone),
-            call_reason: usCallReason(found?.consent_ref_note, usBusinessType(lead.business_type, lead.business_name)),
+            // The lead's real source: "El Clasificado" only when true, else the prompt says
+            // "vi su negocio en línea" (owner 2026-12-03).
+            lead_source: leadSource,
+            call_reason: usCallReason(leadSource, usBusinessType(lead.business_type, lead.business_name)),
             plw_office: PLW_US_ADDRESS,
             plw_us_call_id: call.id,
             plw_script_version: US_SCRIPT_VERSION,
