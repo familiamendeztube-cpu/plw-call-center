@@ -363,17 +363,18 @@ test('403 refusals are classified: channel waits, daily pauses, lead rejections 
   assert.equal(usRefusalKind(null), '');
 });
 
-// The runner never opens more lines than Telnyx's profile allows (minus one spare channel for
-// the just-hung-up 403s); on a failed read the own max_lines wins. The "active calls" list is
-// NOT subtracted: it lags minutes behind (channels release late) and starved the dialer (12-03).
-test('the line budget respects the Telnyx profile cap without the stale open-calls list', () => {
+// The runner never opens more lines than Telnyx's profile allows; on a failed read the own
+// max_lines wins. The "active calls" list is NOT subtracted (it lags minutes behind) and there
+// is no spare "courtesy" channel either (owner urgent pass 2026-12-03: it averaged 5 busy lines
+// out of 10 at ~91 s per call). Real channel-limit 403s back off through channel_backoff_until.
+test('the line budget respects the Telnyx profile cap with no courtesy line subtracted', () => {
   const runtime = { max_lines: 10 };
   assert.equal(lineBudget(runtime, null), 10, 'no probe data: the dialer keeps its lines');
   assert.equal(lineBudget(runtime, { profileLimit: null }), 10, 'unknown profile limit keeps max_lines');
-  assert.equal(lineBudget(runtime, { profileLimit: 8 }), 7, 'one channel below the profile cap');
+  assert.equal(lineBudget(runtime, { profileLimit: 8 }), 8, 'the profile cap is used whole, no line spared');
   assert.equal(lineBudget(runtime, { profileLimit: 11 }), 10, 'never above max_lines');
   assert.equal(lineBudget({ max_lines: 5 }, { profileLimit: 20 }), 5, 'never above max_lines');
-  assert.equal(lineBudget({ max_lines: 10 }, { profileLimit: 3 }), 2, 'a tiny profile cap still applies');
+  assert.equal(lineBudget({ max_lines: 10 }, { profileLimit: 3 }), 3, 'a tiny profile cap still applies');
 });
 
 test('the Telnyx probe is read-only: profile limits only, no stale active-calls read', async () => {
@@ -644,6 +645,20 @@ test('a verified voice claims through claim_us_call, and paused blocks the claim
   assert.equal(pausedDb.rpcs.filter((r) => r.name === 'claim_us_call').length, 0);
   assert.equal(isPaused({ paused: true }), true);
   assert.equal(isPaused({ paused: false }), false);
+});
+
+// Owner urgent pass 2026-12-03: filling a line is the tick's first job. Sync and reconcile are
+// bookkeeping; a reconcile search alone held the tick for minutes while 9 lines sat idle.
+test('the tick claims lines before syncing: dispatches are never delayed by the bookkeeping', async () => {
+  const healthy = usAgentConfig('Alejandro', ROUTE);
+  healthy.agent_id = 'us_agent';
+  const db = fakeDb({ us_dialer_runtime: RUNTIME, us_calls: [] });
+  await runUsTick(db, 'key', async () => agentJson(healthy));
+  const order = db.rpcs.map((r) => r.name);
+  const firstClaim = order.indexOf('claim_us_call');
+  const firstSync = order.indexOf('record_us_line_result');
+  assert.ok(firstClaim >= 0, 'claims happen');
+  assert.ok(firstSync < 0 || firstClaim < firstSync, 'the first claim precedes the first sync bookkeeping');
 });
 
 test('US phone normalization takes full NANP numbers only', () => {

@@ -61,6 +61,11 @@ Deno.serve(async req => {
     // 5xx: ElevenLabs retries the identical delivery, and record_ai_call is idempotent.
     return reply({ error: 'Save failed' }, 500);
   }
+  // US dialer line release (owner urgent pass 2026-12-03): a post_call_transcription event means
+  // ElevenLabs already closed the conversation, so the line is freed the same second instead of
+  // waiting for the runner's sync (mailboxes averaged 89 s of phantom occupancy). Final state
+  // here; transcript/outcome refinement still comes from the sync, which owns those fields.
+  await db.rpc('us_release_line', { p_conversation_id: result.call.conversation_id });
   // Saved, but none of the agent's collected fields could be read: flag it for admins.
   if (result.fieldsIssue) await logFailure(db, result.fieldsIssue, result.call.conversation_id);
   // 200 only after the database confirmed the write.

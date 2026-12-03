@@ -35,17 +35,17 @@ const CHANNEL_BACKOFF_S = 30;
 export const isPaused = (runtime) => runtime.paused === true;
 
 /**
- * How many lines may claim a call right now: the dialer's own max_lines, never above the
- * profile's concurrent_call_limit minus one spare channel. Owner 2026-12-03 evening: Telnyx's
- * "active calls" list kept counting hung-up calls for minutes (channels release late), which
- * throttled the dialer to 1-2 calls/tick with 10 lines free. The real in-flight count is the
- * DB's own (claim_us_call counts reserved/started/uncertain under its lock), so the stale
- * Telnyx list is no longer subtracted; the spare channel absorbs the just-hung-up 403s (D3).
+ * How many lines may claim a call right now: the dialer's own max_lines, capped by the
+ * profile's concurrent_call_limit if Telnyx reports one. Owner 2026-12-03 urgent pass: with
+ * ~91 s per call, a spare "courtesy" line averaged 5 busy lines out of 10 (~3.4 calls/min when
+ * 6.6 were possible), so no line is subtracted anymore. A real Telnyx channel-limit 403 still
+ * backs off briefly through channel_backoff_until; the profile cap itself is a hard ceiling,
+ * not a guess.
  */
 export function lineBudget(runtime, budget) {
   const max = Math.max(1, runtime?.max_lines ?? 1);
   if (!budget) return max;
-  const profile = Number.isFinite(budget.profileLimit) && budget.profileLimit !== null ? Math.max(1, budget.profileLimit - 1) : null;
+  const profile = Number.isFinite(budget.profileLimit) && budget.profileLimit !== null ? Math.max(1, budget.profileLimit) : null;
   return Math.min(max, profile ?? max);
 }
 
@@ -403,11 +403,13 @@ async function recordUsResult(db, call, dispatchError) {
 
 export async function runUsTick(db, apiKey, fetchImpl = fetch) {
   await setRuntime(db, { last_tick_at: new Date().toISOString() });
-  await syncUsCalls(db, apiKey, fetchImpl);
-  await reconcileUsStuckCalls(db, apiKey, fetchImpl).catch(() => {});
   const runtime = await checked(db.from('us_dialer_runtime').select('*').eq('id', 1).maybeSingle());
-  if (!runtime?.scheduler_ready || isPaused(runtime) || !runtime.provider_agent_id || !runtime.config_verified_at)
+  if (!runtime?.scheduler_ready || isPaused(runtime) || !runtime.provider_agent_id || !runtime.config_verified_at) {
+    // Even paused, finished calls must be closed and their lines freed for the next Iniciar.
+    await syncUsCalls(db, apiKey, fetchImpl);
+    await reconcileUsStuckCalls(db, apiKey, fetchImpl).catch(() => {});
     return;
+  }
   let failures;
   try {
     const config = await fetchImpl(
@@ -440,30 +442,24 @@ export async function runUsTick(db, apiKey, fetchImpl = fetch) {
   const lines = lineBudget(runtime, budget);
   if (lines <= 0) return;
   // Up to `lines` calls at once; claim_us_call enforces the limit under its lock and returns
-  // nothing once the lines are full.
-  const claims = [];
-  for (let i = 0; i < lines; i++) {
+  // nothing once the lines are full. Claims run IN PARALLEL and each call dials as soon as its
+  // own claim resolves (owner urgent pass 2026-12-03): the slowest claim used to gate every
+  // dispatch — 10 claims of several seconds each only dialed after all of them finished.
+  const claimAndDispatch = async () => {
     try {
-      const claim = await checked(db.rpc('claim_us_call'));
-      if (claim) claims.push(claim);
+      const c = await checked(db.rpc('claim_us_call'));
+      if (c) await dispatchUsCall(db, apiKey, c, fetchImpl);
     } catch (error) {
       console.error('us claim failed', error?.code ?? 'unknown');
-      break;
     }
-  }
-  await Promise.allSettled(claims.map((claim) => dispatchUsCall(db, apiKey, claim, fetchImpl)));
-  // Owner speed pass (2026-12-02): the tick runs every 30 s, so lines freed mid-cycle sat idle
-  // until the next one (~4 calls/min with 10 lines). A second claim pass right after the sync
-  // refills the lines the moment a call finishes; claim_us_call still caps at max_lines.
-  const refill = [];
-  for (let i = 0; i < lines; i++) {
-    try {
-      const claim = await checked(db.rpc('claim_us_call'));
-      if (claim) refill.push(claim);
-    } catch (error) {
-      console.error('us refill claim failed', error?.code ?? 'unknown');
-      break;
-    }
-  }
-  await Promise.allSettled(refill.map((claim) => dispatchUsCall(db, apiKey, claim, fetchImpl)));
+  };
+  await Promise.all(Array.from({ length: lines }, claimAndDispatch));
+  // Lines freed while this batch was dialing are claimed again at once (claim_us_call still
+  // caps at max_lines under its lock): a freed line is filled within seconds, not a tick later.
+  await Promise.all(Array.from({ length: lines }, claimAndDispatch));
+  // Owner urgent pass 2026-12-03: claims run FIRST so a freed line is filled this second;
+  // sync and reconcile are bookkeeping and no longer delay the dispatches (a reconcile search
+  // alone could hold the tick for minutes while 9 lines sat idle).
+  await syncUsCalls(db, apiKey, fetchImpl);
+  await reconcileUsStuckCalls(db, apiKey, fetchImpl).catch(() => {});
 }
