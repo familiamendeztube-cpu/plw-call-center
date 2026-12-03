@@ -3,6 +3,19 @@ import type { Prospect } from '@/features/leads/models/prospect';
 
 export const STALE_DAYS = 7;
 
+/**
+ * Owner 2026-12-03: /admin/prospectos is US only. Costa Rica stays in the database but is
+ * hidden here: WhatsApp-origin prospects and +506 / 8-digit phones. The remarker's queue in
+ * the database applies the same rule, so nothing CR is ever called.
+ */
+export function isUsProspect(prospect: Prospect): boolean {
+  if (prospect.source === 'whatsapp') return false;
+  const digits = prospect.phone.replace(/\D/g, '');
+  if (/^\d{8}$/.test(digits)) return false;
+  if (/^506/.test(digits)) return false;
+  return true;
+}
+
 /** The newest message with the customer, or when they arrived if there is none yet. */
 export function lastContactByProspect(
   prospects: Prospect[],

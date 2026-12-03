@@ -26,6 +26,7 @@ export interface RemarkerStats {
   excluded_dnc: number;
   excluded_booked: number;
   excluded_round: number;
+  excluded_cr: number;
   called_today: number;
   in_flight: number;
   humans: number;

@@ -209,6 +209,7 @@ export function ProspectRemarkerPanel() {
           ['Excluidos: no llamar', stats?.excluded_dnc ?? 0],
           ['Excluidos: cita futura', stats?.excluded_booked ?? 0],
           ['Ya llamados en la ronda', stats?.excluded_round ?? 0],
+          ['Ocultos de Costa Rica', stats?.excluded_cr ?? 0],
         ].map(([label, value]) => (
           <div key={String(label)} className="rounded-lg border border-neutral-200/80 bg-plw-ivory/60 px-3 py-2">
             <p className="text-xs text-neutral-500">{label}</p>

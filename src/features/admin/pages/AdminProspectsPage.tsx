@@ -13,12 +13,7 @@ import { ProspectRemarkerPanel } from '@/features/admin/components/ProspectRemar
 import { useAdminSnapshot } from '@/features/admin/hooks/useAdminSnapshot';
 import type { AdminSnapshot } from '@/features/admin/models/overview';
 import { buildAgentNameMap } from '@/features/admin/models/lookups';
-import {
-  isStale,
-  lastContactByProspect,
-  STALE_DAYS,
-  toCsv,
-} from '@/features/admin/models/prospectTable';
+import { isUsProspect, isStale, lastContactByProspect, STALE_DAYS, toCsv } from '@/features/admin/models/prospectTable';
 import { matchesCustomerQuery } from '@/features/customers/models/customerEntries';
 import {
   PAYMENT_STATUS_LABELS,
@@ -33,7 +28,6 @@ const UNASSIGNED_OWNER = 'unassigned';
 const SOURCE_LABELS: Record<string, string> = {
   email: 'Correo',
   ai_call: 'Llamada IA',
-  whatsapp: 'WhatsApp',
   manual: 'Manual',
 };
 
@@ -46,7 +40,7 @@ export function AdminProspectsPage() {
     <div className="flex flex-col gap-6 p-4 sm:p-6 lg:p-8">
       <PageHeader
         title="Prospectos"
-        description="Todos los prospectos del equipo. Abre uno para ver su conversación, notas, llamadas y pago."
+        description="Todos los prospectos de EE. UU. del equipo. Abre uno para ver su conversación, notas, llamadas y pago."
         actions={<DemoDataNote />}
       />
       <AdminSnapshotBoundary state={state} reload={reload}>
@@ -80,7 +74,7 @@ function ProspectsTable({
     () => lastContactByProspect(snapshot.prospects, snapshot.conversations),
     [snapshot.prospects, snapshot.conversations]
   );
-  const sources = [...new Set(snapshot.prospects.map((prospect) => prospect.source))].sort();
+  const sources = [...new Set(snapshot.prospects.filter(isUsProspect).map((prospect) => prospect.source))].sort();
   const now = Date.now();
   // Owner rule 4: a prospect re-engaged by the remarker (stage "interested") jumps to the top,
   // most recent contact first.
@@ -96,17 +90,19 @@ function ProspectsTable({
     [snapshot.prospects]
   );
 
-  const visible = ordered.filter(
-    (prospect) =>
-      matchesCustomerQuery(prospect, query) &&
-      (owner === ALL ||
-        (owner === UNASSIGNED_OWNER
-          ? prospect.assignedAgentId === null
-          : prospect.assignedAgentId === owner)) &&
-      (stage === ALL || prospect.stage === stage) &&
-      (source === ALL || prospect.source === source) &&
-      (!staleOnly || isStale(prospect, lastContact.get(prospect.id), now))
-  );
+  const visible = ordered
+    .filter(isUsProspect)
+    .filter(
+      (prospect) =>
+        matchesCustomerQuery(prospect, query) &&
+        (owner === ALL ||
+          (owner === UNASSIGNED_OWNER
+            ? prospect.assignedAgentId === null
+            : prospect.assignedAgentId === owner)) &&
+        (stage === ALL || prospect.stage === stage) &&
+        (source === ALL || prospect.source === source) &&
+        (!staleOnly || isStale(prospect, lastContact.get(prospect.id), now))
+    );
 
   const exportCsv = () => {
     const rows = [
@@ -224,7 +220,7 @@ function ProspectsTable({
           Exportar CSV
         </Button>
       </div>
-      <p className="text-sm text-neutral-600">{visible.length} prospectos</p>
+      <p className="text-sm text-neutral-600">{visible.length} prospectos de EE. UU.</p>
       {visible.length === 0 ? (
         <StatusMessage tone="empty" title="No hay prospectos con estos filtros." />
       ) : (
