@@ -90,11 +90,14 @@ test('the US first message is empty and the opening is the owner’s one-turn gr
   assert.match(prompt, /Pídelo COMO MÁXIMO DOS veces/);
   assert.match(prompt, /intente UNA segunda vez como máximo/);
   assert.match(prompt, /REPÍTALO LETRA POR LETRA para confirmarlo \(\"¿Le repito\?/);
-  assert.match(prompt, /Si no hay señal de interés, NO pida el correo/);
+  // c5: even a no gets the website + email ask before goodbye (except "do not call me").
+  assert.match(prompt, /CORREO ANTES DE DESPEDIRSE/);
+  assert.match(prompt, /Igual le regalamos la página web, sin compromiso\. ¿Me da su correo para mandarle los detalles/);
+  assert.match(prompt, /La ÚNICA excepción es "No me llame más"/);
   // "No tengo trabajo ahorita" / sick: offer another day and book it (owner 2026-12-03).
   assert.match(prompt, /SIN TRABAJO AHORITA O ENFERMO/);
   assert.match(prompt, /¿Le llamo el jueves en la mañana o mejor en la tarde\?/);
-  assert.match(US_SCRIPT_VERSION, /anna-2026-12-03-us-c4/, 'script version bumped for the no-voicemail pass');
+  assert.match(US_SCRIPT_VERSION, /anna-2026-12-03-us-c5/, 'script version bumped for the c5 free-website pass');
   // Owner's 9-step flow (2026-12-02): one goal — a 10-minute PLW call.
   assert.match(prompt, /REGLA DEL OFICIO/);
   assert.match(prompt, /NUNCA use "plomería" por defecto/);
@@ -193,6 +196,25 @@ test('the c4 offer: any-language line, two weekly commercials, free website with
   assert.match(prompt, /Déme su correo para contactarle; usted nos manda fotos de su negocio/);
   // Non-Spanish outcome exists and is spelled the way claim_us_call excludes it.
   assert.ok(US_OUTCOMES.includes('NOT_SPANISH_SPEAKER'));
+});
+
+// Owner 2026-12-03 c5 (Alonzo Roofing): the client interrupted at "Además, el plan incluye..."
+// and Anna never said the commercials, the free website or the email ask. c5 puts the gift line
+// BEFORE the appointment ask, resumes interrupted sentences, and offers the website on every no.
+test('the c5 free-website pass: gift line before the ask, resume on interrupt, website on every no', () => {
+  const prompt = usPrompt();
+  // (1) One short gift sentence BEFORE asking for the appointment, never saved for the end.
+  assert.match(prompt, /FRASE DE PROMOCIÓN ANTES DE PEDIR LA CITA/);
+  assert.match(prompt, /Y además le hacemos dos comerciales por semana para sus redes, y le regalamos una página web profesional gratis, trabaje con nosotros o no/);
+  assert.match(prompt, /NUNCA deje los comerciales y la web para el final de la llamada/);
+  // (2) Any no still gets the free website + email ask before goodbye (max two asks, spelled).
+  assert.match(prompt, /"ahora no", "el próximo año", "llámeme el otro año", "ya tengo a alguien", "no me interesa"/);
+  assert.match(prompt, /¿Me da su correo para mandarle los detalles y que nos mande unas fotos de sus trabajos\?/);
+  // (3) An interruption never swallows the pending commercials/website sentence.
+  assert.match(prompt, /INTERRUPCIONES \(dueño 2026-12-03 c5/);
+  assert.match(prompt, /RETOME esa frase pendiente en su siguiente turno/);
+  // "Do not call me" stays a clean hang-up with no offer.
+  assert.match(prompt, /Sin oferta de web ni correo aquí/);
 });
 
 // Owner 2026-12-03 c4 (points 5 and 7): any mailbox hangs up with NO message, the business name
