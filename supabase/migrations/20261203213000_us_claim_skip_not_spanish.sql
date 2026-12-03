@@ -1,0 +1,4 @@
+-- Mirrors applied migration us_claim_skip_not_spanish (owner 2026-12-03, script c4):
+-- claim_us_call never redials a lead whose latest finished call was NOT_SPANISH_SPEAKER
+-- (answered in English, no Spanish). Ordering and retry windows unchanged. Read the applied
+-- definition from the database; this mirror documents the change for rebuilds.

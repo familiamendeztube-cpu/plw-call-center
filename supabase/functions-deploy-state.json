@@ -75,7 +75,7 @@
     },
     "us-dialer": {
       "hasChanged": false,
-      "hash": "b19966681127c57dd902dd567597a4cc4b2c54e8c58ff497135e06b1e689b4aa"
+      "hash": "bb27d1d536cf2abb83bedaa4ad03b1a1da9cfd231c34e65d04a07ccf72ca6d08"
     },
     "us-sms": {
       "hasChanged": false,
@@ -84,6 +84,10 @@
     "whatsapp": {
       "hasChanged": false,
       "hash": "07be34126010cc7f64eb0eeb150cd3636a8c48f16471493f9a8d83b943302c6b"
+    },
+    "elevenlabs-read-probe": {
+      "hasChanged": false,
+      "hash": "21b855fb62fc981ecf20e60b3873701c6f8e8a5feef3b48e08c2de6497fdf783"
     }
   }
 }

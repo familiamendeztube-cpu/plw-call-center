@@ -299,6 +299,7 @@ const OUTCOME_FIELD = {
       'VOICEMAIL, IVR_NO_HUMAN, TECHNICAL_FAILURE. Use CALLBACK_REQUESTED only when a PLW callback ' +
       'on a confirmed future day (up to 45 days out) was explicitly agreed by the person. Use DEMO_SCHEDULED only when the person confirmed ' +
       'both day and time for the demo. Use DO_NOT_CALL whenever the person asked not to be called again. ' +
+      'Use NOT_SPANISH_SPEAKER when the person answered in English and said they do NOT speak Spanish (Anna says goodbye and hangs up). ' +
       'IVR_NO_HUMAN only when the call stayed inside a phone menu with no human. A recording is never NOT_INTERESTED. ' +
       'HUNG_UP when a person answered but the call ended before any of the other results (they hung up or the line dropped).',
   },
@@ -307,8 +308,8 @@ const OUTCOME_FIELD = {
 export const US_OUTCOMES = [
   'APPOINTMENT_CONFIRMED', 'INTERESTED_FOLLOW_UP', 'EMAIL_INFO_REQUESTED', 'CALLBACK_REQUESTED',
   'DEMO_SCHEDULED', 'RECEPTIONIST_CONTACT', 'DECISION_MAKER_UNAVAILABLE', 'NOT_INTERESTED',
-  'DO_NOT_CALL', 'WRONG_NUMBER', 'NO_ANSWER', 'VOICEMAIL', 'IVR_NO_HUMAN', 'TECHNICAL_FAILURE',
-  'HUNG_UP',
+  'DO_NOT_CALL', 'NOT_SPANISH_SPEAKER', 'WRONG_NUMBER', 'NO_ANSWER', 'VOICEMAIL', 'IVR_NO_HUMAN',
+  'TECHNICAL_FAILURE', 'HUNG_UP',
 ];
 
 const spoke = (turn) => turn?.role === 'user' && String(turn.message ?? '').replace(/[\s.…]/g, '') !== '';

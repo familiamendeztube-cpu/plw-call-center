@@ -184,8 +184,9 @@ export async function dispatchUsCall(db, apiKey, claim, fetchImpl = fetch) {
     // ring, so the lead gets its attempt back and stays fresh (61 leads lost one on 12-03).
     if (usRefusalKind(reason)) await checked(db.rpc('us_give_back_refused_call', { p_call_id: call.id }));
     // 404/604 = the number does not exist anywhere: mark the lead so no later day redials it
-    // (owner 2026-12-02; today's batch is already backfilled by migration).
-    if (/SIP (404|604)/.test(reason) && call.lead_id)
+    // (owner 2026-12-02; today's batch is already backfilled by migration). "wrong number" and
+    // "does not exist" phrasings from Telnyx land in the same bucket (owner 2026-12-03 c4).
+    if (/SIP (404|604)|does not exist|wrong number/i.test(reason) && call.lead_id)
       await checked(
         db
           .from('us_leads')
@@ -368,6 +369,23 @@ async function recordUsResult(db, call, dispatchError) {
   }
   if (outcome === 'wait')
     await setRuntime(db, { channel_backoff_until: new Date(Date.now() + CHANNEL_BACKOFF_S * 1000).toISOString() });
+  // Owner 2026-12-03 (c4): more than 10 "603 Network Blocked" in the hour is a carrier-side
+  // block, not a lead problem — raise a panel alert (once per hour, no pause, no line change).
+  if (/603 Network Blocked/i.test(String(dispatchError !== undefined ? dispatchError : call.error))) {
+    const { count } = await db
+      .from('us_calls')
+      .select('id', { count: 'exact', head: true })
+      .eq('state', 'failed')
+      .like('error', '%603 Network Blocked%')
+      .gt('created_at', new Date(Date.now() - 3_600_000).toISOString());
+    if ((count ?? 0) > 10) {
+      const { error: alertError } = await db.from('us_dialer_alerts').insert({
+        reason: `Alerta: más de 10 llamadas en la última hora fueron bloqueadas por la red de Telnyx ("603 Network Blocked"). No es un problema de la lista ni del marcador; revisa la línea con Telnyx.`,
+        evidence: { calls: [{ phone: call.phone, call_id: call.id, at: new Date().toISOString(), error: call.error ?? String(dispatchError) }] },
+      });
+      if (alertError) console.error('us 603 alert not saved', alertError.code);
+    }
+  }
   if (outcome === 'paused') {
     const why =
       kind === 'daily'

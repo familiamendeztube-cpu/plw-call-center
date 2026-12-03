@@ -8,7 +8,7 @@ import {
   syncUsCalls,
   telnyxLineBudget,
 } from '../../supabase/functions/us-dialer/runner.js';
-import { businessNow, usAgentConfig, usAsrKeywords, usBusinessType, usCallReason, usCallResults, usEndDetails, usFallbackOutcome, usConfigFailures, usLeadSource, normalizeUsPhone, looksLikeUsWithCountryCode, findPhoneNumberId, usRefusalKind } from '../../supabase/functions/us-dialer/provider.js';
+import { businessNow, usAgentConfig, usAsrKeywords, usBusinessType, usCallReason, usCallResults, usEndDetails, usFallbackOutcome, usConfigFailures, usLeadSource, normalizeUsPhone, looksLikeUsWithCountryCode, findPhoneNumberId, usRefusalKind, US_OUTCOMES } from '../../supabase/functions/us-dialer/provider.js';
 import {
   US_SCRIPT_VERSION,
   US_FIRST_MESSAGE,
@@ -72,9 +72,10 @@ test('the US first message is empty and the opening is the owner’s one-turn gr
   // The source: only the lead's real one, via {{lead_source}} (owner 2026-12-03).
   assert.match(prompt, /\{\{lead_source\}\}/);
   assert.match(prompt, /NUNCA diga "El Clasificado" si la variable no lo dice/);
-  // Google call-screening: one sentence, then up to 45 s of silence (owner 2026-12-03).
-  assert.match(prompt, /record your name and reason for calling/);
-  assert.match(prompt, /about answering your business calls/);
+  // Google/iPhone call-screening: one sentence naming the business, then up to 45 s of silence
+  // (owner 2026-12-03 c4).
+  assert.match(prompt, /please state your name and the reason for your call/);
+  assert.match(prompt, /llamo para \{\{business_name\}\} sobre sus llamadas de clientes/);
   assert.match(prompt, /hasta 45 segundos/);
   assert.match(prompt, /el límite de silencio NO aplica mientras suena el aviso/);
   // The value proposition says WHAT Anna does (owner 2026-12-03).
@@ -83,10 +84,10 @@ test('the US first message is empty and the opening is the owner’s one-turn gr
   // Email or text info request: take it, confirm it, a human sends the summary (owner 2026-12-03).
   assert.match(prompt, /REPÍTALO LETRA POR LETRA para confirmarlo/);
   assert.match(prompt, /el resumen con el enlace después de esta llamada/);
-  // Email capture on ANY interest signal: once, at most one retry, letter-by-letter confirm
-  // (owner, 2026-12-03 evening).
+  // Email capture for the FREE WEBSITE (owner 2026-12-03 c4): at most TWO asks, letter-by-letter
+  // confirm, saved to the lead's email field.
   assert.match(prompt, /CORREO ELECTRÓNICO/);
-  assert.match(prompt, /pida el correo UNA sola vez/);
+  assert.match(prompt, /Pídelo COMO MÁXIMO DOS veces/);
   assert.match(prompt, /intente UNA segunda vez como máximo/);
   assert.match(prompt, /REPÍTALO LETRA POR LETRA para confirmarlo \(\"¿Le repito\?/);
   assert.match(prompt, /Si no hay señal de interés, NO pida el correo/);
@@ -156,23 +157,54 @@ test('Anna answers fast: minimal reasoning, eager turn-taking, speculative repli
 // natural English switch without restarting, one bilingual offer when ambiguous, context kept.
 test('the US prompt handles the English menu and the Spanish human without assuming a language', () => {
   const prompt = usPrompt();
-  assert.match(prompt, /NO asume el idioma de la persona por el menú/);
-  assert.match(prompt, /el español es el idioma por defecto/);
-  assert.match(prompt, /siga en inglés de forma natural|en inglés desde su primera frase, sin reiniciar/);
-  // "Aló" or "Bueno" is Spanish: she never asks which language (it lost the first live calls).
-  assert.match(prompt, /"Aló", "Bueno", "Hola", "Diga", "¿Sí\?" o cualquier saludo en español: es español/);
-  assert.match(prompt, /NUNCA pregunte "¿Habla español o inglés\?"/);
+  // Owner 2026-12-03 c4: ONLY Spanish speakers are served; an English answer gets the intro plus
+  // the one language question, and a no ends the call with a polite goodbye.
+  assert.match(prompt, /SOLO HISPANOHABLANTES/);
+  assert.match(prompt, /"Do you speak Spanish\?" \("¿Habla español\?"\)/);
+  assert.match(prompt, /TODO el resto de la llamada es SOLO en español/);
+  assert.match(prompt, /"Thank you, have a great day\. Goodbye\."/);
+  assert.match(prompt, /el español es el único idioma de la llamada/);
+  // "Aló" or "Bueno" is Spanish: the whole call stays in Spanish from the first sentence.
+  assert.match(prompt, /"Aló", "Bueno", "Hola", "Diga", "¿Sí\?"/);
+  assert.match(prompt, /toda la llamada es en español desde su primera frase/);
   assert.match(prompt, /entiéndalas y marque la opción correcta con el teclado/);
   assert.match(prompt, /Espere en silencio mientras suena música o grabaciones/);
   assert.match(prompt, /responda en inglés con una o dos palabras/);
   assert.match(prompt, /sin dejar pitch ni mensaje/, 'a 20 s menu with no human ends with no pitch');
-  assert.match(prompt, /FILTRO DE LLAMADAS DE GOOGLE/);
-  assert.match(prompt, /sin dejar pitch ni mensaje/, 'no pitch or voicemail in a 20 s menu');
+  assert.match(prompt, /FILTRO DE LLAMADAS \(Google\/iPhone/);
   // The multilingual demo uses only provable voices and never promises every language.
   assert.match(prompt, /Gracias por llamar, ¿en qué le puedo ayudar\?/);
   assert.match(prompt, /Thanks for calling\. How can I help you\?/);
   assert.match(prompt, /您好，请问有什么可以帮您？/);
   assert.match(prompt, /No prometa "todos los idiomas"/);
+});
+
+// Owner 2026-12-03 c4 (points 2-4): the value proposition is language-blind, TWO weekly
+// commercials are ALWAYS mentioned, and the free website is a gift whether they join or not.
+test('the c4 offer: any-language line, two weekly commercials, free website with the email ask', () => {
+  const prompt = usPrompt();
+  assert.match(prompt, /Le contesto las llamadas de su negocio en cualquier idioma que hablen sus clientes, sin importar el idioma ni la hora, las 24 horas/);
+  // The owner's any-language line replaced the old bilingual pitch; the phrase survives only in
+  // the two "NUNCA diga" guards.
+  assert.equal((prompt.match(/en español y en inglés/g) ?? []).length, 2, 'only the two guard mentions remain');
+  assert.match(prompt, /DOS comerciales semanales hechos para su empresa, para que los suba a sus redes sociales/);
+  assert.match(prompt, /SIEMPRE que hable del servicio/);
+  assert.match(prompt, /página web profesional, completamente gratis, trabaje con nosotros o no/);
+  assert.match(prompt, /Déme su correo para contactarle; usted nos manda fotos de su negocio/);
+  // Non-Spanish outcome exists and is spelled the way claim_us_call excludes it.
+  assert.ok(US_OUTCOMES.includes('NOT_SPANISH_SPEAKER'));
+});
+
+// Owner 2026-12-03 c4 (points 5 and 7): any mailbox hangs up with NO message, the business name
+// is verified up front, a named contact is asked for, and foreign menus/chains end the call.
+test('c4 gatekeeping: instant no-message hang up, business check, named contact, foreign menus', () => {
+  const prompt = usPrompt();
+  assert.match(prompt, /NUNCA deja mensajes de voz, en ningún idioma/);
+  assert.match(prompt, /NO espere el tono, NO hable/);
+  assert.match(prompt, /¿Hablo con \{\{business_name\}\}\?/);
+  assert.match(prompt, /MENÚ DE OTRA EMPRESA O CADENA GRANDE/);
+  assert.match(prompt, /NO marque opciones que no sean del negocio/);
+  assert.match(prompt, /¿Me comunican con \{\{contact_name\}\}\?/);
 });
 
 test('the US verifier self-check passes and catches drift', () => {

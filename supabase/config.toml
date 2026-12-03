@@ -76,3 +76,7 @@ verify_jwt = false
 [functions.telnyx-read-probe]
 # One-off read-only Telnyx probe (OVP + balance); scheduler key only, checked in-handler.
 verify_jwt = false
+
+[functions.elevenlabs-read-probe]
+# One-off read-only ElevenLabs probe (phone numbers + outbound rejection reason); scheduler key only.
+verify_jwt = false
