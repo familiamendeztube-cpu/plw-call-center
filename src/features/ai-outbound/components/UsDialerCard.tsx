@@ -371,9 +371,20 @@ export function UsDialerCard({ runtime, runtimeError, calls, leads, callbacks, s
         <span className="text-sm text-neutral-500">
           Hoy: {runtime?.dialed_today ?? 0}/{runtime?.daily_cap ?? '—'} llamadas
         </span>
-        {runtime ? runtime.dialed_today >= runtime.daily_cap ? (
-          <Badge tone="success">Meta de {runtime.daily_cap} alcanzada</Badge>
-        ) : null : null}
+        {runtime ? (
+          runtime.stop_requested ? (
+            <Badge tone="neutral">Detenido</Badge>
+          ) : runtime.paused ? (
+            <Badge tone="warning">Pausado</Badge>
+          ) : runtime.dialed_today >= runtime.daily_cap ? (
+            <Badge tone="success">Meta de {runtime.daily_cap} alcanzada</Badge>
+          ) : (
+            <Badge tone="success">Marcando ahora</Badge>
+          )
+        ) : null}
+        {runtime?.last_tick_at ? (
+          <span className="text-sm text-neutral-500">Último tic: {appTime(runtime.last_tick_at)}</span>
+        ) : null}
       </div>
 
       <form

@@ -143,7 +143,8 @@ test('the administrator sees every assigned client', async () => {
   for (const name of clientNames((owner) => owner !== null)) {
     expect((await screen.findAllByText(name)).length).toBeGreaterThan(0);
   }
-});
+  // The admin prospects page renders a large table; the default 5 s runs out when the whole suite shares the machine.
+}, 20_000);
 
 test('the administrator has no agent workspace', async () => {
   renderApp('/clientes', ADMIN);

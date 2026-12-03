@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Pause, PhoneCall, Play, Square, FastForward } from 'lucide-react';
+import { PhoneCall, Square, FastForward } from 'lucide-react';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { StatusMessage } from '@/components/ui/StatusMessage';
@@ -105,12 +105,22 @@ export function ProspectRemarkerPanel() {
 
   const runtime = snapshot?.runtime;
   const stats = snapshot?.stats;
-  const paused = runtime?.paused !== false;
-  const status = paused
-    ? runtime?.stop_requested
-      ? 'Detenido'
-      : 'Pausado'
-    : 'Remarcando';
+  // Owner 2026-12-03: one clear status line, driven by the same predicates the DB claim uses.
+  const statusInfo = (() => {
+    if (runtime?.stop_requested) {
+      return { label: 'Detenido', tone: 'neutral' as const };
+    }
+    if (runtime?.paused) {
+      return { label: 'Pausado', tone: 'warning' as const };
+    }
+    if (runtime?.main_dialer_active) {
+      return { label: 'En espera: el marcador principal está activo', tone: 'warning' as const };
+    }
+    if (!runtime?.window_open) {
+      return { label: 'Fuera de horario: próxima llamada 9:00 AM hora local (8:00 AM CR)', tone: 'warning' as const };
+    }
+    return { label: `Marcando ahora (${stats?.in_flight ?? 0} de ${runtime?.max_lines ?? 10})`, tone: 'success' as const };
+  })();
 
   return (
     <section className="flex flex-col gap-4 rounded-2xl border border-neutral-200 bg-white p-6">
@@ -123,7 +133,7 @@ export function ProspectRemarkerPanel() {
             solo marca cuando el marcador principal está en pausa o detenido, y entre los dos nunca pasan de 10 líneas.
           </p>
         </div>
-        <Badge tone={status === 'Remarcando' ? 'success' : status === 'Pausado' ? 'warning' : 'neutral'}>{status}</Badge>
+        <Badge tone={statusInfo.tone}>{statusInfo.label}</Badge>
       </header>
 
       {error && <StatusMessage tone="error" title="No se pudo cargar el remarcador." description={error} />}
@@ -133,24 +143,22 @@ export function ProspectRemarkerPanel() {
       )}
 
       <div className="flex flex-wrap items-end gap-3">
-        {paused ? (
+        {!runtime?.paused ? null : (
           <Button variant="success" disabled={busy !== null} onClick={() => void act('start')}>
-            {busy === 'start' ? <Play size={16} aria-hidden="true" /> : <Play size={16} aria-hidden="true" />}
             {busy === 'start' ? 'Iniciando…' : 'Iniciar (ronda nueva)'}
           </Button>
-        ) : null}
-        {!paused ? (
+        )}
+        {runtime?.paused ? null : (
           <Button variant="secondary" disabled={busy !== null} onClick={() => void act('pause')}>
-            <Pause size={16} aria-hidden="true" />
             {busy === 'pause' ? 'Pausando…' : 'Pausar'}
           </Button>
-        ) : null}
-        {paused && !runtime?.stop_requested ? (
+        )}
+        {!runtime?.paused || runtime?.stop_requested ? null : (
           <Button variant="secondary" disabled={busy !== null} onClick={() => void act('continue')}>
             <FastForward size={16} aria-hidden="true" />
             {busy === 'continue' ? 'Continuando…' : 'Continuar'}
           </Button>
-        ) : null}
+        )}
         {!runtime?.stop_requested ? (
           <Button variant="danger" disabled={busy !== null} onClick={() => void act('stop')}>
             <Square size={16} aria-hidden="true" />

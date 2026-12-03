@@ -9,6 +9,8 @@ export interface RemarkerRuntime {
   dialed_today: number;
   last_tick_at: string | null;
   last_error: string;
+  main_dialer_active: boolean;
+  window_open: boolean;
 }
 
 export interface RemarkerCall {
