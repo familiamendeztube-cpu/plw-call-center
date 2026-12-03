@@ -72,9 +72,11 @@ async function handleLogin(body: Record<string, unknown>) {
 
   const email = `${staffId}@staff.plw-callcenter.example`;
   let authUserId = result.auth_user_id ?? null;
-  const password = randomPassword();
+  const password = authUserId ? '' : randomPassword();
 
   if (!authUserId) {
+    // The password is set ONCE here and NEVER rotated: updating it on every sign-in made
+    // Supabase Auth revoke the user's live sessions, killing other open devices mid-shift.
     const { data: created, error: createError } = await admin.auth.admin.createUser({
       email,
       email_confirm: true,
@@ -87,9 +89,6 @@ async function handleLogin(body: Record<string, unknown>) {
       p_auth_user_id: authUserId,
     });
     if (linkError) throw linkError;
-  } else {
-    const { error: passwordError } = await admin.auth.admin.updateUserById(authUserId, { password });
-    if (passwordError) throw passwordError;
   }
 
   const anon = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {

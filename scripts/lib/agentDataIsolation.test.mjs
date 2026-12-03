@@ -171,6 +171,7 @@ const BROWSER_CALLABLE_FUNCTIONS = [
   'us_classify_lead_rows',
   'us_sms_consent',
   'us_blocked_rate_1h',
+  'us_panel_lead_counts',
   'us_prepare_sample',
   'control_us_dialer',
   'tune_us_dialer',

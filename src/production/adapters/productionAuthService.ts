@@ -125,6 +125,30 @@ function readStaffProfile(
 
 export function createProductionAuthService(): AuthService {
   let signingOut = false;
+  let heartbeat: ReturnType<typeof setInterval> | null = null;
+
+  // The auth-user password is stable (never rotated), so a token refresh keeps the same
+  // session row and slides the server's 12-hour window forward. The library's own ticker
+  // only runs while the tab is visible: this beat keeps the refresh going in the background
+  // so an open panel never holds a token older than an hour, and never dies mid-shift.
+  function startHeartbeat() {
+    if (heartbeat) return;
+    heartbeat = setInterval(() => {
+      void getSupabaseClient()
+        .auth.refreshSession()
+        .then(({ data }) => {
+          if (!data.session) stopHeartbeat();
+        })
+        .catch(() => null);
+    }, 55 * 60 * 1000);
+  }
+
+  function stopHeartbeat() {
+    if (heartbeat) {
+      clearInterval(heartbeat);
+      heartbeat = null;
+    }
+  }
 
   async function completeLogin(
     staffId: string,
@@ -143,6 +167,7 @@ export function createProductionAuthService(): AuthService {
     if (error) {
       return { ok: false, message: CONNECTION_FAILURE, deviceRequired: false };
     }
+    startHeartbeat();
     return { ok: true, session };
   }
 
@@ -233,6 +258,7 @@ export function createProductionAuthService(): AuthService {
         signingOut = false;
         return { session: null, notice: ACCESS_UNAVAILABLE };
       }
+      startHeartbeat();
       return { session, notice: null };
     },
 
@@ -319,6 +345,7 @@ export function createProductionAuthService(): AuthService {
     async signOut() {
       const client = getSupabaseClient();
       signingOut = true;
+      stopHeartbeat();
       try {
         const { data } = await client.auth.getSession();
         if (data.session) {
@@ -333,6 +360,7 @@ export function createProductionAuthService(): AuthService {
     onSessionEnded(listener) {
       const { data } = getSupabaseClient().auth.onAuthStateChange((event) => {
         if (event === 'SIGNED_OUT' && !signingOut) {
+          stopHeartbeat();
           listener(SESSION_ENDED);
         }
       });
