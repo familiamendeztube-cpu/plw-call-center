@@ -11,39 +11,50 @@
 ## Brand personality & voice
 
 - Anna persona: bilingual (Spanish-first), warm, sales-oriented with spoken examples, listens, brief turns.
-- Never impersonates a human; discloses AI identity clearly when asked (truthful "yes, virtual assistant of PLW") — but no longer says "asistente virtual" in the opening; AI disclosure only on direct question.
+- Never impersonates a human; discloses AI identity clearly when asked — but no "asistente virtual" in the opening; AI disclosure only on direct question.
 - No-pressure sales; only closes when explicit interest shown.
 
 ## Visual design & UX direction
 
 - Vite + React + Tailwind + lucide-react; `@/` alias → `src/`.
 - UI has a US agent card; live-transfer UI/status text removed.
-- Publishing flow: user presses "Configurar" (sync script/voice to ElevenLabs) then "Iniciar" to resume dialing; dialer can be kept DETAINED while changes are prepared/deployed.
+- Publishing flow: "Configurar" (sync script/voice to ElevenLabs) then "Iniciar" to resume dialing; dialer kept DETAINED while changes are prepared/deployed.
+- Dialer panel shows lead priority-level breakdown (Alta/Media/Baja counts, active US queue only).
 
 ## Decisions, constraints & rationale
 
 - No live transfers: removed `transfer_to_number` tool, prompts, verifiers, UI status, and live-availability requirements.
 - Callback within 24h only if explicit interest + agreement; DST-aware, no appointments without agreement.
-- Fixed pricing USD 200/month; website design included free (est. value USD 2,000–5,000). No invented fees, guarantees, results, or promos.
+- Fixed pricing USD 200/month; website included free (est. value USD 2,000–5,000). No invented fees, guarantees, results, or promos.
 - Inbound prioritizes caller intent (support first), not selling. Samples (web/voice) sent via SMS only after follow-up human conversation with confirmed interest.
-- Serverless functions: no cross-function imports allowed by packager — copy helpers locally (e.g. `readLimited` into chatwoot-webhook, `authorizeStaff` into us-sms).
+- Serverless functions: no cross-function imports allowed by packager — copy helpers locally.
 - Preserve existing numbers, secrets, history, campaign state. No test calls/SMS to clients.
 
-### Outbound script v anna-2026-12-03-us-c1 (conversion improvements, deployed; dialer kept stopped)
-- Google/operator call screen: Anna answers in one phrase ("Anna with Professional Latino Workers, about answering your business calls") then stays silent up to 45 s waiting for the human; don't hang up on the silence cutoff (20 s cutoff applies only when no call screen).
-- Opening in a single turn: greeting + name + hook question in one sentence; no "¿hablo con…?" and no "asistente virtual" up front (previously 3 turns and 39 first-turn hangups).
-- Lead source must match actual reference field: say "El Clasificado" only for El Clasificado leads; otherwise "vi su negocio en línea" (was wrongly said in 106 calls).
-- Value proposition: "yo contesto, tomo los datos del trabajo y le agendo la cita o el estimado directo en su calendario, y le mando un texto con todo".
-- Info requests: capture email (repeat to confirm) or confirm mobile; summary with PLW link sent later by a human via existing SMS/email system, logged in DB.
-- "No tengo trabajo ahorita" / "estoy enfermo": offer to call another day and schedule the retry like any callback.
-- Smart retries: voicemail/no-answer leads retried a different day in an answer-friendly window (7:30–9:00, 12:00–13:00, 17:00–18:00 local business time, Mon–Fri), max 3 attempts per lead; DO_NOT_CALL excluded forever (existing requests bulk-loaded).
-- Latency: eager turn-taking, speculative responses, minimal reasoning, turbo voice; `tts_extra` deliberately NOT used — parameter is deprecated in ElevenLabs and could permanently block script sync via "Configurar".
-- Retry claim ordering: leads compete by attempt count (fewest attempts claimed first).
+### Outbound script v anna-2026-12-03-us-c1 (deployed; dialer kept stopped)
+- Call screen: Anna answers in one phrase then stays silent up to 45 s waiting for human; 20 s silence cutoff only when no call screen.
+- Opening in a single turn (greeting + name + hook); no "¿hablo con…?" / "asistente virtual" up front.
+- Lead source must match actual reference field: "El Clasificado" only for El Clasificado leads; otherwise "vi su negocio en línea".
+- Value prop: answer, capture job data, schedule quote in calendar, send text summary.
+- Info requests: capture email (repeat to confirm) or confirm mobile; summary with PLW link sent later by human via existing SMS/email, logged in DB.
+- "No tengo trabajo ahorita" / sick: offer to call another day, schedule like any callback.
+- Smart retries: different day, answer-friendly windows (7:30–9:00, 12:00–13:00, 17:00–18:00 local, Mon–Fri), max 3 attempts; DO_NOT_CALL excluded forever.
+- Latency: eager turn-taking, speculative responses, minimal reasoning, turbo voice; `tts_extra` NOT used (deprecated in ElevenLabs, can block script sync via "Configurar").
+
+### US lead prioritization (live in DB; ordering-only change, nobody deleted/excluded)
+- `priority_score` (0–100) column in `us_leads`; dialer orders by it within "never-called first" + timezone-window rules; recalculated on import and via "Reclasificar lista".
+- Raise: El Clasificado source (+30), named contact (+15), owner-operated small business signals like handyman/plomero/techos/jardinería/taller/"y hijos" (+15), Spanish name/surname (+10), answered in Spanish before (+20).
+- Lower: chains/franchises (Mr. Rooter, Roto-Rooter, Benjamin Franklin, ARS, One Hour, Ace, Service Experts, −40), prior receptionist/IVR-only calls (−25).
+- Levels for panel/review: ≥70 alta, ≥40 media, else baja. Current counts: Alta 1,797 · Media 5,859 · Baja 32 (active US queue).
+- Classification lives in `us_classify_lead_rows` (includes Pacific/Honolulu safe zone); actual call order decided by `claim_us_call`. Migration mirrored in repo; classification must be edited in DB + mirror together.
+- No `unaccent` extension in DB — Spanish matching uses explicit-accent regex.
+- Failed call counts as a retry attempt only from the next day.
+- No deploy needed for this change (DB + panel only); user presses "Iniciar" tomorrow to start with high-priority leads.
 
 ## Open questions & assumptions
 
-- Deployment of us-dialer with new script done; other functions (us-sms, chatwoot-webhook, plw-hotel-demo, plw-secretary-converse) — earlier cross-function import fixes; re-run deploy if still pending.
+- Other serverless functions (us-sms, chatwoot-webhook, plw-hotel-demo, plh-secretary-converse) — earlier cross-function import fixes; re-run deploy if still pending.
 - ElevenLabs agent configs should be re-read/verified after "Configurar" sync of anna-2026-12-03-us-c1.
-- Local verified: full test suite green (431 internal + 134 UI tests), build OK (pre-existing bundle-size warnings only).
+- Validated: 433 internal tests + UI tests green, build OK (pre-existing bundle-size warnings only).
 - Assumption: no additional packages needed (Tailwind + lucide-react sufficient).
-- Next day's results (pickup rates in new windows, call-screen pass rate, first-turn hangups) needed to validate the 8 conversion changes.
+- Pending validation: next day's pickup rates in new windows, call-screen pass rate, first-turn hangups, and whether priority ordering lifts conversions.
+- User may want weight tuning (e.g. English "plumbing" keywords also raising priority); owner reviewing 10 examples per level via provided SQL query.
