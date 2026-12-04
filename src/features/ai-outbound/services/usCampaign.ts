@@ -16,6 +16,7 @@ export const US_OUTCOME_LABELS: Record<string, string> = {
   WRONG_NUMBER: 'Número equivocado',
   NO_ANSWER: 'No contestó',
   VOICEMAIL: 'Buzón de voz',
+  SCREENED: 'Filtro de llamadas',
   IVR_NO_HUMAN: 'Solo menú automático',
   TECHNICAL_FAILURE: 'Falla técnica',
   HUNG_UP: 'Colgó sin resultado',

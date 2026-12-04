@@ -170,6 +170,7 @@ export function AdminAiOutboundPage() {
     const outcomes = {
       human: startedCalls.filter((call) => HUMAN_OUTCOMES.includes(call.outcome ?? '')).length,
       voicemail: startedCalls.filter((call) => call.outcome === 'VOICEMAIL').length,
+      screened: startedCalls.filter((call) => call.outcome === 'SCREENED').length,
       ivr: startedCalls.filter((call) => call.outcome === 'IVR_NO_HUMAN').length,
       noAnswer: startedCalls.filter((call) => call.outcome === 'NO_ANSWER' || call.outcome === 'HUNG_UP' || call.outcome === 'WRONG_NUMBER').length,
       failed: startedCalls.filter((call) => call.outcome === 'TECHNICAL_FAILURE' || call.state === 'failed').length,

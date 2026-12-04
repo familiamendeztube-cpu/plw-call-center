@@ -246,10 +246,10 @@ const KEYPAD_TOOL = {
 // No transfer_to_number: the US flow never hands the call to a live agent.
 const BUILT_IN_TOOLS = ['end_call', 'voicemail_detection', 'language_detection', 'skip_turn', 'play_keypad_touch_tone'];
 
-// 2026-11-30: 'patient' made Anna wait ~3 s after "¿Aló?"; normal + speculative replies cut that.
-// Owner 2026-12-03 (request 8): half the calls still took 3+ s to answer "hello". Eager makes
-// Anna jump in at the earliest chance (fast back-and-forth); speculative start stays on.
-const BASIC_TURN = { turn_eagerness: 'eager', speculative_turn: true };
+// Owner 2026-12-04 c6 (point 4): with 'eager' Anna restarted the greeting on every
+// "hola/¿aló?/sí" — she now waits for a fuller answer before jumping in ('patient'),
+// speculative start stays on so the fast back-and-forth is kept.
+const BASIC_TURN = { turn_eagerness: 'patient', speculative_turn: true };
 const IGNORED_REPLIES = [
   'sí', 'si', 'ajá', 'aja', 'mhm', 'ujum', 'ok', 'okey', 'ya', 'bueno', 'claro', 'listo',
   'perfecto', 'gracias', 'muchas gracias', 'yes', 'yeah', 'sure', 'uh-huh',
@@ -296,7 +296,7 @@ const OUTCOME_FIELD = {
       'Exactly one code for how the call ended: APPOINTMENT_CONFIRMED, ' +
       'INTERESTED_FOLLOW_UP, EMAIL_INFO_REQUESTED, CALLBACK_REQUESTED, RECEPTIONIST_CONTACT, ' +
       'DECISION_MAKER_UNAVAILABLE, NOT_INTERESTED, DO_NOT_CALL, WRONG_NUMBER, NO_ANSWER, ' +
-      'VOICEMAIL, IVR_NO_HUMAN, TECHNICAL_FAILURE. Use CALLBACK_REQUESTED only when a PLW callback ' +
+      'SCREENED, IVR_NO_HUMAN, TECHNICAL_FAILURE. Use CALLBACK_REQUESTED only when a PLW callback ' +
       'on a confirmed future day (up to 45 days out) was explicitly agreed by the person. Use DEMO_SCHEDULED only when the person confirmed ' +
       'both day and time for the demo. Use DO_NOT_CALL whenever the person asked not to be called again. ' +
       'Use NOT_SPANISH_SPEAKER when the person answered in English and said they do NOT speak Spanish (Anna says goodbye and hangs up). ' +
@@ -308,10 +308,16 @@ const OUTCOME_FIELD = {
 export const US_OUTCOMES = [
   'APPOINTMENT_CONFIRMED', 'INTERESTED_FOLLOW_UP', 'EMAIL_INFO_REQUESTED', 'CALLBACK_REQUESTED',
   'DEMO_SCHEDULED', 'RECEPTIONIST_CONTACT', 'DECISION_MAKER_UNAVAILABLE', 'NOT_INTERESTED',
-  'DO_NOT_CALL', 'NOT_SPANISH_SPEAKER', 'WRONG_NUMBER', 'NO_ANSWER', 'VOICEMAIL', 'IVR_NO_HUMAN',
-  'TECHNICAL_FAILURE', 'HUNG_UP',
+  'DO_NOT_CALL', 'NOT_SPANISH_SPEAKER', 'WRONG_NUMBER', 'NO_ANSWER', 'VOICEMAIL', 'SCREENED',
+  'IVR_NO_HUMAN', 'TECHNICAL_FAILURE', 'HUNG_UP',
 ];
 
+/** Signals of real interest (owner, 2026-12-04 c6): a warm call is rescued as interested. */
+const WARM_SIGNALS = [
+  'está bien', 'esta bien', 'suena bien', 'claro', 'me interesa', 'me parece bien',
+  'en la mañana', 'en la tarde', 'a qué hora', 'cuánto cuesta', 'cuanto cuesta',
+  'cuánto es', 'cuanto es', 'el precio', 'doscientos', 'doscientas',
+];
 const spoke = (turn) => turn?.role === 'user' && String(turn.message ?? '').replace(/[\s.…]/g, '') !== '';
 
 /**
@@ -321,10 +327,25 @@ const spoke = (turn) => turn?.role === 'user' && String(turn.message ?? '').repl
  * details.ended_by tells which, when the provider says).
  */
 export function usFallbackOutcome(callResult, transcript) {
-  if (callResult === 'voicemail') return 'VOICEMAIL';
+  if (callResult === 'voicemail') return 'SCREENED';
   if (callResult === 'busy' || callResult === 'no_answer') return 'NO_ANSWER';
   if (callResult === 'failed') return 'TECHNICAL_FAILURE';
-  return (Array.isArray(transcript) ? transcript : []).some(spoke) ? 'HUNG_UP' : 'NO_ANSWER';
+  return (Array.isArray(transcript) ? transcript : []).some(spoke) ? 'HUNG_UP' : 'SCREENED';
+}
+
+/**
+ * Owner 2026-12-04 c6 (point 10): a warm signal in the transcript rescues the call as
+ * INTERESTED_FOLLOW_UP even when Anna marked HUNG_UP or NOT_INTERESTED (price) — the prospect
+ * lands in “Interesado” with a human follow-up instead of being lost.
+ */
+export function usRescuedOutcome(outcome, transcript) {
+  if (outcome !== 'HUNG_UP' && outcome !== 'NOT_INTERESTED') return outcome;
+  const said = (Array.isArray(transcript) ? transcript : [])
+    .filter((turn) => turn?.role === 'user')
+    .map((turn) => String(turn.message ?? '').toLowerCase());
+  return said.some((line) => WARM_SIGNALS.some((signal) => line.includes(signal)))
+    ? 'INTERESTED_FOLLOW_UP'
+    : outcome;
 }
 
 /** How the provider says the call ended, kept in us_calls.details (values are undocumented). */
@@ -456,6 +477,7 @@ export function usCallResults(analysis, callDay) {
 
 const ENDED_REASONS = {
   VOICEMAIL: 'voicemail',
+  SCREENED: 'voicemail',
   IVR_NO_HUMAN: 'ivr',
   NO_ANSWER: 'technical',
   TECHNICAL_FAILURE: 'technical',

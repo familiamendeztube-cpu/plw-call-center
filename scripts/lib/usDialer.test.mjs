@@ -432,14 +432,23 @@ test("an interested business or an agreed callback becomes Alejandro's customer,
     await tx.exec('RESET ROLE');
     const followups = (
       await tx.query(
-        "SELECT f.agent_id, f.kind, to_char(f.due_at AT TIME ZONE 'America/New_York','YYYY-MM-DD HH24:MI') AS due, f.title FROM followups f JOIN prospects p ON p.id = f.prospect_id WHERE p.idempotency_key LIKE 'us:%' ORDER BY f.due_at"
+        "SELECT f.agent_id, f.kind, to_char(f.due_at AT TIME ZONE 'America/New_York','YYYY-MM-DD HH24:MI') AS due, to_char(f.due_at AT TIME ZONE 'America/Los_Angeles','YYYY-MM-DD HH24:MI') AS due_la, f.title, p.idempotency_key FROM followups f JOIN prospects p ON p.id = f.prospect_id WHERE p.idempotency_key LIKE 'us:%' ORDER BY f.due_at"
       )
     ).rows;
-    assert.equal(followups.length, 2);
-    assert.equal(followups[0].agent_id, 'agent-2');
-    assert.equal(followups[0].kind, 'callback');
-    assert.equal(followups[0].due, `${tomorrow.d} ${tomorrow.h}`, 'the agreed slot in New York time');
-    assert.match(followups[0].title, new RegExp(`${tomorrow.h} hora local \\(America\\/New_York\\)`));
+    // c6: an INTERESTED call with no confirmed slot also books a next-business-day 9:00
+    // callback in the business's zone (lead 1 is Pacific: 9:00 there, noon in New York).
+    assert.equal(followups.length, 3);
+    const agreed = followups.find((f) => f.due === `${tomorrow.d} ${tomorrow.h}`);
+    assert.ok(agreed, 'the agreed slot in New York time');
+    assert.equal(agreed.agent_id, 'agent-2');
+    assert.equal(agreed.kind, 'callback');
+    assert.match(agreed.title, new RegExp(`${tomorrow.h} hora local \\(America\\/New_York\\)`));
+    const rescued = followups.find((f) => f.idempotency_key === `us:${id(501)}`);
+    assert.ok(rescued, 'the interested lead without a slot gets a follow-up');
+    assert.equal(rescued.agent_id, 'agent-2', 'assigned round-robin (only agent with room)');
+    assert.equal(rescued.kind, 'callback');
+    assert.ok(rescued.due_la.endsWith('09:00'), 'next business day at 9 in the business’s zone');
+    assert.match(rescued.title, /interesado de Anna/);
     // Every agreed slot is recorded for the dialer: pending blocks a re-call of the lead.
     const callbacks = (
       await tx.query(

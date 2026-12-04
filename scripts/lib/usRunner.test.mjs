@@ -8,7 +8,7 @@ import {
   syncUsCalls,
   telnyxLineBudget,
 } from '../../supabase/functions/us-dialer/runner.js';
-import { businessNow, usAgentConfig, usAsrKeywords, usBusinessType, usCallReason, usCallResults, usEndDetails, usFallbackOutcome, usConfigFailures, usLeadSource, normalizeUsPhone, looksLikeUsWithCountryCode, findPhoneNumberId, usRefusalKind, US_OUTCOMES } from '../../supabase/functions/us-dialer/provider.js';
+import { businessNow, usAgentConfig, usAsrKeywords, usBusinessType, usCallReason, usCallResults, usEndDetails, usEndedReason, usFallbackOutcome, usRescuedOutcome, usConfigFailures, usLeadSource, normalizeUsPhone, looksLikeUsWithCountryCode, findPhoneNumberId, usRefusalKind, US_OUTCOMES } from '../../supabase/functions/us-dialer/provider.js';
 import {
   US_SCRIPT_VERSION,
   US_FIRST_MESSAGE,
@@ -61,13 +61,12 @@ test('the US first message is empty and the opening is the owner’s one-turn gr
     ''
   );
   const prompt = usPrompt();
-  // Owner's 2026-12-03 conversion pass: greeting + name + hook question in ONE turn. No
-  // "¿hablo con...?" before it, no "asistente virtual" at the start.
+  // Owner's c6 opening (2026-12-04): ALWAYS Spanish, asks for the OWNER first, no "¿hablo con...?"
   assert.ok(
-    prompt.includes('"Hi, good afternoon! This is Anna with Professional Latino Workers. When you are on a job and miss a call, who picks it up?"')
+    prompt.includes('¡Hola, buenas tardes! Le habla Anna, de Professional Latino Workers. ¿Hablo con el dueño de {{business_name}}?')
   );
-  assert.match(prompt, /APERTURA EN UN SOLO TURNO/);
-  assert.match(prompt, /NUNCA pregunte antes "¿hablo con el dueño\?"/);
+  assert.match(prompt, /APERTURA \(dueño 2026-12-04 c6/);
+  assert.match(prompt, /SIEMPRE en español aunque contesten "Hello"/);
   assert.doesNotMatch(prompt, /Quick question: when you are on a job/);
   // The source: only the lead's real one, via {{lead_source}} (owner 2026-12-03).
   assert.match(prompt, /\{\{lead_source\}\}/);
@@ -75,12 +74,13 @@ test('the US first message is empty and the opening is the owner’s one-turn gr
   // Google/iPhone call-screening: one sentence naming the business, then up to 45 s of silence
   // (owner 2026-12-03 c4).
   assert.match(prompt, /please state your name and the reason for your call/);
-  assert.match(prompt, /llamo para \{\{business_name\}\} sobre sus llamadas de clientes/);
+  // c6: the screener gets the free-website line in Spanish and the owner's resume line.
+  assert.match(prompt, /Le llamaba por la página web gratis para \{\{business_name\}\}/);
+  assert.match(prompt, /Gracias, le llamamos en otro momento/);
   assert.match(prompt, /hasta 45 segundos/);
   assert.match(prompt, /el límite de silencio NO aplica mientras suena el aviso/);
   // The value proposition says WHAT Anna does (owner 2026-12-03).
   assert.match(prompt, /le agendo la cita o el estimado directo en su calendario/);
-  assert.match(prompt, /book the quote right on your calendar/);
   // Email or text info request: take it, confirm it, a human sends the summary (owner 2026-12-03).
   assert.match(prompt, /REPÍTALO LETRA POR LETRA para confirmarlo/);
   assert.match(prompt, /el resumen con el enlace después de esta llamada/);
@@ -97,7 +97,7 @@ test('the US first message is empty and the opening is the owner’s one-turn gr
   // "No tengo trabajo ahorita" / sick: offer another day and book it (owner 2026-12-03).
   assert.match(prompt, /SIN TRABAJO AHORITA O ENFERMO/);
   assert.match(prompt, /¿Le llamo el jueves en la mañana o mejor en la tarde\?/);
-  assert.match(US_SCRIPT_VERSION, /anna-2026-12-03-us-c5/, 'script version bumped for the c5 free-website pass');
+  assert.match(US_SCRIPT_VERSION, /anna-2026-12-03-us-c6/, 'script version bumped for the c6 pass');
   // Owner's 9-step flow (2026-12-02): one goal — a 10-minute PLW call.
   assert.match(prompt, /REGLA DEL OFICIO/);
   assert.match(prompt, /NUNCA use "plomería" por defecto/);
@@ -140,16 +140,15 @@ test('Anna’s reason to call names the lead’s REAL source, never a guessed El
   for (const [ref, note] of [['', ''], [null, null], ['otro.com', 'x']]) assert.equal(usLeadSource(ref, note), '');
 });
 
-test('Anna answers fast: minimal reasoning, eager turn-taking, speculative replies, all verified', () => {
+test('Anna answers fast: minimal reasoning, patient turn-taking (c6), speculative replies, all verified', () => {
   const config = usAgentConfig('Alejandro', ROUTE);
   assert.equal(config.conversation_config.agent.prompt.reasoning_effort, 'minimal');
-  // Owner 2026-12-03 (request 8): half the calls took 3+ s to answer "hello" — eager jumps in
-  // at the earliest chance. (A TTS streaming-latency setting was considered and left out: the
-  // parameter is deprecated and a read-back check could block Configurar forever.)
-  assert.equal(config.conversation_config.turn.turn_eagerness, 'eager');
+  // Owner 2026-12-04 c6 (point 4): with eager Anna restarted the greeting on every "hola/¿aló?" —
+  // the agents now run 'patient', with speculative starts kept for the fast back-and-forth.
+  assert.equal(config.conversation_config.turn.turn_eagerness, 'patient');
   assert.equal(config.conversation_config.turn.speculative_turn, true);
   const live = { ...config, agent_id: 'us_agent' };
-  live.conversation_config = { ...config.conversation_config, turn: { ...config.conversation_config.turn, turn_eagerness: 'patient' } };
+  live.conversation_config = { ...config.conversation_config, turn: { ...config.conversation_config.turn, turn_eagerness: 'eager' } };
   assert.ok(usConfigFailures(live, ROUTE).includes('turn_speed'));
   const noReasoning = structuredClone({ ...config, agent_id: 'us_agent' });
   delete noReasoning.conversation_config.agent.prompt.reasoning_effort;
@@ -167,9 +166,10 @@ test('the US prompt handles the English menu and the Spanish human without assum
   assert.match(prompt, /TODO el resto de la llamada es SOLO en español/);
   assert.match(prompt, /"Thank you, have a great day\. Goodbye\."/);
   assert.match(prompt, /el español es el único idioma de la llamada/);
-  // "Aló" or "Bueno" is Spanish: the whole call stays in Spanish from the first sentence.
-  assert.match(prompt, /"Aló", "Bueno", "Hola", "Diga", "¿Sí\?"/);
-  assert.match(prompt, /toda la llamada es en español desde su primera frase/);
+  // c6: "hola/¿aló?/sí" mean "go on" — the greeting is said once and never restarted.
+  assert.match(prompt, /NO REINICIAR EL SALUDO \(dueño 2026-12-04 c6/);
+  assert.match(prompt, /Le decía: /);
+  assert.match(prompt, /el saludo se dice UNA sola vez en toda la llamada/);
   assert.match(prompt, /entiéndalas y marque la opción correcta con el teclado/);
   assert.match(prompt, /Espere en silencio mientras suena música o grabaciones/);
   assert.match(prompt, /responda en inglés con una o dos palabras/);
@@ -184,12 +184,12 @@ test('the US prompt handles the English menu and the Spanish human without assum
 
 // Owner 2026-12-03 c4 (points 2-4): the value proposition is language-blind, TWO weekly
 // commercials are ALWAYS mentioned, and the free website is a gift whether they join or not.
-test('the c4 offer: any-language line, two weekly commercials, free website with the email ask', () => {
+test('the c6 offer: the short 24/7 line, two weekly commercials, free website with the email ask', () => {
   const prompt = usPrompt();
-  assert.match(prompt, /Le contesto las llamadas de su negocio en cualquier idioma que hablen sus clientes, sin importar el idioma ni la hora, las 24 horas/);
-  // The owner's any-language line replaced the old bilingual pitch; the phrase survives only in
-  // the two "NUNCA diga" guards.
-  assert.equal((prompt.match(/en español y en inglés/g) ?? []).length, 2, 'only the two guard mentions remain');
+  // Owner 2026-12-04 c6: the service phrase is short and never says "sin importar el idioma".
+  assert.match(prompt, /Le contesto las llamadas de su negocio las 24 horas, en el idioma que hablen/);
+  // The owner's bilingual guard survives as the single "NUNCA diga" note.
+  assert.equal((prompt.match(/en español y en inglés/g) ?? []).length, 1, 'only the guard mention remains');
   assert.match(prompt, /DOS comerciales semanales hechos para su empresa, para que los suba a sus redes sociales/);
   assert.match(prompt, /SIEMPRE que hable del servicio/);
   assert.match(prompt, /página web profesional, completamente gratis, trabaje con nosotros o no/);
@@ -483,10 +483,10 @@ test('the US prompt sells the 10-minute call, the fixed price and a callback up 
   // Turn style: under 8 seconds, one idea, listen; reply within 1 second of the greeting.
   assert.match(prompt, /MENOS DE 8 SEGUNDOS/);
   assert.match(prompt, /Responda dentro de 1 segundo/);
-  // Fixed price: 200 USD monthly, cancel anytime; spoken only when asked or right before the ask.
-  assert.match(prompt, /200 dólares al mes, precio fijo/);
-  assert.match(prompt, /cancelación cuando quiera/);
-  assert.match(prompt, /No hay promociones/);
+  // Fixed price (owner c6, word for word): 200 a month, under 7 a day, cancel anytime.
+  assert.match(prompt, /Son doscientos dólares al mes, precio fijo, y cancela cuando quiera/);
+  assert.match(prompt, /menos de siete dólares al día/);
+  assert.match(prompt, /NUNCA invente otro precio, descuento, promoción ni garantía/);
   // The callback: any future day up to 45 days, real date/time confirmations, never a bare "mañana".
   assert.match(prompt, /hasta 45 días/);
   assert.match(prompt, /nunca con un "hoy o mañana" suelto/);
@@ -535,10 +535,13 @@ test('an unconfirmed callback suggestion does not book anything', async () => {
 
 // 2026-11-30: 68 of 314 calls had no outcome and none said whether the person hung up.
 test('every finished call gets an outcome and keeps how the provider says it ended', async () => {
-  assert.equal(usFallbackOutcome('voicemail', []), 'VOICEMAIL');
+  // c6: the voicemail/screened fallback is SCREENED (owner, 2026-12-04).
+  assert.equal(usFallbackOutcome('voicemail', []), 'SCREENED');
   assert.equal(usFallbackOutcome('busy', []), 'NO_ANSWER');
   assert.equal(usFallbackOutcome('failed', []), 'TECHNICAL_FAILURE');
-  assert.equal(usFallbackOutcome('answered', [{ role: 'user', message: '...' }]), 'NO_ANSWER', 'silence is not a person');
+  assert.equal(usFallbackOutcome('answered', []), 'SCREENED', 'nobody spoke: the screener took it');
+  // Someone picked up and spoke but no result was captured: a person, so HUNG_UP — never SCREENED.
+  assert.equal(usFallbackOutcome('answered', [{ role: 'user', message: '¿Aló? ¿Bueno?' }]), 'HUNG_UP');
   assert.equal(usFallbackOutcome(undefined, [{ role: 'user', message: '¿Aló?' }]), 'HUNG_UP');
   assert.deepEqual(usEndDetails({ termination_reason: 'Call ended by remote party', call_duration_secs: 14, phone_call: { call_result: 'answered' } }),
     { ended_by: 'Call ended by remote party', duration_secs: 14, call_result: 'answered' });
@@ -696,4 +699,52 @@ test('the US number is found in the ElevenLabs list in any format', () => {
   assert.equal(findPhoneNumberId(list, '+12135550100'), 'telnyx_line');
   assert.equal(findPhoneNumberId(list, '+13055550100'), null);
   assert.equal(findPhoneNumberId(null, '+12135550100'), null);
+});
+
+// Owner 2026-12-04 c6 (points 1 and 10): SCREENED is its own outcome (call screener, no human)
+// and a warm client line rescues HUNG_UP / NOT_INTERESTED as INTERESTED_FOLLOW_UP.
+test('c6 outcomes: SCREENED exists, maps to voicemail, and warm signals rescue the call', async () => {
+  assert.ok(US_OUTCOMES.includes('SCREENED'));
+  assert.equal(usEndedReason('SCREENED'), 'voicemail');
+  const prompt = usPrompt();
+  assert.match(prompt, /Resultado SCREENED \(dueño 2026-12-04 c6\)/);
+  assert.match(prompt, /plw_outcome = SCREENED/);
+
+  // Warm signals (client's own words, accents or not) rescue the call.
+  const warm = [
+    [{ role: 'user', message: 'Está bien, mándeme información' }],
+    [{ role: 'user', message: 'Suena bien' }],
+    [{ role: 'user', message: 'Me interesa' }],
+    [{ role: 'user', message: 'En la tarde mejor' }],
+    [{ role: 'user', message: '¿Cuanto cuesta?' }],
+    [{ role: 'user', message: '¿Cuánto es el precio?' }],
+    [{ role: 'user', message: 'Doscientos dólares… hmm,-claro' }],
+  ];
+  for (const transcript of warm) {
+    assert.equal(usRescuedOutcome('HUNG_UP', transcript), 'INTERESTED_FOLLOW_UP');
+    assert.equal(usRescuedOutcome('NOT_INTERESTED', transcript), 'INTERESTED_FOLLOW_UP');
+  }
+  // Not rescued: cold hangs, other outcomes, or Anna's own words only.
+  assert.equal(usRescuedOutcome('HUNG_UP', [{ role: 'user', message: 'No, gracias' }]), 'HUNG_UP');
+  assert.equal(usRescuedOutcome('HUNG_UP', [{ role: 'agent', message: 'Está bien' }]), 'HUNG_UP');
+  assert.equal(usRescuedOutcome('CALLBACK_REQUESTED', [{ role: 'user', message: 'claro' }]), 'CALLBACK_REQUESTED');
+  assert.equal(usRescuedOutcome(null, []), null);
+
+  // The sync applies the rescue before saving (owner, point 10).
+  const run = async (outcome, transcript) => {
+    const db = fakeDb({
+      us_calls: [{ id: 'call-1', lead_id: 'lead-1', conversation_id: 'conv_1', provider_agent_id: 'us_agent', phone: '+13055551234', is_test: false, error: '', created_at: '2026-11-26T21:00:00Z' }],
+      us_dialer_runtime: RUNTIME,
+    });
+    await syncUsCalls(db, 'key', async () => agentJson({
+      agent_id: 'us_agent',
+      status: 'done',
+      conversation_initiation_client_data: { dynamic_variables: { plw_us_call_id: 'call-1' } },
+      transcript,
+      analysis: { data_collection_results: { plw_outcome: { value: outcome } } },
+    }));
+    return db.updates.find((u) => u.table === 'us_calls' && u.values.outcome)?.values.outcome;
+  };
+  assert.equal(await run('HUNG_UP', [{ role: 'user', message: 'Me interesa, llámeme' }]), 'INTERESTED_FOLLOW_UP');
+  assert.equal(await run('HUNG_UP', [{ role: 'user', message: 'no, gracias' }]), 'HUNG_UP');
 });

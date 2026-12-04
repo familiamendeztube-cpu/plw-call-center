@@ -57,7 +57,7 @@ Deno.serve(async (req) => {
         await runRemarkerTick(db, apiKey);
         return json({ ok: true });
       }
-      await runUsTick(db, apiKey);
+      await runUsTick(db, apiKey, fetch, Deno.env.get('ELEVENLABS_API_KEY') ?? '');
       return json({ ok: true });
     }
     const jwt = (req.headers.get('Authorization') ?? '').replace(/^Bearer /, '');

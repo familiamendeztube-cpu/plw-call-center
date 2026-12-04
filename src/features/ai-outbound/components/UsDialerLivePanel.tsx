@@ -10,6 +10,7 @@ export interface DialerMetrics {
   todayOutcomes: {
     human: number;
     voicemail: number;
+    screened: number;
     ivr: number;
     noAnswer: number;
     failed: number;
@@ -189,6 +190,10 @@ export function UsDialerLivePanel({
         <div className="rounded-xl border border-neutral-200 p-3">
           <p className="text-xs text-neutral-500">Buzón de voz</p>
           <p className="text-2xl font-semibold text-plw-ink">{metrics.todayOutcomes.voicemail}</p>
+        </div>
+        <div className="rounded-xl border border-neutral-200 p-3">
+          <p className="text-xs text-neutral-500">Filtro de llamadas (sin persona)</p>
+          <p className="text-2xl font-semibold text-plw-ink">{metrics.todayOutcomes.screened}</p>
         </div>
         <div className="rounded-xl border border-neutral-200 p-3">
           <p className="text-xs text-neutral-500">IVR / menú</p>

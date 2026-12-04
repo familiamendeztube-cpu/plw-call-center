@@ -12,11 +12,15 @@ import {
   usConfigFailures,
   usEndDetails,
   usEndedReason,
+  usAgentConfig,
   usFallbackOutcome,
   isLineRefusal,
   usLeadSource,
+  providerRequest,
   usRefusalKind,
+  usRescuedOutcome,
 } from './provider.js';
+import { ensureUsReception, RECEPTION_VERSION, RECEPTION_SETTINGS_KEY } from './reception.js';
 import { US_SCRIPT_VERSION, PLW_US_ADDRESS } from './usScript.js';
 
 const OUTBOUND_TIMEOUT_S = 45;
@@ -254,7 +258,11 @@ export async function syncUsCalls(db, apiKey, fetchImpl = fetch) {
         const results = usCallResults(data.analysis, callDay);
         const details = { ...results.details, ...usEndDetails(data.metadata) };
         // Every finished call gets an outcome: the analysis code, else the line's result or HUNG_UP.
-        const outcome = results.outcome ?? (update.state ? usFallbackOutcome(details.call_result, transcript) : null);
+        // Owner c6 (point 10): a warm signal rescues HUNG_UP / NOT_INTERESTED as INTERESTED_FOLLOW_UP.
+        const outcome = usRescuedOutcome(
+          results.outcome ?? (update.state ? usFallbackOutcome(details.call_result, transcript) : null),
+          transcript
+        );
         if (outcome || Object.keys(details).length) {
           const { error } = await db
             .from('us_calls')
@@ -354,6 +362,17 @@ export async function reconcileUsStuckCalls(db, apiKey, fetchImpl = fetch, now =
 
 const setRuntime = (db, values) => checked(db.from('us_dialer_runtime').update(values).eq('id', 1));
 
+/**
+ * Owner c6: the receptionist (reception.js) must follow the same c6 rules without a manual
+ * Reconfigurar and without pausing anything. Cheap version check per tick; PATCH in place only
+ * when the saved version differs from RECEPTION_VERSION.
+ */
+async function ensureUsReceptionCurrent(db, apiKey, fetchImpl, crApiKey = apiKey) {
+  const { data: row } = await db.from('settings').select('value').eq('key', RECEPTION_SETTINGS_KEY).maybeSingle();
+  if (row?.value?.version === RECEPTION_VERSION) return;
+  await ensureUsReception(db, apiKey, fetchImpl, crApiKey);
+}
+
 async function recordUsResult(db, call, dispatchError) {
   if (call.is_test) return;
   // The refusal KIND decides: 'daily' counts the streak (pause at 2), 'channel' only asks for
@@ -401,9 +420,14 @@ async function recordUsResult(db, call, dispatchError) {
   }
 }
 
-export async function runUsTick(db, apiKey, fetchImpl = fetch) {
+export async function runUsTick(db, apiKey, fetchImpl = fetch, crApiKey = apiKey) {
   await setRuntime(db, { last_tick_at: new Date().toISOString() });
   const runtime = await checked(db.from('us_dialer_runtime').select('*').eq('id', 1).maybeSingle());
+  // Owner c6: keep the receptionist on the latest script version without pausing anything —
+  // one settings read per tick; the ElevenLabs call happens only when the saved version differs.
+  await ensureUsReceptionCurrent(db, apiKey, fetchImpl, crApiKey).catch((error) =>
+    console.error('us reception update failed', error?.code ?? error?.message ?? 'unknown')
+  );
   if (!runtime?.scheduler_ready || isPaused(runtime) || !runtime.provider_agent_id || !runtime.config_verified_at) {
     // Even paused, finished calls must be closed and their lines freed for the next Iniciar.
     await syncUsCalls(db, apiKey, fetchImpl);
@@ -425,11 +449,50 @@ export async function runUsTick(db, apiKey, fetchImpl = fetch) {
     return;
   }
   if (failures.length) {
-    await setRuntime(db, {
-      config_verified_at: null,
-      last_error: `La configuración de voz cambió (${failures.join(', ')}). Presione Reconfigurar.`,
-    });
-    return;
+    // Owner c6 (hard rule): update Anna by API WITHOUT pausing the dialer. A script/config drift
+    // is remedied in place right here (PATCH with the new config, no transfer), then verification
+    // re-runs and the tick keeps dialing. Only a failed PATCH skips this tick's dialing.
+    if (failures.includes('agent_identity')) {
+      await setRuntime(db, {
+        config_verified_at: null,
+        last_error: `La configuración de voz cambió (${failures.join(', ')}). Presione Reconfigurar.`,
+      });
+      return;
+    }
+    const patch = await providerRequest(
+      apiKey,
+      `/agents/${encodeURIComponent(runtime.provider_agent_id)}`,
+      usAgentConfig('Alejandro', runtime),
+      fetchImpl,
+      'PATCH'
+    );
+    if (!patch.ok) {
+      await setRuntime(db, {
+        config_verified_at: null,
+        last_error: `La configuración de voz cambió (${failures.join(', ')}). Presione Reconfigurar.`,
+      });
+      return;
+    }
+    let recheck = null;
+    try {
+      const verify = await fetchImpl(
+        `https://api.elevenlabs.io/v1/convai/agents/${encodeURIComponent(runtime.provider_agent_id)}`,
+        { headers: { 'xi-api-key': apiKey }, signal: AbortSignal.timeout(18000) }
+      );
+      recheck = verify.ok ? await verify.json().catch(() => null) : null;
+    } catch {
+      recheck = null;
+    }
+    const remaining = recheck ? usConfigFailures(recheck, runtime) : ['provider_read'];
+    if (remaining.length && !remaining.includes('provider_read')) {
+      await setRuntime(db, {
+        config_verified_at: null,
+        last_error: `La configuración de voz cambió (${remaining.join(', ')}). Presione Reconfigurar.`,
+      });
+      return;
+    }
+    await setRuntime(db, { config_verified_at: new Date().toISOString(), last_error: '' });
+    if (remaining.length) return;
   }
   if (runtime.last_error) await setRuntime(db, { last_error: '' });
   if ((runtime.consecutive_403 ?? 0) >= 2) return;

@@ -48,8 +48,14 @@ test('the US receptionist collects exactly what PLW reads, with Anna\'s US voice
   assert.equal(agent.first_message, '¡Hola! ¿Cómo está? Le habla Anna de Professional Latino Workers. ¿Recibió una llamada de nosotros?');
   // Owner rules 2026-12-04: callback AND sales, c5 offer, message for clients/job seekers.
   const rp = receptionPrompt();
+  assert.match(rp, /pierde clientes cuando no puede contestar/, 'the owner’s short c6 reason');
+  assert.doesNotMatch(rp, /notamos que su negocio no tiene uno de estos servicios/);
+  assert.match(rp, /NO REINICIAR EL SALUDO/);
+  assert.match(rp, /Le decía: /);
+  assert.match(rp, /Son doscientos dólares al mes, precio fijo/);
+  assert.match(rp, /menos de siete dólares al día/);
   assert.match(agent.prompt.prompt, /¿Recibió una llamada de nosotros\?/);
-  assert.match(agent.prompt.prompt, /notamos que su negocio no tiene uno de estos servicios/);
+  assert.match(agent.prompt.prompt, /pierde clientes cuando no puede contestar/);
   assert.match(agent.prompt.prompt, /DOS comerciales semanales/);
   assert.match(agent.prompt.prompt, /completamente gratis, trabaje con nosotros o no/);
   assert.match(agent.prompt.prompt, /SI ES CLIENTE ACTUAL de PLW, busca empleo/);
