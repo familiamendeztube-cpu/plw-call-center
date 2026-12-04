@@ -31,6 +31,10 @@ import { US_SCRIPT_VERSION, PLW_US_ADDRESS } from './usScript.js';
 const OUTBOUND_TIMEOUT_S = 45;
 // Owner c10 (2026-12-04): 88 lines sat stuck 3 minutes each ("Sin conversación en ElevenLabs
 // después de 3 minutos"); 60 s frees the line faster. Failed calls never consume an attempt.
+// Two users: (1) sync — ElevenLabs itself says no_answer: freed 60 s after the claim. (2) reconcile
+// — the dial request never answered: reconcileUsStuckCalls only reads calls older than 120 s and
+// searches ElevenLabs first, so in practice those lines free after ~2 min, never before a search.
+// Its error text still says "3 minutos" ON PURPOSE: the c9 backfill (20261204152209) matches it.
 const STUCK_GIVE_UP_MS = 60_000;
 // A call ElevenLabs still has open is only given up early when ElevenLabs itself says nobody
 // answered (every stuck call of 12-02/12-03: call_result no_answer, 0 s). Anything else may be

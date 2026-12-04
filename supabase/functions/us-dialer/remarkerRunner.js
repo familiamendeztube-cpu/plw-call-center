@@ -2,6 +2,8 @@
 // same US line, follow-up opening, oldest first, only while the main dialer is paused/stopped,
 // sharing the 10-line budget. Same mechanics as the main runner: claim -> dispatch -> sync.
 import {
+  businessNow,
+  greetingFor,
   providerReason,
   usAsrKeywords,
   usBusinessType,
@@ -9,7 +11,10 @@ import {
   usDeclinedOutcome,
   usEndDetails,
   usLeadSource,
+  usNegocioCorto,
+  usPersonName,
 } from './provider.js';
+import { US_SCRIPT_VERSION } from './usScript.js';
 
 const OUTBOUND_TIMEOUT_S = 45;
 const STUCK_GIVE_UP_MS = 3 * 60_000;
@@ -31,19 +36,42 @@ async function checked(query) {
 
 const setRuntime = (db, values) => checked(db.from('prospect_remarker_runtime').update(values).eq('id', 1));
 
-// Anna with the c5 script and the FOLLOW-UP opening (owner rule 2). The shared variables keep
-// the rest of the c5 behavior: gatekeeping, voicemail hang-up, web/email offer, resume.
-export function remarkerCallBody(prospect) {
+/**
+ * The remarker's first sentence: the owner's FOLLOW-UP opening (rule 2) with the lead's local
+ * greeting, then the same question as the main dialer's first line (the person, or the business).
+ * Since c9 Anna's agent speaks {{first_line}} as its first message, so a call without it fails
+ * ("Missing required dynamic variables") — the remarker never sent it until 2026-12-04.
+ */
+export function remarkerFirstLine(greeting, negocioCorto, contactFirstName) {
+  const saludo = String(greeting ?? '').trim() || 'Buenas tardes';
+  const ask = contactFirstName
+    ? `¿Hablo con ${contactFirstName}?`
+    : `¿Es ${String(negocioCorto ?? '').trim() || 'su negocio'}?`;
+  return `¡Hola, ${saludo}! Le habla Anna, de Professional Latino Workers; hablamos hace poco sobre contestar las llamadas de su negocio. ${ask}`;
+}
+
+// Anna (same agent and prompt as the main dialer) with the FOLLOW-UP opening (owner rule 2).
+// Every variable the prompt and first message name must be sent, or ElevenLabs refuses the call;
+// scripts/lib/usRemarker.test.mjs checks that against usPrompt() and US_FIRST_MESSAGE.
+export function remarkerCallBody(prospect, at = new Date()) {
   const leadSource = usLeadSource('', '');
+  // The prospect's own clock (its US lead's zone, looked up at dispatch), else Pacific.
+  const timezone = prospect.timezone || 'America/Los_Angeles';
+  const greeting = greetingFor(timezone, at);
+  const negocioCorto = usNegocioCorto(prospect.business_name);
   return {
     conversation_initiation_client_data: {
       dynamic_variables: {
         business_name: prospect.business_name || 'su negocio',
+        negocio_corto: negocioCorto || prospect.business_name || 'su negocio',
         contact_name: prospect.contact_name || '',
         business_type: usBusinessType('', prospect.business_name),
+        business_now: businessNow(timezone, at),
+        greeting,
+        first_line: remarkerFirstLine(greeting, negocioCorto, usPersonName(prospect.contact_name)),
         plw_office: '',
         plw_remarker_call_id: prospect.call_id,
-        plw_script_version: 'anna-2026-12-03-us-c5',
+        plw_script_version: US_SCRIPT_VERSION,
         // The owner's follow-up opening replaces the cold-opening hook; the prompt's other
         // rules stay unchanged because the dynamic variables carry the same names.
         lead_source: leadSource,
@@ -53,6 +81,23 @@ export function remarkerCallBody(prospect) {
       conversation_config_override: { asr: { keywords: usAsrKeywords(prospect.business_name) } },
     },
   };
+}
+
+/**
+ * The prospect's US time zone, from the lead it came from (idempotency_key 'us:<lead id>'), for
+ * the greeting and the business clock. Any miss (no lead, read error) falls back to Pacific: a
+ * lookup must never stop a call.
+ */
+export async function prospectTimezone(db, prospectId) {
+  try {
+    const { data: prospect } = await db.from('prospects').select('idempotency_key').eq('id', prospectId).maybeSingle();
+    const key = String(prospect?.idempotency_key ?? '');
+    if (!key.startsWith('us:')) return 'America/Los_Angeles';
+    const { data: lead } = await db.from('us_leads').select('timezone').eq('id', key.slice(3)).maybeSingle();
+    return String(lead?.timezone ?? '').trim() || 'America/Los_Angeles';
+  } catch {
+    return 'America/Los_Angeles';
+  }
 }
 
 export async function dispatchRemarkerCall(db, apiKey, claim, fetchImpl = fetch) {
@@ -96,6 +141,7 @@ export async function dispatchRemarkerCall(db, apiKey, claim, fetchImpl = fetch)
     );
     return;
   }
+  const timezone = await prospectTimezone(db, prospect.id);
   let result;
   try {
     result = await fetchImpl('https://api.elevenlabs.io/v1/convai/sip-trunk/outbound-call', {
@@ -106,7 +152,7 @@ export async function dispatchRemarkerCall(db, apiKey, claim, fetchImpl = fetch)
         agent_id: agentId,
         agent_phone_number_id: main.phone_number_id,
         to_number: call.phone,
-        ...remarkerCallBody({ ...prospect, call_id: call.id }),
+        ...remarkerCallBody({ ...prospect, call_id: call.id, timezone }),
       }),
     });
     result = { ok: result.ok, status: result.status, data: await result.json().catch(() => null) };

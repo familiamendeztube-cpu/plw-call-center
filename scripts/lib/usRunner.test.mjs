@@ -196,6 +196,21 @@ test('Anna answers fast: minimal reasoning, patient turn-taking (c6), no specula
     echoed.conversation_config.turn.speculative_turn = value;
     assert.deepEqual(usConfigFailures(echoed, ROUTE), [], `speculative_turn ${value} never blocks the dialer`);
   }
+  // c10 silence cutoff (owner: 45 s): ElevenLabs' turn.silence_end_call_timeout, in seconds. The
+  // 12-04 `conversation.silence_end_call_timeout_ms` is not an ElevenLabs field and was dropped.
+  assert.equal(config.conversation_config.turn.silence_end_call_timeout, 45);
+  assert.equal(usAgentConfig('Alejandro', ROUTE, { basicTurn: true }).conversation_config.turn.silence_end_call_timeout, 45);
+  assert.ok(!('silence_end_call_timeout_ms' in config.conversation_config.conversation));
+  assert.ok(!('silence_end_call_timeout' in config.conversation_config.conversation));
+  // The prompt's call-screener wait is the same 45 s, so the hard cutoff never cuts it short.
+  assert.match(usPrompt(), /hasta 45 segundos/);
+  // ...and like speculative_turn it is never a verification failure (that would stop dialing).
+  for (const value of [45, 25, -1, undefined]) {
+    const echoed = structuredClone({ ...config, agent_id: 'us_agent' });
+    echoed.conversation_config.turn.silence_end_call_timeout = value;
+    echoed.conversation_config.conversation.silence_end_call_timeout_ms = 25000;
+    assert.deepEqual(usConfigFailures(echoed, ROUTE), [], `silence cutoff ${value} never blocks the dialer`);
+  }
   // c7-fix: the events list lives under conversation (ElevenLabs ignores it at the top level).
   assert.ok(!config.conversation_config.conversation.client_events.includes('interruption'));
   assert.equal(config.conversation_config.turn.transcribe_on_disabled_interruptions, true);

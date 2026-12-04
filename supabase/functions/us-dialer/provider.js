@@ -252,7 +252,13 @@ const BUILT_IN_TOOLS = ['end_call', 'voicemail_detection', 'language_detection',
 // responses during silence before full turn confidence is reached ... May increase LLM costs",
 // and with 'patient' every pause drafted a reply that was then thrown away. The model was ~43%
 // of the credits on 12-03. The first sentence is precomputed (c9), so the opening stays instant.
-const BASIC_TURN = { turn_eagerness: 'patient', speculative_turn: false };
+// c10 silence cutoff (owner, 2026-12-04: 45 s, same as the call-screener wait in the prompt):
+// ElevenLabs hangs up itself 45 s after the other side last spoke — dead air, hold music, a
+// line nobody picked up. ElevenLabs' field is turn.silence_end_call_timeout, in SECONDS (default
+// -1 = never). It is NOT under `conversation`: a `conversation.silence_end_call_timeout_ms` sent
+// on 12-04 was silently dropped by ElevenLabs, like the c7 top-level client_events.
+export const SILENCE_END_CALL_S = 45;
+const BASIC_TURN = { turn_eagerness: 'patient', speculative_turn: false, silence_end_call_timeout: SILENCE_END_CALL_S };
 const IGNORED_REPLIES = [
   'sí', 'si', 'ajá', 'aja', 'mhm', 'ujum', 'ok', 'okey', 'ya', 'bueno', 'claro', 'listo',
   'perfecto', 'gracias', 'muchas gracias', 'yes', 'yeah', 'sure', 'uh-huh',
@@ -498,7 +504,7 @@ export function usAgentConfig(staffName, route, { basicTurn = false } = {}) {
       // Owner 2026-12-02: 6-minute cap; ElevenLabs ends the call itself at the limit. c7-fix:
       // client events are only read under `conversation` (a top-level list is silently dropped —
       // Anna was still cut off on 13 of 92 lines on the night of 12-04).
-      conversation: { max_duration_seconds: 360, client_events: CLIENT_EVENTS_WITHOUT_INTERRUPTION, silence_end_call_timeout_ms: 25000 },
+      conversation: { max_duration_seconds: 360, client_events: CLIENT_EVENTS_WITHOUT_INTERRUPTION },
     },
     platform_settings: {
       data_collection: {
@@ -672,11 +678,9 @@ export function usConfigFailures(config, route) {
   if (eagerness !== BASIC_TURN.turn_eagerness) failures.push('turn_speed');
   if (config.conversation_config?.vad?.background_voice_detection !== true) failures.push('noise_settings');
   if (config.conversation_config?.conversation?.max_duration_seconds !== 360) failures.push('max_duration');
-  // c10 (owner): the 25 s no-person cutoff. Checked the same way as cost settings: sent on every
-  // PATCH, but never allowed to fail the whole config — a hard check here blocks Configurar and
-  // the dialer (seen live 2026-12-04: silence_cutoff in failures stopped all dialing).
-  const liveSilenceCutoff = config.conversation_config?.conversation?.silence_end_call_timeout_ms;
-  if (liveSilenceCutoff !== undefined && liveSilenceCutoff !== 25000) failures.push('silence_cutoff');
+  // c10 silence cutoff (turn.silence_end_call_timeout, 45 s): sent on every PATCH, NEVER verified.
+  // Any read-back mismatch would clear config_verified_at and stop all dialing (seen live
+  // 2026-12-04 with the earlier silence_cutoff check), and a cutoff must never stop the calls.
   const turn = config.conversation_config?.turn;
   // speculative_turn (now false, c10 cost pass) is sent with every PATCH but deliberately NOT
   // verified: a failed read-back after a PATCH clears config_verified_at and stops the dialer,

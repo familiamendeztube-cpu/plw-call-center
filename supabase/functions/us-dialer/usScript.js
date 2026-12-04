@@ -89,10 +89,14 @@
 // inglés; "quiero clientes" → the free Google website + text close); (5) INITIAL SILENCE <1 s:
 // the first sentence is PRECOMPUTED per call into {{first_line}} and sent as the agent's
 // first_message — no model latency before the first word. Interruptions stay disabled (c7).
-export const US_SCRIPT_VERSION = 'anna-2026-12-04-us-c10';
+// c10-1 (2026-12-04): same prompt; the bump is what makes the dialer tick PATCH Anna, because
+// agent settings that are deliberately NOT verified (speculative_turn, the 45 s
+// turn.silence_end_call_timeout) never trigger a PATCH on their own. Bump it whenever only
+// such a setting changes.
+export const US_SCRIPT_VERSION = 'anna-2026-12-04-us-c10-1';
 // c9-fix2: changed on every deploy-relevant edit so the `diag` dry run proves WHICH build is
 // live — a Publish that rolls the runner back shows an old marker without dialing a call.
-export const US_BUILD_MARKER = 'us-dialer-c10-lean-20261204-no-override';
+export const US_BUILD_MARKER = 'us-dialer-c10-1-silence45-remarker-20261204-no-override';
 export const US_FIRST_MESSAGE = '{{first_line}}';
 // Eleven v4 Turbo; Melissa speaks Spanish (default), Siren speaks English (language tool).
 // Owner, 2026-11-30: GPT-6 Luna was too slow on calls → Gemini 3.5 Flash with minimal reasoning
