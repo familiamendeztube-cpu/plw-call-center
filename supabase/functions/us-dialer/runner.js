@@ -4,6 +4,7 @@
 // 2026-11-27 the US agent has no transfer: the dispatcher needs no route, only the number.
 import {
   businessNow,
+  greetingFor,
   providerReason,
   usAsrKeywords,
   usBusinessType,
@@ -142,6 +143,9 @@ export async function dispatchUsCall(db, apiKey, claim, fetchImpl = fetch) {
             contact_name: lead.contact_name || '',
             business_type: usBusinessType(lead.business_type, lead.business_name),
             business_now: businessNow(lead.timezone),
+            // Owner 2026-12-04 c8 (point 1): {{greeting}} in the opener is computed per call from
+            // the LEAD'S local clock (buenos días / buenas tardes / buenas noches).
+            greeting: greetingFor(lead.timezone),
             // The lead's real source: "El Clasificado" only when true, else the prompt says
             // "vi su negocio en línea" (owner 2026-12-03).
             lead_source: leadSource,

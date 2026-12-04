@@ -400,6 +400,7 @@ test("an interested business or an agreed callback becomes Alejandro's customer,
   fixture(async (tx, campaign) => {
     await lead(tx, campaign, 1, '+13055550101', 'America/Los_Angeles');
     await lead(tx, campaign, 2, '+13055550102', 'America/New_York');
+    await lead(tx, campaign, 3, '+13055550103', 'America/Los_Angeles');
     const call = (n, leadN, outcome, details) =>
       tx.query(
         `INSERT INTO us_calls(id,lead_id,campaign_id,staff_id,phone,provider_agent_id,conversation_id,state,outcome,ended_reason,details,summary,finished_at)
@@ -429,26 +430,38 @@ test("an interested business or an agreed callback becomes Alejandro's customer,
       callback_confirmed: 'true', callback_date: far.d, callback_clock: far.h,
     });
     await tx.query('SELECT us_call_to_customer($1)', [id(904)]);
+    // c8 (point 8): an interested lead that took the TEXT close gets the demo-text task. A
+    // separate lead: lead 1 already has a future agreed slot (from call 903), and the
+    // idempotency guard never stacks an immediate follow-up under a pending future one.
+    await call(5, 3, 'INTERESTED_FOLLOW_UP', { text_requested: 'true' });
+    // A later end time of its own: calls 901 and 905 otherwise share the transaction's now(),
+    // and the c8 immediate follow-up would look already booked (due_at >= finished_at).
+    await tx.query("UPDATE us_calls SET finished_at = now() + interval '10 minutes' WHERE id=$1", [id(905)]);
+    await tx.query('SELECT us_call_to_customer($1)', [id(905)]);
     await tx.exec('RESET ROLE');
     const followups = (
       await tx.query(
         "SELECT f.agent_id, f.kind, to_char(f.due_at AT TIME ZONE 'America/New_York','YYYY-MM-DD HH24:MI') AS due, to_char(f.due_at AT TIME ZONE 'America/Los_Angeles','YYYY-MM-DD HH24:MI') AS due_la, f.title, p.idempotency_key FROM followups f JOIN prospects p ON p.id = f.prospect_id WHERE p.idempotency_key LIKE 'us:%' ORDER BY f.due_at"
       )
     ).rows;
-    // c6: an INTERESTED call with no confirmed slot also books a next-business-day 9:00
-    // callback in the business's zone (lead 1 is Pacific: 9:00 there, noon in New York).
-    assert.equal(followups.length, 3);
+    // c6 booked a next-business-day 9:00 callback; c8 (owner, punto 9) vence DE INMEDIATO:
+    // the follow-up is due at the call's own end time, so the agent sees it now (lead 1).
+    assert.equal(followups.length, 4);
     const agreed = followups.find((f) => f.due === `${tomorrow.d} ${tomorrow.h}`);
     assert.ok(agreed, 'the agreed slot in New York time');
     assert.equal(agreed.agent_id, 'agent-2');
     assert.equal(agreed.kind, 'callback');
     assert.match(agreed.title, new RegExp(`${tomorrow.h} hora local \\(America\\/New_York\\)`));
-    const rescued = followups.find((f) => f.idempotency_key === `us:${id(501)}`);
+    const rescued = followups.find((f) => f.idempotency_key === `us:${id(501)}` && /interesado de Anna/.test(f.title));
     assert.ok(rescued, 'the interested lead without a slot gets a follow-up');
     assert.equal(rescued.agent_id, 'agent-2', 'assigned round-robin (only agent with room)');
     assert.equal(rescued.kind, 'callback');
-    assert.ok(rescued.due_la.endsWith('09:00'), 'next business day at 9 in the business’s zone');
+    const callEnd = (await tx.query("SELECT to_char(finished_at AT TIME ZONE 'America/Los_Angeles','YYYY-MM-DD HH24:MI') AS t FROM us_calls WHERE id=$1", [id(901)])).rows[0].t;
+    assert.equal(rescued.due_la, callEnd, 'c8: due the moment the call ended, not the next morning');
     assert.match(rescued.title, /interesado de Anna/);
+    const demoText = followups.find((f) => f.idempotency_key === `us:${id(503)}` && /Mandar texto/.test(f.title));
+    assert.ok(demoText, 'c8: the text close becomes the demo-text task');
+    assert.equal(demoText.agent_id, 'agent-2');
     // Every agreed slot is recorded for the dialer: pending blocks a re-call of the lead.
     const callbacks = (
       await tx.query(

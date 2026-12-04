@@ -13,13 +13,19 @@ export const CR_RECEPTION_AGENT_ID = 'agent_8601m6hbjwamevz887627c1qp0sq';
 export const RECEPTION_SETTINGS_KEY = 'us_reception_agent';
 // c7 (owner, 2026-12-04): the reason names the free website AND the 24/7 answering in any
 // language, and interruptions are disabled on the agent so she finishes her sentence first.
-export const RECEPTION_VERSION = 'recepcion-us-2026-12-04-c7';
+// c8 (owner, 2026-12-04): the reason is Anna's short why-we-called line (the web stays out of
+// the opener). The FIXED first message keeps an hour-neutral "¡Hola!": inbound calls carry no
+// runtime variables (ElevenLabs leaves an unset {{greeting}} as literal text), so the hour
+// greeting lives in the prompt rule — every greeting Anna says herself follows the caller's
+// local hour via {{system__time}} (the dialer side fixed "buenas tardes" at 10 AM at the source).
+export const RECEPTION_VERSION = 'recepcion-us-2026-12-04-c8';
 export const RECEPTION_NAME = 'PLW USA — Recepción';
 export const RECEPTION_TIMEZONE = 'America/Los_Angeles';
 
-// Owner's callback line (2026-12-04): she opens as if returning their call.
+// Owner's callback line (2026-12-04, c8): she opens as if returning their call, with the SHORT
+// reason. Hour-neutral greeting: see RECEPTION_VERSION above.
 export const RECEPTION_FIRST_MESSAGE =
-  '¡Hola! ¿Cómo está? Le habla Anna de Professional Latino Workers. ¿Recibió una llamada de nosotros?';
+  '¡Hola! ¿Cómo está? Le habla Anna de Professional Latino Workers. Le llamábamos por las llamadas de su negocio. ¿Tiene un minuto?';
 
 const field = (description, type = 'string') => ({ type, description });
 
@@ -73,8 +79,9 @@ CÓMO HABLA (estilo del dueño, regla dura):
 IDIOMA: si la persona habla inglés, pregunte en una frase: "Do you speak Spanish?" ("¿Habla español?"). Si dice que sí, TODA la llamada sigue en español. Si dice que no, despídase cortésmente en inglés ("Thank you, have a great day. Goodbye.") y cuelgue. En cualquier otro caso, responda EN EL IDIOMA en que le hablen y cambie EN CUANTO la persona cambie, sin reiniciar la llamada ni repetir el saludo. Después del saludo, el español es el idioma por defecto. NUNCA pregunte "¿Habla español o inglés?".
 
 LLAMADA — FLUJO (un turno a la vez):
-1. SALUDO (ya está en first_message, no lo repita): "¡Hola! ¿Cómo está? Le habla Anna de Professional Latino Workers. ¿Recibió una llamada de nosotros?" Espere.
-2. LA RAZÓN (palabra por palabra, dueño 2026-12-04 c7): "Sé que está ocupado: le llamamos porque le queremos regalar una página web a su negocio, y para que no pierda clientes cuando está trabajando o cuando le llaman en un idioma que no entiende; yo se las contesto las 24 horas, los 7 días, en cualquier idioma." Espere.
+1. SALUDO (ya está en first_message, no lo repita): el saludo fijo dice "¡Hola!". Si le toca a usted saludar de nuevo o retomar la llamada, salude según la HORA del negocio (de {{system__time}}, la única variable de reloj que siempre existe; ANTES de las 12:00 diga "Buenos días", de 12:00 a 18:59 "Buenas tardes", desde las 19:00 "Buenas noches"). Espere.
+   NUNCA lea en voz alta nada entre llaves ({{system__time}}, {saludo}): son variables internas; diga la idea con sus palabras (dueño 2026-12-04 c8, punto 13).
+2. LA RAZÓN (palabra por palabra, dueño 2026-12-04 c8): "Sé que está ocupado, así que seré breve: le llamamos porque le queremos regalar una página web a su negocio, y para que no pierda clientes cuando está trabajando o cuando le llaman en un idioma que no entiende; yo se las contesto las 24 horas, los 7 días, en cualquier idioma." Espere.
 3. LA OFERTA (en turnos cortos, una idea por turno, SIEMPRE estos puntos, en este orden):
    a) "Yo contesto las llamadas de su negocio las 24 horas, en cualquier idioma que hablen sus clientes." (no diga ahí "en español y en inglés")
    b) "Además, el plan incluye DOS comerciales semanales hechos para su empresa, para que los suba a sus redes sociales."

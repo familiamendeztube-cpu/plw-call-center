@@ -46,19 +46,19 @@ test('the US receptionist collects exactly what PLW reads, with Anna\'s US voice
   // The Costa Rica webhook id lives on the old account; the US account uses its default webhook.
   assert.equal(config.platform_settings.workspace_overrides, undefined);
   assert.equal(agent.prompt.timezone, 'America/Los_Angeles');
-  // Owner's callback line (2026-12-04): she opens as if returning their call.
-  assert.equal(agent.first_message, '¡Hola! ¿Cómo está? Le habla Anna de Professional Latino Workers. ¿Recibió una llamada de nosotros?');
-  // Owner rules 2026-12-04: callback AND sales, c5 offer, message for clients/job seekers.
+  // Owner's callback line (2026-12-04 c8): she opens as if returning their call, hour-neutral
+  // (inbound calls carry no runtime variables; the hour greeting is a prompt rule).
+  assert.equal(agent.first_message, '¡Hola! ¿Cómo está? Le habla Anna de Professional Latino Workers. Le llamábamos por las llamadas de su negocio. ¿Tiene un minuto?');
+  // Owner rules 2026-12-04: callback AND sales, c8 short reason, message for clients/job seekers.
   const rp = receptionPrompt();
-  assert.match(rp, /no pierda clientes cuando está trabajando o cuando le llaman en un idioma que no entiende/, 'the owner’s c7 reason');
+  assert.match(rp, /Sé que está ocupado, así que seré breve: le llamamos porque le queremos regalar una página web a su negocio/, 'the owner’s c8 reason');
   assert.match(rp, /yo se las contesto las 24 horas, los 7 días, en cualquier idioma/);
   assert.doesNotMatch(rp, /notamos que su negocio no tiene uno de estos servicios/);
   assert.match(rp, /NO REINICIAR EL SALUDO/);
   assert.match(rp, /Le decía: /);
   assert.match(rp, /Son doscientos dólares al mes, precio fijo/);
   assert.match(rp, /menos de siete dólares al día/);
-  assert.match(agent.prompt.prompt, /¿Recibió una llamada de nosotros\?/);
-  assert.match(agent.prompt.prompt, /no pierda clientes cuando está trabajando o cuando le llaman en un idioma que no entiende/);
+  assert.match(agent.prompt.prompt, /ANTES de las 12:00 diga "Buenos días"/);
   assert.match(agent.prompt.prompt, /Termine la frase que estabas diciendo y LUEGO responda a lo que dijeron/);
   assert.match(agent.prompt.prompt, /DOS comerciales semanales/);
   assert.match(agent.prompt.prompt, /completamente gratis, trabaje con nosotros o no/);

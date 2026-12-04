@@ -322,6 +322,11 @@ const DETAIL_FIELDS = {
     type: 'string',
     description: "'true' only if both day and time were confirmed by the person; 'false' otherwise.",
   },
+  // Owner 2026-12-04 c8 (point 8): when the person accepts the small close, the demo number is
+  // TEXTED, not emailed — the SQL turns this into the 'Mandar texto con el número de demo' task.
+  plw_text_requested: detail(
+    "Return the string true only when the person accepted Anna's text with the demo number ('¿Le mando un texto...?'). Otherwise leave empty."
+  ),
 };
 const OUTCOME_FIELD = {
   plw_outcome: {
@@ -469,6 +474,22 @@ export function usAsrKeywords(businessName) {
   const name = String(businessName ?? '').replace(/\s+/g, ' ').trim().slice(0, 80);
   const words = name.split(/[^\p{L}\p{N}]+/u).filter((word) => word.length >= 4);
   return [...new Set([name, ...words, ...ASR_EMAIL_WORDS].filter(Boolean))].slice(0, 50);
+}
+
+// Owner 2026-12-04 c8 (point 1): the greeting follows the LEAD'S local hour — Anna said
+// "buenas tardes" at 10 AM on 139 of 251 Dec-3 calls. Same hour bands as the prompt states.
+export function greetingFor(timezone, at = new Date()) {
+  const format = (tz, options) => new Intl.DateTimeFormat('es-US', { timeZone: tz, ...options });
+  let tz = timezone || 'America/Los_Angeles';
+  try {
+    format(tz, {});
+  } catch {
+    tz = 'America/Los_Angeles';
+  }
+  const hour = Number(format(tz, { hour: 'numeric', hour12: false }).format(at));
+  if (hour < 12) return 'Buenos días';
+  if (hour < 19) return 'Buenas tardes';
+  return 'Buenas noches';
 }
 
 // The business's own date and time for Anna's prompt: its US zone, never UTC or the office clock.
