@@ -67,22 +67,22 @@ test('the c9 opening: two yeses, the short business name and the precomputed fir
   );
   const prompt = usPrompt();
   // Owner's c9 opening (2026-12-04): first yes = business/person, second yes = ¿dueño o encargado?
-  assert.match(prompt, /APERTURA \(dueño 2026-12-04 c9/);
-  assert.match(prompt, /SU PRIMERA FRASE ya está dicha \(first_message\): es \{\{first_line\}\}/);
-  assert.match(prompt, /"¡Hola, \{saludo\}! ¿Es \{\{negocio_corto\}\}\?"/);
+  assert.match(prompt, /APERTURA \(regla dura\), SIEMPRE en español/);
+  assert.match(prompt, /SU PRIMERA FRASE ya está dicha \(first_message, en DATOS DE ESTA LLAMADA\)/);
+  assert.match(prompt, /"¡Hola, \{saludo\}! ¿Es \{negocio\}\?"/);
   assert.match(prompt, /"¡Hola, \{saludo\}! ¿Hablo con \{primer nombre\}\?"/);
   assert.ok(prompt.includes('¿Se encuentra {primer nombre}?'));
   assert.ok(prompt.includes('¿Cuál sería la mejor hora para alcanzarle?'));
-  assert.match(prompt, /Use SIEMPRE \{\{negocio_corto\}\}, el nombre corto del negocio/);
+  assert.match(prompt, /Use SIEMPRE \{negocio\}, el nombre corto del negocio/);
   // The c8 chained opener is GONE (owner c9).
   assert.doesNotMatch(prompt, /Sé que está ocupado, así que seré breve/);
   assert.doesNotMatch(prompt, /¿quién contesta sus llamadas cuando está en un trabajo/);
   // Second yes, word for word.
-  assert.match(prompt, /SEGUNDA PREGUNTA \(dueño 2026-12-04 c9, palabra por palabra\): "Qué bueno\. ¿Usted es el dueño o el encargado\?"/);
+  assert.match(prompt, /SEGUNDA PREGUNTA \(palabra por palabra\): "Qué bueno\. ¿Usted es el dueño o el encargado\?"/);
   // The presentation names the business and ends with the languages question.
-  assert.match(prompt, /"Mucho gusto, soy Anna, de Professional Latino Workers\. Le llamo porque contesto las llamadas de \{\{negocio_corto\}\} que se le pasan, en inglés y en español, y le aviso por texto\. ¿Le llaman clientes que solo hablan inglés\?"/);
+  assert.match(prompt, /"Mucho gusto, soy Anna, de Professional Latino Workers\. Le llamo porque contesto las llamadas de \{negocio\} que se le pasan, en inglés y en español, y le aviso por texto\. ¿Le llaman clientes que solo hablan inglés\?"/);
   // Reason BEFORE anything else when they ask what this is.
-  assert.match(prompt, /RAZÓN PRIMERO \(dueño 2026-12-04 c9, regla dura\)/);
+  assert.match(prompt, /RAZÓN PRIMERO \(regla dura\)/);
   assert.match(prompt, /Nunca responda una pregunta con otra pregunta/);
   // A business name, "Owner", an email or a number is never read aloud (owner point 1).
   assert.match(prompt, /NUNCA lo lea en voz alta/);
@@ -96,7 +96,7 @@ test('the c9 opening: two yeses, the short business name and the precomputed fir
   // (owner 2026-12-03 c4).
   assert.match(prompt, /please state your name and the reason for your call/);
   // c6: the screener gets the free-website line in Spanish and the owner's resume line.
-  assert.match(prompt, /Le llamaba por la página web gratis para \{\{business_name\}\}/);
+  assert.match(prompt, /Le llamaba por la página web gratis para \{negocio\}/);
   assert.match(prompt, /Gracias, le llamamos en otro momento/);
   assert.match(prompt, /hasta 45 segundos/);
   assert.match(prompt, /el límite de silencio NO aplica mientras suena el aviso/);
@@ -113,7 +113,7 @@ test('the c9 opening: two yeses, the short business name and the precomputed fir
   // "No tengo trabajo ahorita" / sick: offer another day and book it (owner 2026-12-03).
   assert.match(prompt, /SIN TRABAJO AHORITA O ENFERMO/);
   assert.match(prompt, /¿Le llamo el jueves en la mañana o mejor en la tarde\?/);
-  assert.match(US_SCRIPT_VERSION, /anna-2026-12-04-us-c9/, 'script version bumped for the c9 pass');
+  assert.match(US_SCRIPT_VERSION, /anna-2026-12-04-us-c10/, 'script version bumped for the c10 lean pass');
   // Owner's 9-step flow (2026-12-02): one goal — a 10-minute PLW call.
   assert.match(prompt, /REGLA DEL OFICIO/);
   assert.match(prompt, /NUNCA use "plomería" por defecto/);
@@ -181,13 +181,21 @@ test('Anna’s reason to call names the lead’s REAL source, never a guessed El
   for (const [ref, note] of [['', ''], [null, null], ['otro.com', 'x']]) assert.equal(usLeadSource(ref, note), '');
 });
 
-test('Anna answers fast: minimal reasoning, patient turn-taking (c6), speculative replies, all verified', () => {
+test('Anna answers fast: minimal reasoning, patient turn-taking (c6), no speculative replies (c10), all verified', () => {
   const config = usAgentConfig('Alejandro', ROUTE);
   assert.equal(config.conversation_config.agent.prompt.reasoning_effort, 'minimal');
   // Owner 2026-12-04 c6 (point 4): with eager Anna restarted the greeting on every "hola/¿aló?" —
-  // the agents now run 'patient', with speculative starts kept for the fast back-and-forth.
+  // the agents now run 'patient'.
   assert.equal(config.conversation_config.turn.turn_eagerness, 'patient');
-  assert.equal(config.conversation_config.turn.speculative_turn, true);
+  // c10 cost pass: speculative starts drafted replies that were thrown away (extra model credits).
+  assert.equal(config.conversation_config.turn.speculative_turn, false);
+  assert.equal(usAgentConfig('Alejandro', ROUTE, { basicTurn: true }).conversation_config.turn.speculative_turn, false);
+  // ...and it is never a verification failure: a read-back mismatch would stop the dialer.
+  for (const value of [true, false, undefined]) {
+    const echoed = structuredClone({ ...config, agent_id: 'us_agent' });
+    echoed.conversation_config.turn.speculative_turn = value;
+    assert.deepEqual(usConfigFailures(echoed, ROUTE), [], `speculative_turn ${value} never blocks the dialer`);
+  }
   // c7-fix: the events list lives under conversation (ElevenLabs ignores it at the top level).
   assert.ok(!config.conversation_config.conversation.client_events.includes('interruption'));
   assert.equal(config.conversation_config.turn.transcribe_on_disabled_interruptions, true);
@@ -223,7 +231,7 @@ test('the US prompt handles the English menu and the Spanish human without assum
   assert.match(prompt, /el español es el único idioma de la llamada/);
   // The greeting arrives inside {{first_line}} and is said once (c9).
   assert.match(prompt, /NUNCA lo repita ni lo calcule usted/);
-  assert.match(prompt, /NO REINICIAR EL SALUDO \(dueño 2026-12-04 c6/);
+  assert.match(prompt, /NO REINICIAR EL SALUDO \(regla dura\)/);
   assert.match(prompt, /Le decía: /);
   assert.match(prompt, /el saludo se dice UNA sola vez en toda la llamada/);
   assert.match(prompt, /entiéndalas y marque la opción correcta con el teclado/);
@@ -231,9 +239,8 @@ test('the US prompt handles the English menu and the Spanish human without assum
   assert.match(prompt, /responda en inglés con una o dos palabras/);
   assert.match(prompt, /sin dejar pitch ni mensaje/, 'a 20 s menu with no human ends with no pitch');
   assert.match(prompt, /FILTRO DE LLAMADAS \(Google\/iPhone/);
-  // The multilingual demo uses only provable voices and never promises every language.
-  assert.match(prompt, /Gracias por llamar, ¿en qué le puedo ayudar\?/);
-  assert.match(prompt, /Thanks for calling\. How can I help you\?/);
+  // The multilingual demo (c8 DEMO CORTA) never promises every language.
+  assert.match(prompt, /"Mire, así le contesto a un cliente americano:" \+ en inglés: "Thanks for calling! How can I help you\?"/);
   assert.match(prompt, /您好，请问有什么可以帮您？/);
   assert.match(prompt, /No prometa "todos los idiomas"/);
 });
@@ -260,20 +267,38 @@ test('the c6 offer: the short 24/7 line, two weekly commercials, free website wi
 test('the c8 free-website pass: web only on the second attempt, resume on interrupt', () => {
   const prompt = usPrompt();
   // (1) The opener has NO gift; the website is offered on the SECOND attempt, by text.
-  assert.match(prompt, /PÁGINA WEB GRATIS \(solo en el SEGUNDO INTENTO del paso 7 o si la piden; dueño c8\)/);
+  assert.match(prompt, /PÁGINA WEB GRATIS \(solo en el SEGUNDO INTENTO del paso 7, en el cierre o si la piden; NUNCA en la apertura/);
   assert.match(prompt, /Igual le regalamos su página web, trabaje con nosotros o no\. ¿Se la mando por texto\?/);
   assert.doesNotMatch(prompt, /FRASE DE PROMOCIÓN ANTES DE PEDIR LA CITA/, 'the gift left the opener');
   // (2) The second attempt after the FIRST no, once, then a kind goodbye.
-  assert.match(prompt, /SEGUNDO INTENTO, NO RENDIRSE AL PRIMER NO \(dueño 2026-12-04 c8/);
+  assert.match(prompt, /SEGUNDO INTENTO, NO RENDIRSE AL PRIMER NO \(regla dura\)/);
   assert.match(prompt, /"Le entiendo\. Igual le regalamos su página web, trabaje con nosotros o no\. ¿Se la mando por texto\?"/);
   assert.match(prompt, /Gracias por su tiempo, \{nombre\}\. Que le vaya muy bien en el trabajo\./);
   // (3) An interruption never swallows the pending commercials/website sentence.
-  assert.match(prompt, /INTERRUPCIONES \(dueño 2026-12-04 c7/);
+  assert.match(prompt, /INTERRUPCIONES \(regla dura\)/);
   assert.match(prompt, /Termine la frase que estabas diciendo y LUEGO responda a lo que dijeron/);
   assert.match(prompt, /no repitas el párrafo/);
   assert.match(prompt, /RETOME esa frase pendiente en su siguiente turno/);
   // "Do not call me" stays a clean hang-up with no offer.
   assert.match(prompt, /Sin oferta de web ni texto aquí/);
+});
+
+// c10 lean pass (2026-12-04): the model re-reads the whole prompt on every turn, so every
+// per-call value sits in the last block and everything before it is the same on every call.
+test('c10: per-call values only in DATOS DE ESTA LLAMADA, same variables, shorter prompt', () => {
+  const prompt = usPrompt();
+  const data = prompt.indexOf('DATOS DE ESTA LLAMADA (cambian en cada llamada');
+  assert.ok(data > 0, 'the call data block exists');
+  assert.ok(prompt.slice(data).length < 1000, 'the call data block is the end of the prompt');
+  assert.doesNotMatch(prompt.slice(0, data), /\{\{/, 'no {{variable}} before the call data block');
+  const vars = new Set([...prompt.matchAll(/\{\{(\w+)\}\}/g)].map((m) => m[1]));
+  assert.deepEqual(
+    [...vars].sort(),
+    ['business_name', 'business_now', 'business_type', 'contact_name', 'first_line', 'lead_source', 'negocio_corto'],
+    'the same variables the dialer already sends'
+  );
+  assert.ok(prompt.length < 21500, `prompt stays lean (${prompt.length} chars; c9 was 25,695)`);
+  assert.doesNotMatch(prompt, /dueño 20\d\d-/, 'dated history tags stay in the code comments, not in the prompt');
 });
 
 // Owner 2026-12-03 c4 (points 5 and 7): any mailbox hangs up with NO message, the business name
@@ -282,11 +307,11 @@ test('c4 gatekeeping: instant no-message hang up, business check, named contact,
   const prompt = usPrompt();
   assert.match(prompt, /NUNCA deja mensajes de voz, en ningún idioma/);
   assert.match(prompt, /NO espere el tono, NO hable/);
-  assert.match(prompt, /su PRIMERA frase ya verifica la empresa: \{\{first_line\}\}/);
-  assert.match(prompt, /"¿Es \{\{negocio_corto\}\}\?" con el nombre corto/);
+  assert.match(prompt, /su PRIMERA frase ya verifica la empresa/);
+  assert.match(prompt, /"¿Es \{negocio\}\?" con el nombre corto/);
   assert.match(prompt, /MENÚ DE OTRA EMPRESA O CADENA GRANDE/);
   assert.match(prompt, /NO marque opciones que no sean del negocio/);
-  assert.match(prompt, /¿Me comunican con \{\{contact_name\}\}\?/);
+  assert.doesNotMatch(prompt, /¿Me comunican con/, 'c7 NOMBRE VÁLIDO replaced the raw-contact ask');
 });
 
 test('the US verifier self-check passes and catches drift', () => {
@@ -548,7 +573,7 @@ test('the US prompt sells the 10-minute call, the fixed price and a callback up 
   assert.match(prompt, /Responda dentro de 1 segundo/);
   // c9: the two chained pain questions are GONE; one benefit matched to what they said.
   assert.doesNotMatch(prompt, /¿Y como cuántas llamadas se le pasan a la semana\?/);
-  assert.match(prompt, /UN BENEFICIO, NUNCA LA LISTA \(dueño 2026-12-04 c9/);
+  assert.match(prompt, /UN BENEFICIO, NUNCA LA LISTA \(regla dura\)/);
   // Fixed price (owner c8, word for word): value first, 200 a month, under 7 a day, cancel anytime.
   assert.match(prompt, /Doscientos dólares al mes, menos de siete dólares al día\. Es menos de lo que le deja medio trabajo, y cancela cuando quiera\./);
   assert.match(prompt, /NUNCA invente otro precio/);
@@ -568,14 +593,14 @@ test('the US prompt sells the 10-minute call, the fixed price and a callback up 
   assert.match(prompt, /frase de muestra en mandarín/);
   assert.match(prompt, /No prometa "todos los idiomas" ni soporte completo en mandarín/);
   // c8 (point 4): the languages are the MAIN argument, at least three times per call.
-  assert.match(prompt, /LOS IDIOMAS SON EL ARGUMENTO PRINCIPAL \(dueño 2026-12-04 c8/);
+  assert.match(prompt, /LOS IDIOMAS SON EL ARGUMENTO PRINCIPAL \(regla dura\)/);
   assert.match(prompt, /AL MENOS TRES VECES por llamada/);
   // c8 (point 5): "¿es una máquina?" IS the demo, never denied.
-  assert.match(prompt, /¿ES UNA MÁQUINA\?", ESA PREGUNTA ES LA DEMO \(dueño 2026-12-04 c8/);
+  assert.match(prompt, /¿ES UNA MÁQUINA\?", ESA PREGUNTA ES LA DEMO \(palabra por palabra\)/);
   assert.match(prompt, /Sí, soy una asistente virtual\. Y así mismo le contestaría a sus clientes/);
   assert.match(prompt, /NUNCA lo niegue/);
   // c8 (point 8): the SMALL close is a TEXT with the demo number, before any email.
-  assert.match(prompt, /CIERRE PEQUEÑO Y TEXTO EN VEZ DE CORREO \(dueño 2026-12-04 c8/);
+  assert.match(prompt, /CIERRE PEQUEÑO Y TEXTO EN VEZ DE CORREO \(regla dura\)/);
   assert.match(prompt, /¿Le mando un texto con un número para que llame ahorita y me pruebe como si fuera su cliente\?/);
   assert.match(prompt, /plw_text_requested = 'true'/);
   assert.match(prompt, /Ofrezca SIEMPRE el texto ANTES que el correo/);
@@ -588,7 +613,7 @@ test('the US prompt sells the 10-minute call, the fixed price and a callback up 
   assert.match(prompt, /respete la solicitud de inmediato/);
   // c9 objection lines, word for word.
   assert.match(prompt, /"¿Y de noche, el domingo, o cuando le llama un cliente americano que solo habla inglés\?" y vuelva al paso 8/);
-  assert.match(prompt, /"Lo que yo quiero son clientes" \/ "quiero clientes reales" \(dueño 2026-12-04 c9\)/);
+  assert.match(prompt, /"Lo que yo quiero son clientes" \/ "quiero clientes reales": "Para eso le regalamos una página web gratis/);
   assert.match(prompt, /"Para eso le regalamos una página web gratis, para que lo encuentren en Google\. ¿Se la mando por texto\?"/);
 });
 
@@ -678,6 +703,12 @@ test('every finished call gets an outcome and keeps how the provider says it end
   assert.deepEqual(usEndDetails({ termination_reason: 'Call ended by remote party', call_duration_secs: 14, phone_call: { call_result: 'answered' } }),
     { ended_by: 'Call ended by remote party', duration_secs: 14, call_result: 'answered' });
   assert.deepEqual(usEndDetails(undefined), {});
+  // What ElevenLabs charged is kept per call, under its own names; missing values are left out.
+  assert.deepEqual(
+    usEndDetails({ call_duration_secs: 40, cost: 212, charging: { call_charge: 140, llm_charge: 72, is_burst: false, tier: 'pro' } }),
+    { duration_secs: 40, cost: 212, call_charge: 140, llm_charge: 72 }
+  );
+  assert.deepEqual(usEndDetails({ cost: 0, charging: { llm_charge: null, is_burst: true } }), { cost: 0, is_burst: true });
 
   const run = async (status) => {
     const db = fakeDb({
@@ -839,7 +870,7 @@ test('c6 outcomes: SCREENED exists, maps to voicemail, and warm signals rescue t
   assert.ok(US_OUTCOMES.includes('SCREENED'));
   assert.equal(usEndedReason('SCREENED'), 'voicemail');
   const prompt = usPrompt();
-  assert.match(prompt, /Resultado SCREENED \(dueño 2026-12-04 c6\)/);
+  assert.match(prompt, /hubo filtro y NO habló ninguna persona/);
   assert.match(prompt, /plw_outcome = SCREENED/);
 
   // Warm signals (client's own words, accents or not) rescue the call.

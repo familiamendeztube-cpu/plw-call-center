@@ -247,9 +247,12 @@ const KEYPAD_TOOL = {
 const BUILT_IN_TOOLS = ['end_call', 'voicemail_detection', 'language_detection', 'skip_turn', 'play_keypad_touch_tone'];
 
 // Owner 2026-12-04 c6 (point 4): with 'eager' Anna restarted the greeting on every
-// "hola/¿aló?/sí" — she now waits for a fuller answer before jumping in ('patient'),
-// speculative start stays on so the fast back-and-forth is kept.
-const BASIC_TURN = { turn_eagerness: 'patient', speculative_turn: true };
+// "hola/¿aló?/sí" — she now waits for a fuller answer before jumping in ('patient').
+// c10 cost pass (2026-12-04): speculative start is OFF. ElevenLabs: it "starts generating LLM
+// responses during silence before full turn confidence is reached ... May increase LLM costs",
+// and with 'patient' every pause drafted a reply that was then thrown away. The model was ~43%
+// of the credits on 12-03. The first sentence is precomputed (c9), so the opening stays instant.
+const BASIC_TURN = { turn_eagerness: 'patient', speculative_turn: false };
 const IGNORED_REPLIES = [
   'sí', 'si', 'ajá', 'aja', 'mhm', 'ujum', 'ok', 'okey', 'ya', 'bueno', 'claro', 'listo',
   'perfecto', 'gracias', 'muchas gracias', 'yes', 'yeah', 'sure', 'uh-huh',
@@ -442,6 +445,14 @@ export function usEndDetails(metadata) {
     out.duration_secs = Number(metadata.call_duration_secs);
   const result = String(metadata?.phone_call?.call_result ?? '').trim();
   if (result) out.call_result = result.slice(0, 40);
+  // What ElevenLabs charged for this call (2026-12-04: the credits ran out in days and nothing
+  // said which calls spent them). Kept under ElevenLabs' own names: metadata.cost and
+  // metadata.charging.call_charge / llm_charge; is_burst marks a call over the plan's concurrency.
+  const number = (value) => (value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value)) ? Number(value) : null);
+  const charging = metadata?.charging ?? {};
+  const costs = { cost: number(metadata?.cost), call_charge: number(charging.call_charge), llm_charge: number(charging.llm_charge) };
+  for (const [key, value] of Object.entries(costs)) if (value !== null) out[key] = value;
+  if (charging.is_burst === true) out.is_burst = true;
   return out;
 }
 
@@ -662,7 +673,9 @@ export function usConfigFailures(config, route) {
   if (config.conversation_config?.vad?.background_voice_detection !== true) failures.push('noise_settings');
   if (config.conversation_config?.conversation?.max_duration_seconds !== 360) failures.push('max_duration');
   const turn = config.conversation_config?.turn;
-  if (turn?.speculative_turn !== true) failures.push('turn_speed');
+  // speculative_turn (now false, c10 cost pass) is sent with every PATCH but deliberately NOT
+  // verified: a failed read-back after a PATCH clears config_verified_at and stops the dialer,
+  // and a cost setting must never stop the calls (owner: never pause the dialer).
   // c7: interruptions disabled — no 'interruption' event in conversation.client_events (the only
   // place ElevenLabs reads them), and what the person says while Anna speaks is still transcribed
   // for the next turn.
