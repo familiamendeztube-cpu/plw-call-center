@@ -3,75 +3,64 @@
 ## Product intent & audience
 
 - PLW (Professional Latino Workers) voice-agent product for US-based small businesses (plumbing, auto repair, painting, etc.).
-- Two ElevenLabs agents: Anna (outbound dialer / sales) and a reception/inbound agent.
-- Goal: answer client calls for solopreneurs while they work, capture messages, notify via SMS, and sell the service (USD 200/month, website included free). Owner wants the free web + weekly commercials promoted more prominently in sales calls.
+- Two ElevenLabs agents: Anna (outbound dialer / sales) and "PLW USA – Recepción" (inbound). Service: answering client calls for solopreneurs while they work; USD 200/month with website included free.
+- Inbound number +1 754-799-1065 now routes to the AI receptionist instead of the agent phone queue — motivation: 63 US inbound calls in 3 days, 41 were businesses Anna had called, 35 cut after 2–4 s without speaking to anyone.
 - Spanish-first; English and Mandarin supported only with verified/pronounce-enabled voices. Never claim unsupported languages.
-- Outbound pipeline tracks conversion funnel (731 calls → ~181 reached human → 108 hung up), driving iterative script improvements.
+- Outbound funnel history (731 calls → ~181 reached human → 108 hung up) drives script iteration.
 
 ## Brand personality & voice
 
-- Anna persona: bilingual (Spanish-first), warm, sales-oriented with spoken examples, listens, brief turns.
+- Anna persona: bilingual (Spanish-first), warm, sales-oriented with spoken examples, listens, brief turns. Receptionist opens with "¡Hola! ¿Cómo está? Le habla Anna de Professional Latino Workers. ¿Recibió una llamada de nosotros?" and explains the reason (missing services costing them clients) before the offer.
 - Never impersonates a human; discloses AI identity only on direct question — never "asistente virtual" in the opening.
-- No-pressure sales; only closes when explicit interest shown.
+- English speakers: receptionist asks if they speak Spanish; continues in Spanish.
+- No-pressure sales; only closes when explicit interest shown. Never invent prices, guarantees, results, or promos. Interruption resume rule: "Le decía: …".
 
 ## Visual design & UX direction
 
 - Vite + React + Tailwind + lucide-react; `@/` alias → `src/`.
-- UI has a US agent card; live-transfer UI/status text removed.
-- Publishing flow: "Configurar" (sync script/voice to ElevenLabs) then "Iniciar"; dialer kept DETAINED while changes deploy — **except** when owner says not to pause; deploy script changes live while dialer keeps calling, then verify via inspect.
-- Dialer panel shows lead priority breakdown (Alta/Media/Baja counts, active US queue only).
-- Admin panel `/admin/prospectos` includes a remarcador (callback-redialer) panel reading state via RPC functions; load failures surface as "No se pudo cargar el remarcador."
-- Clear status badges with last tic in both remarcador and main dialer panels:
-  - Remarcador: "Marcando ahora (x de 10)", "En espera: el marcador principal está activo", "Fuera de horario: próxima llamada 9:00 AM hora local (8:00 AM CR)", "Pausado", "Detenido"; "Último tic" next to buttons.
-  - Main dialer: "Marcando ahora" / "Pausado" / "Detenido" / "Meta alcanzada" next to today's counter, with last tic. Snapshot RPC returns dialer state + window-open flag for the UI.
-- Auth UX: "Su sesión expiró" + jump to login for genuine expiry only. Admin login at `/acceso-administrador`; connection errors surface as "No se pudo conectar. Intenta de nuevo." (distinct from wrong-password errors).
-- Debugging discipline for admin auth incidents: inspect function logs, reproduce with a fake credential, never use the real password.
+- US agent card in UI; live-transfer UI/status text removed. "Configurar" then "Iniciar"; dialer never paused for config verification — verification never checks number-to-agent assignment anyway.
+- Dialer panel: lead priority breakdown (Alta/Media/Baja, active US queue only); status badges with last tic in remarcador and main dialer (snapshot RPC returns dialer state + window-open flag).
+- Admin `/admin/prospectos` remarcador panel reads via SECURITY DEFINER RPCs; load failures surface as "No se pudo cargar el remarcador."
+- Solicitudes IA cards now show inbound calls: linked business/phone, Spanish summary, "Anna / Cliente" transcript, audio player; interested clients appear at top in "Interesado" stage with follow-up task.
+- Auth UX: "Su sesión expiró" → login for genuine expiry; `/acceso-administrador`; connection errors distinct ("No se pudo conectar. Intenta de nuevo.").
+- Debugging discipline: inspect function logs, fake-credential repro, never real password.
 
 ## Decisions, constraints & rationale
 
-- No live transfers: removed `transfer_to_number` tool, prompts, verifiers, UI status, and live-availability requirements.
-- Callback within 24h only if explicit interest + agreement; DST-aware, no appointments without agreement.
-- Fixed pricing USD 200/month; website included free. No invented fees, guarantees, results, or promos.
-- Inbound prioritizes caller intent (support first), not selling. Samples sent via SMS only after follow-up human conversation with confirmed interest.
+- No live transfers (tool, prompts, verifiers, UI all removed). Callback within 24h only with explicit interest + agreement; DST-aware. Samples via SMS only after confirmed-interest human conversation.
 - Serverless functions: no cross-function imports — copy helpers locally.
-- Preserve existing numbers, secrets, history, campaign state. No test calls/SMS to clients.
+- Preserve existing numbers, secrets, history, campaign state. No test calls/SMS to clients. Never pause or stop the main dialer for deploys or config checks (owner directive).
+- Publish (botón Publicar) is owner's final step after deploys.
 
-### Admin auth (root-cause fixed; server-side only, no site publish needed)
-- Password created once, never rotated (rotation had revoked all sessions); stored encrypted server-side, first login after deploy sets it once.
-- Heartbeat: token auto-renewed every 55 min, on tab refocus, after session actions; server slides a true 12-hour rolling window.
-- Browser allowlist of permitted serverless functions must include new functions.
+### Receptionist as callback+sales agent (deployed)
+- `us-dialer/reception.js` script (agent `agent_0601m8yybj4ye2pv8qwgwp4ydcxv`): open "¿Recibió una llamada de nosotros?", c5 offer (24/7 answering in any client language, 2 weekly commercials, free website regardless, email max twice spelled out, 10-min meeting), ask caller's name + business. Current clients/job seekers/"atiendan": take message + callback time.
+- ElevenLabs: number assigned as inbound to receptionist; outbound calls still pass Anna's agent_id explicitly, so dialer unaffected.
+- Telnyx: connection "PLW-USA-ElevenLabs" inbound FQDN now `sip.rtc.elevenlabs.io` (was phone server `phone.professionallatinoworkers.com:5061`). Previous state saved in settings keys `us_telnyx_inbound_previous` / `us_number_previous_agent`; billing, limits, outbound profile untouched.
+- Inbound webhook: stores summary, transcript, audio, email, outcome, time; links number to us_leads/prospects Anna called; interest → stage "Interesado" + 10-min follow-up task assigned round-robin to an agent.
+- Migration adjusted (email nullable) because test DB rebuilds schema from migration files.
+
+### Admin auth (root-cause fixed; server-side only)
+- Password created once, never rotated; encrypted server-side, first login sets it. Heartbeat token renewal every 55 min / refocus / after actions; true 12-hour rolling window. Browser allowlist must include new serverless functions.
 
 ### Remarcador permissions (root-cause fixed, deployed)
-- Second incident chain: after the earlier EXECUTE-on-`authenticated` fix, panel hit "permission denied for table prospect_remarker_runtime".
-- Definitive fix: all six remarker_* functions are now SECURITY DEFINER with fixed search_path, validating admin internally. Panel needs no direct table grants; anon has no access; internal marker functions not exposed.
-- **Lesson: prefer SECURITY DEFINER RPCs for panel access over table grants — new remarcador tables don't need GRANTs.**
+- All six remarker_* functions SECURITY DEFINER, fixed search_path, admin validated internally; no direct table grants needed. **Lesson: prefer SECURITY DEFINER RPCs over table grants for panel access.**
 
 ### Outbound script v c5 (deployed)
-- Call screen: one-phrase answer then silent up to 45 s waiting for human; 20 s cutoff only when no call screen. Opening in a single turn; no "¿hablo con…?" / "asistente virtual".
-- Promotion before appointment: web + 2 weekly commercials in one short phrase before asking for the 10-min call.
-- Web offer on rejection ("ahora no", "próximo año", "ya tengo a alguien", no interest): free web + ask for email (max twice, spelled out). Exception: "no me llame más" → hang up, no offer.
-- Interruption resume rule: "Le decía: …" next turn.
-- Lead source: "El Clasificado" only for those leads; else "vi su negocio en línea".
-- "No tengo trabajo ahorita" / sick: offer callback another day.
-- Smart retries: 7:30–9:00, 12:00–13:00, 17:00–18:00 local Mon–Fri, max 3 attempts; DO_NOT_CALL excluded forever.
-- Latency: eager turn-taking, speculative responses, minimal reasoning, turbo voice; no `tts_extra`.
+- Call screen: one-phrase answer, silent up to 45 s; 20 s cutoff only without call screen. Single-turn opening; no "¿hablo con…?" / "asistente virtual". Web + weekly commercials promoted before the 10-min appointment ask. On rejection (except "no me llame más" → hang up): free web offer + email (max twice, spelled out). Lead source "El Clasificado" only for those leads. "No tengo trabajo ahorita"/sick → callback another day. Smart retries 7:30–9:00, 12:00–13:00, 17:00–18:00 local Mon–Fri, max 3; DO_NOT_CALL forever. Latency: eager turn-taking, speculative responses, turbo voice, no `tts_extra`.
 
 ### US lead prioritization (DB; ordering-only)
-- `priority_score` (0–100) in `us_leads`; raise: El Clasificado +30, named contact +15, owner-operated +15, Spanish name +10, answered Spanish before +20. Lower: chains −40, receptionist/IVR-only −25. Levels: ≥70 alta, ≥40 media, else baja. Classification in `us_classify_lead_rows`; order by `claim_us_call`; DB + repo mirror edits together.
-- No `unaccent` extension — explicit-accent regex. Failed call counts as retry only from next day.
+- `priority_score` 0–100: El Clasificado +30, named contact +15, owner-operated +15, Spanish name +10, answered-Spanish +20; chains −40, receptionist/IVR-only −25. ≥70 alta, ≥40 media. Order via `claim_us_call`; DB + repo mirror edits together. No `unaccent` — explicit-accent regex. Failed call counts as retry only from next day.
 
-### Dialer concurrency fix (always 10 lines; done live, never paused)
-- Webhook frees line instantly on call end; "courtesy channel" removed from line budget; tick every 10 s.
-- `claim_us_call` rewritten to aggregate calls per lead in ONE pass → ~0.55 s/claim (was 13.1 s); tick reordered: claim + dispatch FIRST, sync after; claims run in parallel. Post-fix: avg 7.5/10 lines, 8.3 calls/min.
-- Remarcador line-budget rule: a main dialer that met its daily limit counts as "detenido" for budget purposes; owner states untouched.
-- Calling window 9–17 hora Central.
+### Dialer concurrency (always 10 lines, live)
+- Webhook frees line instantly; tick every 10 s; `claim_us_call` single-pass (~0.55 s/claim), claims parallel, claim+dispatch before sync. Avg 7.5/10 lines, 8.3 calls/min post-fix. Remarcador line-budget: main dialer that met daily limit counts as "detenido". Calling window 9–17 Central. Owner raised daily limit to 1300 — do not touch.
 
 ## Open questions & assumptions
 
-- Confirm occupancy holds at ~10 over a second measurement window; explain why a test call attempt returned false.
-- Admin auth: owner should confirm login at `/acceso-administrador` and that simultaneous logins don't kill each other's session.
-- Verify remarcador panel loads without permission errors after SECURITY DEFINER fix (numbers: cola 46, ocultos CR 510) and that first calls happen at 9 AM Central.
-- Pending validation: pickup rates in call-screen windows, first-turn hangups, priority-ordering conversion lift, c5's early web mention + email-on-rejection lead capture (track via DB).
-- Owner may want priority weight tuning (e.g., English "plumbing" keywords); reviewing 10 examples per level via provided SQL query.
-- Migration mirror file for the 10 s tick could not be created on disk (project safety block); recreate mirror when possible.
-- Owner raised main dialer daily limit to 1300 (414 done at last check); remarcador in ronda 8 — both owner-driven, do not touch.
+- Verify inbound calls actually reach the AI receptionist end-to-end (Telnyx FQDN → ElevenLabs) and appear in Solicitudes IA with linked leads.
+- Confirm Configurar verification still passes with the number assigned to the receptionist (no changes were needed, but validate on next publish).
+- Test call attempt earlier returned false — still unexplained; check occupancy holds at ~10 over a second window.
+- Admin auth: owner confirm login at `/acceso-administrador` and that simultaneous logins don't kill sessions.
+- Pending validation: pickup rates in call-screen windows, first-turn hangups, priority-ordering conversion lift, c5's early web mention + email-on-rejection capture (track via DB).
+- Owner may tune priority weights (e.g., English "plumbing" keywords); reviewing 10 examples per level via SQL.
+- Migration mirror file for the 10 s tick couldn't be created on disk (project safety block); recreate when possible.
+- Owner-driven states untouched: main dialer limit 1300 (414 done at last check), remarcador ronda 8.
