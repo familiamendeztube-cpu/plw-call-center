@@ -256,6 +256,40 @@ const IGNORED_REPLIES = [
 ];
 const TURN = { ...BASIC_TURN, turn_timeout: 10, interruption_ignore_terms: IGNORED_REPLIES };
 
+// Owner 2026-12-04 c7 (point 3): Anna was cut off every time the person spoke over her. With only
+// an on/off switch, interruptions are DISABLED (the 'interruption' client event is removed — the
+// docs' own advice when completing the sentence is critical), and transcribe_on_disabled_interruptions
+// keeps whatever the person said while she speaks, so she answers it right after finishing the
+// sentence instead of ignoring it. "No me llame más" is answered as soon as the sentence ends.
+export const CLIENT_EVENTS_WITHOUT_INTERRUPTION = [
+  'conversation_initiation_metadata',
+  'asr_initiation_metadata',
+  'ping',
+  'audio',
+  'user_transcript',
+  'tentative_user_transcript',
+  'agent_response',
+  'agent_response_correction',
+  'client_tool_call',
+  'mcp_tool_call',
+  'mcp_connection_status',
+  'agent_tool_request',
+  'agent_tool_response',
+  'agent_tool_response_full_payload',
+  'agent_response_metadata',
+  'vad_score',
+  'agent_chat_response_part',
+  'client_error',
+  'guardrail_triggered',
+  'dtmf_request',
+  'agent_response_complete',
+  'context_usage',
+  'agent_speaker',
+  'internal_turn_probability',
+  'internal_tentative_agent_response',
+];
+const INTERRUPTION_OFF_TURN = { ...TURN, transcribe_on_disabled_interruptions: true };
+
 const isTrue = (value) => value === true || String(value).trim().toLowerCase() === 'true';
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -398,9 +432,11 @@ export function usAgentConfig(staffName, route, { basicTurn = false } = {}) {
       },
       tts: { voice_id: US_VOICE_ES, model_id: US_VOICE_MODEL, expressive_mode: false },
       vad: { background_voice_detection: true },
-      turn: basicTurn ? BASIC_TURN : TURN,
+      turn: basicTurn ? BASIC_TURN : INTERRUPTION_OFF_TURN,
       // Owner 2026-12-02: 6-minute cap; ElevenLabs ends the call itself at the limit.
       conversation: { max_duration_seconds: 360 },
+      // c7: no 'interruption' event — the person cannot cut Anna off mid-sentence.
+      client_events: CLIENT_EVENTS_WITHOUT_INTERRUPTION,
     },
     platform_settings: {
       data_collection: {
@@ -508,6 +544,12 @@ export function usConfigFailures(config, route) {
   if (config.conversation_config?.conversation?.max_duration_seconds !== 360) failures.push('max_duration');
   const turn = config.conversation_config?.turn;
   if (turn?.speculative_turn !== true) failures.push('turn_speed');
+  // c7: interruptions disabled — no 'interruption' client event, and what the person says while
+  // Anna speaks is still transcribed for the next turn.
+  if (Array.isArray(config.conversation_config?.client_events)) {
+    if (config.conversation_config.client_events.includes('interruption')) failures.push('interruptions_off');
+  }
+  if (turn?.transcribe_on_disabled_interruptions !== true) failures.push('interruptions_off');
   if (!text(p?.prompt).startsWith(text(usPrompt()))) failures.push('prompt_base');
   if (!text(p?.prompt).includes(US_SCRIPT_VERSION)) failures.push('script_version');
   const collected = config.platform_settings?.data_collection ?? {};

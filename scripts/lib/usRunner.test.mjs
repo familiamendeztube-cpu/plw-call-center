@@ -61,11 +61,25 @@ test('the US first message is empty and the opening is the owner’s one-turn gr
     ''
   );
   const prompt = usPrompt();
-  // Owner's c6 opening (2026-12-04): ALWAYS Spanish, asks for the OWNER first, no "¿hablo con...?"
+  // Owner's c7 opening (2026-12-04): asks for the PERSON first, business as fallback.
   assert.ok(
-    prompt.includes('¡Hola, buenas tardes! Le habla Anna, de Professional Latino Workers. ¿Hablo con el dueño de {{business_name}}?')
+    prompt.includes('¡Hola, buenas tardes! ¿Hablo con {primer nombre}?')
   );
-  assert.match(prompt, /APERTURA \(dueño 2026-12-04 c6/);
+  assert.match(prompt, /APERTURA \(dueño 2026-12-04 c7/);
+  assert.match(prompt, /¡Hola, buenas tardes! ¿Hablo con \{\{business_name\}\}\?/);
+  assert.match(prompt, /¿Se encuentra \{primer nombre\}\?/);
+  assert.match(prompt, /Le llamo por \{\{business_name\}\}/);
+  assert.ok(prompt.includes('¿Cuál sería la mejor hora para alcanzarle?'));
+  // c7 fixed entry pitch, word for word (owner point 2).
+  assert.match(prompt, /FRASE FIJA DE ENTRADA \(dueño 2026-12-04 c7/);
+  assert.match(prompt, /Sé que está ocupado, así que seré breve: le queremos regalar una página web profesional/);
+  assert.match(prompt, /¿quién contesta sus llamadas cuando está en un trabajo\?/);
+  assert.match(prompt, /¿Y quién las contesta cuando el cliente habla un idioma que usted no entiende\?/);
+  assert.match(prompt, /Yo se las puedo contestar las veinticuatro horas, los siete días de la semana, en cualquier idioma, y le agendo el trabajo/);
+  assert.match(prompt, /¿Le explica alguien de mi equipo en diez minutos, mañana en la mañana o en la tarde\?/);
+  // A business name, "Owner", an email or a number is never read aloud (owner point 1).
+  assert.match(prompt, /NUNCA lo lea en voz alta/);
+  assert.match(prompt, /SOLO el PRIMER nombre/);
   assert.match(prompt, /SIEMPRE en español aunque contesten "Hello"/);
   assert.doesNotMatch(prompt, /Quick question: when you are on a job/);
   // The source: only the lead's real one, via {{lead_source}} (owner 2026-12-03).
@@ -97,7 +111,7 @@ test('the US first message is empty and the opening is the owner’s one-turn gr
   // "No tengo trabajo ahorita" / sick: offer another day and book it (owner 2026-12-03).
   assert.match(prompt, /SIN TRABAJO AHORITA O ENFERMO/);
   assert.match(prompt, /¿Le llamo el jueves en la mañana o mejor en la tarde\?/);
-  assert.match(US_SCRIPT_VERSION, /anna-2026-12-03-us-c6/, 'script version bumped for the c6 pass');
+  assert.match(US_SCRIPT_VERSION, /anna-2026-12-03-us-c7/, 'script version bumped for the c7 pass');
   // Owner's 9-step flow (2026-12-02): one goal — a 10-minute PLW call.
   assert.match(prompt, /REGLA DEL OFICIO/);
   assert.match(prompt, /NUNCA use "plomería" por defecto/);
@@ -147,6 +161,16 @@ test('Anna answers fast: minimal reasoning, patient turn-taking (c6), speculativ
   // the agents now run 'patient', with speculative starts kept for the fast back-and-forth.
   assert.equal(config.conversation_config.turn.turn_eagerness, 'patient');
   assert.equal(config.conversation_config.turn.speculative_turn, true);
+  // c7 (owner point 3): interruptions disabled — no 'interruption' client event, and what the
+  // person says while Anna speaks is transcribed for her next turn.
+  assert.ok(!config.conversation_config.client_events.includes('interruption'));
+  assert.equal(config.conversation_config.turn.transcribe_on_disabled_interruptions, true);
+  const noEvents = structuredClone({ ...config, agent_id: 'us_agent' });
+  delete noEvents.conversation_config.client_events;
+  // Absent client_events cannot be judged (the API may default them) — only a live 'interruption'
+  // entry is drift; the transcription guard is always checked.
+  noEvents.conversation_config.turn.transcribe_on_disabled_interruptions = false;
+  assert.ok(usConfigFailures(noEvents, ROUTE).includes('interruptions_off'));
   const live = { ...config, agent_id: 'us_agent' };
   live.conversation_config = { ...config.conversation_config, turn: { ...config.conversation_config.turn, turn_eagerness: 'eager' } };
   assert.ok(usConfigFailures(live, ROUTE).includes('turn_speed'));
@@ -211,7 +235,9 @@ test('the c5 free-website pass: gift line before the ask, resume on interrupt, w
   assert.match(prompt, /"ahora no", "el próximo año", "llámeme el otro año", "ya tengo a alguien", "no me interesa"/);
   assert.match(prompt, /¿Me da su correo para mandarle los detalles y que nos mande unas fotos de sus trabajos\?/);
   // (3) An interruption never swallows the pending commercials/website sentence.
-  assert.match(prompt, /INTERRUPCIONES \(dueño 2026-12-03 c5/);
+  assert.match(prompt, /INTERRUPCIONES \(dueño 2026-12-04 c7/);
+  assert.match(prompt, /Termine la frase que estabas diciendo y LUEGO responda a lo que dijeron/);
+  assert.match(prompt, /no repitas el párrafo/);
   assert.match(prompt, /RETOME esa frase pendiente en su siguiente turno/);
   // "Do not call me" stays a clean hang-up with no offer.
   assert.match(prompt, /Sin oferta de web ni correo aquí/);
@@ -245,6 +271,8 @@ test('the US verifier self-check passes and catches drift', () => {
     ['llm', (c) => (c.conversation_config.agent.prompt.llm = 'gemini-2.5-flash')],
     ['language_presets', (c) => (c.conversation_config.language_presets.en.overrides.tts.voice_id = 'kjHz50TasdqbpbfK4uaN')],
     ['language_presets', (c) => (c.conversation_config.language_presets.fr = { overrides: { agent: {} } })],
+    ['interruptions_off', (c) => (c.conversation_config.turn.transcribe_on_disabled_interruptions = false)],
+    ['interruptions_off', (c) => c.conversation_config.client_events.push('interruption')],
   ]) {
     const config = structuredClone(healthy);
     drift(config);

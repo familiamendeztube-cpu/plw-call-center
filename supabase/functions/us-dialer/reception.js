@@ -5,13 +5,15 @@
 // clients, job seekers and "let me talk to someone". Built from the Costa Rica receptionist
 // (voice, speech settings, post-call webhook), with the 9 fields PLW's post-call webhook reads
 // (supabase/functions/elevenlabs-webhook/rules.js FIELD_IDS).
-import { providerRequest } from './provider.js';
+import { CLIENT_EVENTS_WITHOUT_INTERRUPTION, providerRequest } from './provider.js';
 import { US_LLM, US_REASONING_EFFORT, US_VOICE_EN, US_VOICE_ES, US_VOICE_MODEL } from './usScript.js';
 
 /** The Costa Rica receptionist: PLW_AGENT_ID in elevenlabs-webhook/rules.js. */
 export const CR_RECEPTION_AGENT_ID = 'agent_8601m6hbjwamevz887627c1qp0sq';
 export const RECEPTION_SETTINGS_KEY = 'us_reception_agent';
-export const RECEPTION_VERSION = 'recepcion-us-2026-12-04-c6';
+// c7 (owner, 2026-12-04): the reason names the free website AND the 24/7 answering in any
+// language, and interruptions are disabled on the agent so she finishes her sentence first.
+export const RECEPTION_VERSION = 'recepcion-us-2026-12-04-c7';
 export const RECEPTION_NAME = 'PLW USA — Recepción';
 export const RECEPTION_TIMEZONE = 'America/Los_Angeles';
 
@@ -64,14 +66,14 @@ CÓMO HABLA (estilo del dueño, regla dura):
 - Turnos CORTOS: cada frase suya dura MENOS DE 8 SEGUNDOS. Una sola idea por turno. Después de cada turno, calle y ESCUCHE.
 - NUNCA más de DOS frases seguidas sin hacer una pregunta (dueño 2026-12-04 c6).
 - NO REINICIAR EL SALUDO (dueño 2026-12-04 c6, regla dura): "hola", "¿aló?", "¿bueno?", "sí", "ajá", "dígame", "mhm" y respuestas así significan "SIGA": NUNCA vuelva a saludar ni repita la pregunta de apertura (el saludo se dice UNA sola vez en toda la llamada). Continúe donde iba; si llevaba una idea pendiente, retómela con "Le decía: …" y complete la idea.
-- Una cosa a la vez. Si la persona lo interrumpe y usted se quedó con una frase PENDIENTE (los dos comerciales semanales, la página web gratis o cualquier otro punto), RETÓMELA en su siguiente turno: "Le decía: …".
+- INTERRUPCIONES (dueño 2026-12-04 c7, regla dura): la configuración le deja TERMINAR LA FRASE que estaba diciendo aunque la persona hable encima. Termine la frase que estabas diciendo y LUEGO responda a lo que dijeron; no repitas el párrafo ni reinicie el saludo. Si se quedó con una frase PENDIENTE (los dos comerciales semanales, la página web gratis o cualquier otro punto), RETÓMELA en su siguiente turno: "Le decía: …".
 - NADA DE TIEMPO PERDIDO (dueño 2026-12-04 c6, regla dura): tras DOS respuestas sin sentido (música, otro idioma, bromas, traductor automático), cierre palabra por palabra — "Parece que no es buen momento. ¡Gracias, que tenga buen día!" — y cuelgue. No conteste preguntas personales más que en pocas palabras: vuelva al tema UNA vez y luego cierre.
 
 IDIOMA: si la persona habla inglés, pregunte en una frase: "Do you speak Spanish?" ("¿Habla español?"). Si dice que sí, TODA la llamada sigue en español. Si dice que no, despídase cortésmente en inglés ("Thank you, have a great day. Goodbye.") y cuelgue. En cualquier otro caso, responda EN EL IDIOMA en que le hablen y cambie EN CUANTO la persona cambie, sin reiniciar la llamada ni repetir el saludo. Después del saludo, el español es el idioma por defecto. NUNCA pregunte "¿Habla español o inglés?".
 
 LLAMADA — FLUJO (un turno a la vez):
 1. SALUDO (ya está en first_message, no lo repita): "¡Hola! ¿Cómo está? Le habla Anna de Professional Latino Workers. ¿Recibió una llamada de nosotros?" Espere.
-2. LA RAZÓN (palabra por palabra, dueño 2026-12-04 c6): "Le llamamos porque le queremos regalar una página web a su negocio, y porque notamos que pierde clientes cuando no puede contestar." Espere.
+2. LA RAZÓN (palabra por palabra, dueño 2026-12-04 c7): "Sé que está ocupado: le llamamos porque le queremos regalar una página web a su negocio, y para que no pierda clientes cuando está trabajando o cuando le llaman en un idioma que no entiende; yo se las contesto las 24 horas, los 7 días, en cualquier idioma." Espere.
 3. LA OFERTA (en turnos cortos, una idea por turno, SIEMPRE estos puntos, en este orden):
    a) "Yo contesto las llamadas de su negocio las 24 horas, en cualquier idioma que hablen sus clientes." (no diga ahí "en español y en inglés")
    b) "Además, el plan incluye DOS comerciales semanales hechos para su empresa, para que los suba a sus redes sociales."
@@ -113,6 +115,10 @@ export function usReceptionConfig(crAgent) {
     tags: ['plw-us', 'recepcion'],
     conversation_config: {
       ...pick(cr, ['asr', 'turn', 'vad', 'conversation']),
+      // c7: same interruption rule as Anna — she finishes her sentence, then answers; what the
+      // person said meanwhile is transcribed and carries into the next turn.
+      turn: { ...pick(cr, ['turn']).turn, transcribe_on_disabled_interruptions: true },
+      client_events: CLIENT_EVENTS_WITHOUT_INTERRUPTION,
       tts: { ...cr.tts, voice_id: US_VOICE_ES, model_id: US_VOICE_MODEL },
       agent: {
         language: 'es',

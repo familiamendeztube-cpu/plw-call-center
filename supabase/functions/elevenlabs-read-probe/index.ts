@@ -67,6 +67,16 @@ Deno.serve(async (req) => {
   // API returns 400/404 about the PHONE first if the agent is fine — the error text tells us
   // which object ElevenLabs considers missing.
   const agentId = String(runtime?.provider_agent_id ?? 'agent_5001m8csqnrrezqs5bbvg6stt4g8');
+  // c7 probe: read the LIVE agent's turn/interruption config so we patch the exact fields.
+  const agentRead = await get(`/convai/agents/${encodeURIComponent(agentId)}`);
+  out.agent_read_status = agentRead.status;
+  if (agentRead.status === 200 && agentRead.data) {
+    const c = agentRead.data.conversation_config ?? {};
+    out.agent_conversation_keys = Object.keys(c);
+    out.agent_keys = Object.keys(agentRead.data.agent ?? {});
+    out.agent_turn = c.turn ?? null;
+    out.agent_client_events = c.agent?.client_events ?? c.client_events ?? null;
+  }
   const test = await fetch('https://api.elevenlabs.io/v1/convai/sip-trunk/outbound-call', {
     method: 'POST',
     headers: { ...auth, 'Content-Type': 'application/json' },

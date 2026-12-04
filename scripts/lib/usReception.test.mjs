@@ -40,7 +40,9 @@ test('the US receptionist collects exactly what PLW reads, with Anna\'s US voice
   assert.equal(agent.prompt.llm, 'gemini-3.5-flash', 'same fast model as Anna (2026-11-30)');
   assert.equal(agent.prompt.reasoning_effort, 'minimal');
   assert.equal(agent.prompt.temperature, 0.3, 'speech tuning still comes from Costa Rica');
-  assert.deepEqual(config.conversation_config.turn, { turn_timeout: 7 });
+  assert.deepEqual(config.conversation_config.turn, { turn_timeout: 7, transcribe_on_disabled_interruptions: true });
+  // c7: interruptions disabled, same as Anna (owner 2026-12-04 point 3).
+  assert.ok(!config.conversation_config.client_events.includes('interruption'));
   // The Costa Rica webhook id lives on the old account; the US account uses its default webhook.
   assert.equal(config.platform_settings.workspace_overrides, undefined);
   assert.equal(agent.prompt.timezone, 'America/Los_Angeles');
@@ -48,14 +50,16 @@ test('the US receptionist collects exactly what PLW reads, with Anna\'s US voice
   assert.equal(agent.first_message, '¡Hola! ¿Cómo está? Le habla Anna de Professional Latino Workers. ¿Recibió una llamada de nosotros?');
   // Owner rules 2026-12-04: callback AND sales, c5 offer, message for clients/job seekers.
   const rp = receptionPrompt();
-  assert.match(rp, /pierde clientes cuando no puede contestar/, 'the owner’s short c6 reason');
+  assert.match(rp, /no pierda clientes cuando está trabajando o cuando le llaman en un idioma que no entiende/, 'the owner’s c7 reason');
+  assert.match(rp, /yo se las contesto las 24 horas, los 7 días, en cualquier idioma/);
   assert.doesNotMatch(rp, /notamos que su negocio no tiene uno de estos servicios/);
   assert.match(rp, /NO REINICIAR EL SALUDO/);
   assert.match(rp, /Le decía: /);
   assert.match(rp, /Son doscientos dólares al mes, precio fijo/);
   assert.match(rp, /menos de siete dólares al día/);
   assert.match(agent.prompt.prompt, /¿Recibió una llamada de nosotros\?/);
-  assert.match(agent.prompt.prompt, /pierde clientes cuando no puede contestar/);
+  assert.match(agent.prompt.prompt, /no pierda clientes cuando está trabajando o cuando le llaman en un idioma que no entiende/);
+  assert.match(agent.prompt.prompt, /Termine la frase que estabas diciendo y LUEGO responda a lo que dijeron/);
   assert.match(agent.prompt.prompt, /DOS comerciales semanales/);
   assert.match(agent.prompt.prompt, /completamente gratis, trabaje con nosotros o no/);
   assert.match(agent.prompt.prompt, /SI ES CLIENTE ACTUAL de PLW, busca empleo/);
