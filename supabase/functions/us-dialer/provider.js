@@ -485,6 +485,21 @@ export function usEndDetails(metadata) {
   const costs = { cost: number(metadata?.cost), call_charge: number(charging.call_charge), llm_charge: number(charging.llm_charge) };
   for (const [key, value] of Object.entries(costs)) if (value !== null) out[key] = value;
   if (charging.is_burst === true) out.is_burst = true;
+  // Prompt trial (2026-12-04): the model's tokens for the call, summed over every model it used
+  // (a workflow edge may use another one). ElevenLabs bills charging.llm_usage.initiated_generation;
+  // `cached` are prompt tokens re-read from the provider's cache (billed at the cached rate), so a
+  // high cached share means the prompt re-read on every turn is already mostly discounted.
+  const models = charging.llm_usage?.initiated_generation?.model_usage;
+  if (models && typeof models === 'object' && !Array.isArray(models)) {
+    const tokens = { input: 0, cached: 0, cache_write: 0, output: 0 };
+    const parts = { input: 'input', cached: 'input_cache_read', cache_write: 'input_cache_write', output: 'output_total' };
+    for (const usage of Object.values(models))
+      for (const [key, part] of Object.entries(parts)) tokens[key] += number(usage?.[part]?.tokens) ?? 0;
+    out.llm_tokens = tokens;
+    out.llm_models = Object.keys(models).slice(0, 5).map((model) => String(model).slice(0, 60));
+  }
+  const llmUsd = number(charging.llm_price);
+  if (llmUsd !== null) out.llm_usd = llmUsd;
   return out;
 }
 

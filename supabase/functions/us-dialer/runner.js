@@ -28,6 +28,14 @@ import {
 } from './provider.js';
 import { ensureUsReception, RECEPTION_VERSION, RECEPTION_SETTINGS_KEY } from './reception.js';
 import { US_SCRIPT_VERSION, PLW_US_ADDRESS } from './usScript.js';
+import {
+  checkUsTrialHealth,
+  ensureUsTrialAgents,
+  readUsTrial,
+  switchOffUsTrialArm,
+  usCallHadNoConversation,
+  usTrialArm,
+} from './usTrial.js';
 
 const OUTBOUND_TIMEOUT_S = 45;
 // Owner c10 (2026-12-04): 88 lines sat stuck 3 minutes each ("Sin conversación en ElevenLabs
@@ -132,6 +140,11 @@ export function usDispatchBody(call, lead, runtime) {
         plw_script_version: US_SCRIPT_VERSION,
         // Owner 2026-12-04 c9: the first sentence, spoken via the agent's first_message.
         first_line: firstLine,
+        // Prompt trial (2026-12-04): the person's first name as usPersonName() decided it ('' = no
+        // person), used by the lean prompts instead of the NOMBRE VÁLIDO rule; and which version
+        // of Anna dials, saved back on the call as details.trial_arm.
+        primer_nombre: contactFirst,
+        plw_trial_arm: call.trial_arm ?? 'control',
       },
       // Only the override ElevenLabs allows for this agent. NEVER add agent.first_message here.
       conversation_config_override: {
@@ -159,8 +172,8 @@ function leadSourceFrom(lead) {
   return lead.__source ?? '';
 }
 
-export async function dispatchUsCall(db, apiKey, claim, fetchImpl = fetch) {
-  const { call } = claim;
+export async function dispatchUsCall(db, apiKey, claim, fetchImpl = fetch, trial) {
+  let { call } = claim;
   const leadIn = claim.lead ?? {};
   const runtime = await checked(db.from('us_dialer_runtime').select('*').eq('id', 1).maybeSingle());
   if (!call.is_test && (!runtime?.scheduler_ready || isPaused(runtime))) {
@@ -204,6 +217,17 @@ export async function dispatchUsCall(db, apiKey, claim, fetchImpl = fetch) {
     ? await db.from('us_leads').select('consent_ref,consent_ref_note').eq('id', leadIn.id).maybeSingle()
     : { data: null };
   const lead = { ...leadIn, __source: usLeadSource(found?.consent_ref, found?.consent_ref_note) };
+  // Prompt trial: some calls go to a trial agent. The call row gets that agent's id BEFORE
+  // dialing, because sync and reconcile only accept a conversation of the call's own agent.
+  const pick = usTrialArm(call.id, trial === undefined ? await readUsTrial(db).catch(() => null) : trial);
+  if (pick) {
+    const { error } = await db
+      .from('us_calls')
+      .update({ provider_agent_id: pick.agent_id })
+      .eq('id', call.id)
+      .eq('state', 'reserved');
+    if (!error) call = { ...call, provider_agent_id: pick.agent_id, trial_arm: pick.arm };
+  }
   try {
     result = await fetchImpl('https://api.elevenlabs.io/v1/convai/sip-trunk/outbound-call', {
       method: 'POST',
@@ -237,11 +261,22 @@ export async function dispatchUsCall(db, apiKey, claim, fetchImpl = fetch) {
       .eq('id', call.id)
       .eq('state', 'reserved')
   );
+  // A trial agent ElevenLabs refuses outright (HTTP 400/404/422: bad config, unknown agent, an
+  // override it does not allow) is switched off at once — its calls go back to the live Anna —
+  // and the lead gets its attempt back: the business never heard a ring. A line result (busy,
+  // SIP 404/603, no credits, channel limit) comes back as success:false and never counts here.
+  const trialRefused = Boolean(call.trial_arm) && [400, 404, 422].includes(result.status) && !usRefusalKind(reason);
+  if (trialRefused) {
+    // The tick's other dispatches share this object: they stop using the arm right away.
+    if (trial?.arms?.[call.trial_arm]) trial.arms[call.trial_arm].ok = false;
+    await switchOffUsTrialArm(db, call.trial_arm, `ElevenLabs rechazó la llamada${reason}`).catch(() => {});
+  }
   if (rejected) {
     await recordUsResult(db, { ...call, error: `El proveedor rechazó la llamada${reason}.` }, reason);
     // Refused by our own side (lines full, daily limit, no credits): the business never heard a
     // ring, so the lead gets its attempt back and stays fresh (61 leads lost one on 12-03).
-    if (usRefusalKind(reason)) await checked(db.rpc('us_give_back_refused_call', { p_call_id: call.id }));
+    if (usRefusalKind(reason) || trialRefused)
+      await checked(db.rpc('us_give_back_refused_call', { p_call_id: call.id }));
     // 404/604 = the number does not exist anywhere: mark the lead so no later day redials it
     // (owner 2026-12-02; today's batch is already backfilled by migration). "wrong number" and
     // "does not exist" phrasings from Telnyx land in the same bucket (owner 2026-12-03 c4).
@@ -313,7 +348,13 @@ export async function syncUsCalls(db, apiKey, fetchImpl = fetch) {
           ? new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles' }).format(new Date(call.created_at))
           : null;
         const results = usCallResults(data.analysis, callDay);
-        const details = { ...results.details, ...usEndDetails(data.metadata) };
+        // Prompt trial: which version of Anna made this call (sent as a dynamic variable).
+        const arm = data.conversation_initiation_client_data?.dynamic_variables?.plw_trial_arm;
+        const details = {
+          ...results.details,
+          ...usEndDetails(data.metadata),
+          ...(typeof arm === 'string' && /^[a-z]{1,20}$/.test(arm) ? { trial_arm: arm } : {}),
+        };
         // Every finished call gets an outcome: the analysis code, else the line's result or HUNG_UP.
         // Owner c6 (point 10): a warm signal rescues HUNG_UP / NOT_INTERESTED as INTERESTED_FOLLOW_UP.
         // 12-04: and a soft "interested" whose client ended on a clear "no" is NOT_INTERESTED.
@@ -362,6 +403,7 @@ export async function syncUsCalls(db, apiKey, fetchImpl = fetch) {
   // Owner 2026-12-04 (c9-fix2): three connected calls in a row with no conversation are the
   // signature of a rejected override — shout in the panel WITHOUT pausing the dialer.
   await checkUsConversationHealth(db).catch(() => {});
+  await checkUsTrialHealth(db).catch(() => {});
 }
 
 /**
@@ -381,14 +423,9 @@ export async function checkUsConversationHealth(db) {
     .order('finished_at', { ascending: false })
     .limit(8);
   if (error || !data || data.length < 3) return;
-  const bad = (call) => {
-    const overrideError = String(call.details?.ended_by ?? '').includes('Override for field');
-    const transcriptEmpty = !Array.isArray(call.transcript) || call.transcript.length === 0;
-    return overrideError || (transcriptEmpty && call.state === 'failed');
-  };
   let streak = 0;
   for (const call of data) {
-    if (!bad(call)) break;
+    if (!usCallHadNoConversation(call)) break;
     streak += 1;
   }
   if (streak < 3) return;
@@ -608,6 +645,12 @@ export async function runUsTick(db, apiKey, fetchImpl = fetch, crApiKey = apiKey
     if (remaining.length) return;
   }
   if (runtime.last_error) await setRuntime(db, { last_error: '' });
+  // Prompt trial: creates/updates the trial agents once per version. A failure here only means
+  // every call stays on the live Anna.
+  const trial = await ensureUsTrialAgents(db, apiKey, fetchImpl).catch((error) => {
+    console.error('us trial agents not ready', error?.code ?? error?.message ?? 'unknown');
+    return null;
+  });
   if ((runtime.consecutive_403 ?? 0) >= 2) return;
   // 403 channel limit: wait 30 s and retry with fewer lines — never a pause (owner 2026-12-02).
   if (runtime.channel_backoff_until && Date.parse(runtime.channel_backoff_until) > Date.now()) return;
@@ -624,7 +667,7 @@ export async function runUsTick(db, apiKey, fetchImpl = fetch, crApiKey = apiKey
   const claimAndDispatch = async () => {
     try {
       const c = await checked(db.rpc('claim_us_call'));
-      if (c) await dispatchUsCall(db, apiKey, c, fetchImpl);
+      if (c) await dispatchUsCall(db, apiKey, c, fetchImpl, trial);
     } catch (error) {
       console.error('us claim failed', error?.code ?? 'unknown');
     }

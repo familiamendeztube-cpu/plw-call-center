@@ -12,6 +12,7 @@ import {
   usConfigFailures,
 } from './provider.js';
 import { US_SCRIPT_VERSION, US_BUILD_MARKER } from './usScript.js';
+import { readUsTrial } from './usTrial.js';
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -68,6 +69,8 @@ Deno.serve(async (req) => {
           build: US_BUILD_MARKER,
           script_version: US_SCRIPT_VERSION,
           ...(usDiagPayload(lead as never, runtimeRow as never) as object),
+          // Prompt trial: which trial agents are live (ok) and why an arm is off.
+          trial: await readUsTrial(db).catch(() => null),
         });
       }
       // The remarker's own cron tick (same runner key, action remarker_tick): it never dials
