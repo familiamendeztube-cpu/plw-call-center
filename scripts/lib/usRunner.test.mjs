@@ -8,7 +8,7 @@ import {
   syncUsCalls,
   telnyxLineBudget,
 } from '../../supabase/functions/us-dialer/runner.js';
-import { businessNow, greetingFor, usAgentConfig, usAsrKeywords, usBusinessType, usCallReason, usCallResults, usEndDetails, usEndedReason, usFallbackOutcome, usRescuedOutcome, usConfigFailures, usLeadSource, normalizeUsPhone, looksLikeUsWithCountryCode, findPhoneNumberId, usRefusalKind, US_OUTCOMES } from '../../supabase/functions/us-dialer/provider.js';
+import { businessNow, greetingFor, usAgentConfig, usAsrKeywords, usBusinessType, usCallReason, usCallResults, usEndDetails, usEndedReason, usFallbackOutcome, usRescuedOutcome, usConfigFailures, usLeadSource, normalizeUsPhone, looksLikeUsWithCountryCode, findPhoneNumberId, usFirstLine, usNegocioCorto, usPersonName, usRefusalKind, US_OUTCOMES } from '../../supabase/functions/us-dialer/provider.js';
 import {
   US_SCRIPT_VERSION,
   US_FIRST_MESSAGE,
@@ -53,28 +53,34 @@ function fakeDb(rows) {
 
 const agentJson = (config) => ({ ok: true, status: 200, json: async () => config });
 
-// Empty automatic first message: the person always speaks first, same rule as tourism.
-test('the US first message is empty and the opening is the owner’s c8 greeting', () => {
-  assert.equal(US_FIRST_MESSAGE, '');
+// c9: the first sentence is precomputed per call ({{first_line}}) and spoken as first_message —
+// the caller hears it at once, no model latency. The agent's SAVED first_message holds the
+// {{first_line}} variable so the verifier matches, and the per-call override fills it in.
+test('the c9 opening: two yeses, the short business name and the precomputed first line', () => {
+  assert.equal(US_FIRST_MESSAGE, '{{first_line}}');
   assert.equal(
     usAgentConfig('Alejandro', ROUTE).conversation_config.agent.first_message,
-    ''
+    '{{first_line}}'
   );
   const prompt = usPrompt();
-  // Owner's c8 opening (2026-12-04): {{greeting}} comes computed per call from the LEAD'S local
-  // clock (buenos días / buenas tardes / buenas noches); asks for the PERSON first.
-  assert.ok(prompt.includes('{{greeting}}! ¿Hablo con {primer nombre}?'));
-  assert.match(prompt, /APERTURA \(dueño 2026-12-04 c8/);
-  assert.match(prompt, /El SALUDO sale de la variable \{\{greeting\}\}/);
-  assert.match(prompt, /"\{\{greeting\}\}! ¿Hablo con \{\{business_name\}\}\?"/);
-  assert.match(prompt, /¿Se encuentra \{primer nombre\}\?/);
-  assert.match(prompt, /Le llamo por \{\{business_name\}\}/);
+  // Owner's c9 opening (2026-12-04): first yes = business/person, second yes = ¿dueño o encargado?
+  assert.match(prompt, /APERTURA \(dueño 2026-12-04 c9/);
+  assert.match(prompt, /SU PRIMERA FRASE ya está dicha \(first_message\): es \{\{first_line\}\}/);
+  assert.match(prompt, /"¡Hola, \{saludo\}! ¿Es \{\{negocio_corto\}\}\?"/);
+  assert.match(prompt, /"¡Hola, \{saludo\}! ¿Hablo con \{primer nombre\}\?"/);
+  assert.ok(prompt.includes('¿Se encuentra {primer nombre}?'));
   assert.ok(prompt.includes('¿Cuál sería la mejor hora para alcanzarle?'));
-  // c8 fixed entry pitch, word for word: the two PAIN questions, NO gift in the opener.
-  assert.match(prompt, /FRASE FIJA DE ENTRADA \(dueño 2026-12-04 c8/);
-  assert.match(prompt, /Sé que está ocupado, así que seré breve: ¿quién contesta sus llamadas cuando está en un trabajo\?/);
-  assert.match(prompt, /¿Y quién las contesta cuando el cliente habla un idioma que usted no entiende\?/);
-  assert.match(prompt, /NO ofrezca aquí la página web ni ningún regalo \(dueño c8: un regalo de un desconocido suena a estafa\)/);
+  assert.match(prompt, /Use SIEMPRE \{\{negocio_corto\}\}, el nombre corto del negocio/);
+  // The c8 chained opener is GONE (owner c9).
+  assert.doesNotMatch(prompt, /Sé que está ocupado, así que seré breve/);
+  assert.doesNotMatch(prompt, /¿quién contesta sus llamadas cuando está en un trabajo/);
+  // Second yes, word for word.
+  assert.match(prompt, /SEGUNDA PREGUNTA \(dueño 2026-12-04 c9, palabra por palabra\): "Qué bueno\. ¿Usted es el dueño o el encargado\?"/);
+  // The presentation names the business and ends with the languages question.
+  assert.match(prompt, /"Mucho gusto, soy Anna, de Professional Latino Workers\. Le llamo porque contesto las llamadas de \{\{negocio_corto\}\} que se le pasan, en inglés y en español, y le aviso por texto\. ¿Le llaman clientes que solo hablan inglés\?"/);
+  // Reason BEFORE anything else when they ask what this is.
+  assert.match(prompt, /RAZÓN PRIMERO \(dueño 2026-12-04 c9, regla dura\)/);
+  assert.match(prompt, /Nunca responda una pregunta con otra pregunta/);
   // A business name, "Owner", an email or a number is never read aloud (owner point 1).
   assert.match(prompt, /NUNCA lo lea en voz alta/);
   assert.match(prompt, /SOLO el PRIMER nombre/);
@@ -104,7 +110,7 @@ test('the US first message is empty and the opening is the owner’s c8 greeting
   // "No tengo trabajo ahorita" / sick: offer another day and book it (owner 2026-12-03).
   assert.match(prompt, /SIN TRABAJO AHORITA O ENFERMO/);
   assert.match(prompt, /¿Le llamo el jueves en la mañana o mejor en la tarde\?/);
-  assert.match(US_SCRIPT_VERSION, /anna-2026-12-04-us-c8/, 'script version bumped for the c8 pass');
+  assert.match(US_SCRIPT_VERSION, /anna-2026-12-04-us-c9/, 'script version bumped for the c9 pass');
   // Owner's 9-step flow (2026-12-02): one goal — a 10-minute PLW call.
   assert.match(prompt, /REGLA DEL OFICIO/);
   assert.match(prompt, /NUNCA use "plomería" por defecto/);
@@ -130,8 +136,8 @@ test('the greeting comes from the lead’s local clock: buenos días / tardes / 
   assert.equal(greetingFor('America/New_York', at('2026-12-05T01:00:00Z')), 'Buenas noches');
   assert.equal(greetingFor('', at('2026-12-04T15:00:00Z')), 'Buenos días', 'unknown zone: Pacific');
   assert.equal(greetingFor('Not/AZone', at('2026-12-04T22:00:00Z')), 'Buenas tardes', 'bad zone: Pacific');
-  // The prompt says the variable is already computed and must be used AS IS.
-  assert.match(usPrompt(), /úselo TAL CUAL, nunca calcule la hora usted/);
+  // The prompt says the greeting is already inside {{first_line}}, said once, never recomputed.
+  assert.match(usPrompt(), /NUNCA lo repita ni lo calcule usted/);
   // The dispatcher injects it for every call.
   const sent = [];
   await dispatchUsCall(
@@ -212,7 +218,8 @@ test('the US prompt handles the English menu and the Spanish human without assum
   assert.match(prompt, /TODO el resto de la llamada es SOLO en español/);
   assert.match(prompt, /"Thank you, have a great day\. Goodbye\."/);
   assert.match(prompt, /el español es el único idioma de la llamada/);
-  // c6: "hola/¿aló?/sí" mean "go on" — the greeting is said once and never restarted.
+  // The greeting arrives inside {{first_line}} and is said once (c9).
+  assert.match(prompt, /NUNCA lo repita ni lo calcule usted/);
   assert.match(prompt, /NO REINICIAR EL SALUDO \(dueño 2026-12-04 c6/);
   assert.match(prompt, /Le decía: /);
   assert.match(prompt, /el saludo se dice UNA sola vez en toda la llamada/);
@@ -272,7 +279,8 @@ test('c4 gatekeeping: instant no-message hang up, business check, named contact,
   const prompt = usPrompt();
   assert.match(prompt, /NUNCA deja mensajes de voz, en ningún idioma/);
   assert.match(prompt, /NO espere el tono, NO hable/);
-  assert.match(prompt, /¿Hablo con \{\{business_name\}\}\?/);
+  assert.match(prompt, /su PRIMERA frase ya verifica la empresa: \{\{first_line\}\}/);
+  assert.match(prompt, /"¿Es \{\{negocio_corto\}\}\?" con el nombre corto/);
   assert.match(prompt, /MENÚ DE OTRA EMPRESA O CADENA GRANDE/);
   assert.match(prompt, /NO marque opciones que no sean del negocio/);
   assert.match(prompt, /¿Me comunican con \{\{contact_name\}\}\?/);
@@ -535,11 +543,9 @@ test('the US prompt sells the 10-minute call, the fixed price and a callback up 
   // Turn style: under 8 seconds, one idea, listen; reply within 1 second of the greeting.
   assert.match(prompt, /MENOS DE 8 SEGUNDOS/);
   assert.match(prompt, /Responda dentro de 1 segundo/);
-  // c8 pain BEFORE offer: two questions, one matched benefit — never the recited list.
-  assert.match(prompt, /EL DOLOR ANTES DE LA OFERTA \(dueño 2026-12-04 c8/);
-  assert.match(prompt, /¿Y como cuántas llamadas se le pasan a la semana\?/);
-  assert.match(prompt, /¿Y cuánto le deja un trabajo, más o menos\?/);
-  assert.match(prompt, /UN BENEFICIO, NUNCA LA LISTA \(dueño 2026-12-04 c8/);
+  // c9: the two chained pain questions are GONE; one benefit matched to what they said.
+  assert.doesNotMatch(prompt, /¿Y como cuántas llamadas se le pasan a la semana\?/);
+  assert.match(prompt, /UN BENEFICIO, NUNCA LA LISTA \(dueño 2026-12-04 c9/);
   // Fixed price (owner c8, word for word): value first, 200 a month, under 7 a day, cancel anytime.
   assert.match(prompt, /Doscientos dólares al mes, menos de siete dólares al día\. Es menos de lo que le deja medio trabajo, y cancela cuando quiera\./);
   assert.match(prompt, /NUNCA invente otro precio/);
@@ -577,6 +583,39 @@ test('the US prompt sells the 10-minute call, the fixed price and a callback up 
   // Objections: one answer and the ask again; "no me llame más" is honored at once.
   assert.match(prompt, /¿Y ella habla inglés, chino o vietnamita\? Yo contesto en cualquier idioma y a usted le aviso en español\./);
   assert.match(prompt, /respete la solicitud de inmediato/);
+  // c9 objection lines, word for word.
+  assert.match(prompt, /"¿Y de noche, el domingo, o cuando le llama un cliente americano que solo habla inglés\?" y vuelva al paso 8/);
+  assert.match(prompt, /"Lo que yo quiero son clientes" \/ "quiero clientes reales" \(dueño 2026-12-04 c9\)/);
+  assert.match(prompt, /"Para eso le regalamos una página web gratis, para que lo encuentren en Google\. ¿Se la mando por texto\?"/);
+});
+
+// Owner 2026-12-04 c9: {{negocio_corto}} strips legal suffixes, generic tail words and text
+// after " - ", "|", "&", keeping at most 3 words; a person-like contact name gives the first name.
+test('negocio_corto keeps the short business name and the person’s first name when valid', () => {
+  assert.equal(usNegocioCorto('Lions Construction Services LLC'), 'Lions Construction');
+  assert.equal(usNegocioCorto('Elmer Remodeling & House Cleaning Services'), 'Elmer Remodeling');
+  assert.equal(usNegocioCorto('ABC Roofing LLC'), 'ABC Roofing');
+  assert.equal(usNegocioCorto('Gonzalez Handyman Services Inc.'), 'Gonzalez Handyman');
+  assert.equal(usNegocioCorto('Juan Perez - Tacos Los Primos'), 'Juan Perez');
+  assert.equal(usNegocioCorto('Mudanzas Economicas | Los Angeles'), 'Mudanzas Economicas');
+  assert.equal(usNegocioCorto('La Parada Corp'), 'La Parada');
+  assert.equal(usNegocioCorto('Servicios del Valle'), 'Servicios del Valle', 'a lone generic tail is kept: never an empty name');
+  assert.equal(usNegocioCorto('J & H Handyman'), 'J', 'the split takes the head before &');
+  assert.equal(usNegocioCorto(''), '');
+  assert.equal(usNegocioCorto(null), '');
+  // NOMBRE VÁLIDO as code: a person gives the FIRST name, a business or role gives nothing.
+  assert.equal(usPersonName('Jorge Martinez'), 'Jorge');
+  assert.equal(usPersonName('María de los Ángeles Ruiz'), 'María');
+  assert.equal(usPersonName('Jorge Services LLC'), '');
+  assert.equal(usPersonName('Owner'), '');
+  assert.equal(usPersonName('info@plw.com'), '');
+  assert.equal(usPersonName('305 555 1234'), '');
+  assert.equal(usPersonName(''), '');
+  assert.equal(usPersonName(null), '');
+  // The precomputed first line: business form and person form.
+  assert.equal(usFirstLine('Buenos días', 'Lions Construction', ''), '¡Hola, Buenos días! ¿Es Lions Construction?');
+  assert.equal(usFirstLine('Buenas tardes', 'Elmer Remodeling', 'Jorge'), '¡Hola, Buenas tardes! ¿Hablo con Jorge?');
+  assert.equal(usFirstLine('', '', ''), '¡Hola, Buenas tardes! ¿Es su negocio?', 'a missing name never leaks braces');
 });
 
 // An unconfirmed callback suggestion never books a slot.

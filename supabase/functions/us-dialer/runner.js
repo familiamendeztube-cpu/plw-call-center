@@ -6,6 +6,9 @@ import {
   businessNow,
   greetingFor,
   providerReason,
+  usFirstLine,
+  usNegocioCorto,
+  usPersonName,
   usAsrKeywords,
   usBusinessType,
   usCallReason,
@@ -127,6 +130,13 @@ export async function dispatchUsCall(db, apiKey, claim, fetchImpl = fetch) {
     ? await db.from('us_leads').select('consent_ref,consent_ref_note').eq('id', lead.id).maybeSingle()
     : { data: null };
   const leadSource = usLeadSource(found?.consent_ref, found?.consent_ref_note);
+  // Owner c9: the SHORT business name ({{negocio_corto}}), the person's first name when the
+  // contact looks like a person, and the PRECOMPUTED first sentence — it goes both into
+  // dynamic_variables (the prompt refers to it) and into the agent's first_message via
+  // conversation_config_override, so the caller hears it with no model latency (<1 s).
+  const negocioCorto = usNegocioCorto(lead.business_name);
+  const contactFirst = usPersonName(lead.contact_name);
+  const firstLine = usFirstLine(greetingFor(lead.timezone), negocioCorto, contactFirst);
   try {
     result = await fetchImpl('https://api.elevenlabs.io/v1/convai/sip-trunk/outbound-call', {
       method: 'POST',
@@ -140,6 +150,9 @@ export async function dispatchUsCall(db, apiKey, claim, fetchImpl = fetch) {
         conversation_initiation_client_data: {
           dynamic_variables: {
             business_name: lead.business_name || 'su negocio',
+            // Owner 2026-12-04 c9: the SHORT name Anna says in the opening ("Lions Construction",
+            // never "Lions Construction Services LLC"); falls back to the full name.
+            negocio_corto: negocioCorto || lead.business_name || 'su negocio',
             contact_name: lead.contact_name || '',
             business_type: usBusinessType(lead.business_type, lead.business_name),
             business_now: businessNow(lead.timezone),
@@ -153,8 +166,15 @@ export async function dispatchUsCall(db, apiKey, claim, fetchImpl = fetch) {
             plw_office: PLW_US_ADDRESS,
             plw_us_call_id: call.id,
             plw_script_version: US_SCRIPT_VERSION,
+            // Owner 2026-12-04 c9: the first sentence, spoken as the agent's first_message below.
+            first_line: firstLine,
           },
-          conversation_config_override: { asr: { keywords: usAsrKeywords(lead.business_name) } },
+          // c9: the precomputed first sentence REPLACES the agent's empty first_message on this
+          // call, so Anna speaks the instant the person picks up (initial silence <1 s).
+          conversation_config_override: {
+            agent: { first_message: firstLine },
+            asr: { keywords: usAsrKeywords(lead.business_name) },
+          },
         },
       }),
     });

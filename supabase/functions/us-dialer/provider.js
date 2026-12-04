@@ -492,6 +492,45 @@ export function greetingFor(timezone, at = new Date()) {
   return 'Buenas noches';
 }
 
+// Owner 2026-12-04 c9: the SHORT business name Anna opens with — legal suffixes (LLC, Inc...),
+// generic tail words (Services/Servicios) and everything after " - ", "|", "&" are dropped, and
+// at most 3 words are kept: "Lions Construction Services LLC" → "Lions Construction".
+const LEGAL_TAIL_WORDS = new Set(['llc', 'inc', 'corp', 'corporation', 'co', 'ltd', 'services', 'service', 'servicios']);
+export function usNegocioCorto(businessName) {
+  const original = String(businessName ?? '').replace(/\s+/g, ' ').trim();
+  if (!original) return '';
+  const head = original.split(/\s+[-&|]\s+/)[0].trim() || original;
+  const words = head.split(' ');
+  while (words.length > 1 && LEGAL_TAIL_WORDS.has(words[words.length - 1].toLowerCase().replace(/[.,]/g, ''))) words.pop();
+  return words.slice(0, 3).join(' ') || original;
+}
+
+// The c7 NOMBRE VÁLIDO rule as code (c9): a contact name is a person only when it has no
+// business words, is not a role (Owner/info/sales...), an email or just digits. Returns the
+// FIRST name, or '' so the opening falls back to the business.
+const NON_PERSON_WORDS = new Set([
+  'servicios', 'servicio', 'services', 'service', 'llantas', 'roofing', 'painting', 'construccion',
+  'construction', 'grupo', 'group', 'company', 'llc', 'inc', 'clinic', 'auto', 'taller', 'shop',
+  'store', 'handyman', 'cleaning', 'plumbing', 'remodeling', 'landscaping', 'repair', 'repairs',
+  'roof', 'paint', 'owner', 'dueño', 'dueno', 'contact', 'info', 'sales', 'office',
+]);
+export function usPersonName(contactName) {
+  const name = String(contactName ?? '').replace(/\s+/g, ' ').trim();
+  if (!name || name.includes('@') || /^[+\d\s().-]+$/.test(name)) return '';
+  const words = name.split(' ');
+  if (words.some((w) => NON_PERSON_WORDS.has(w.toLowerCase().replace(/[.,]/g, '')))) return '';
+  return words[0];
+}
+
+// Anna's first sentence, precomputed per call and spoken as the agent's first_message — the
+// caller hears it at once, with no model latency before it (owner c9, initial silence <1 s).
+export function usFirstLine(greeting, negocioCorto, contactFirstName) {
+  const saludo = String(greeting ?? '').trim() || 'Buenas tardes';
+  return contactFirstName
+    ? `¡Hola, ${saludo}! ¿Hablo con ${contactFirstName}?`
+    : `¡Hola, ${saludo}! ¿Es ${String(negocioCorto ?? '').trim() || 'su negocio'}?`;
+}
+
 // The business's own date and time for Anna's prompt: its US zone, never UTC or the office clock.
 export function businessNow(timezone, at = new Date()) {
   const format = (tz, options) => new Intl.DateTimeFormat('es-US', { timeZone: tz, ...options });
