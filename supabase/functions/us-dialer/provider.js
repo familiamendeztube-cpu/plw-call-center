@@ -257,8 +257,15 @@ const BUILT_IN_TOOLS = ['end_call', 'voicemail_detection', 'language_detection',
 // line nobody picked up. ElevenLabs' field is turn.silence_end_call_timeout, in SECONDS (default
 // -1 = never). It is NOT under `conversation`: a `conversation.silence_end_call_timeout_ms` sent
 // on 12-04 was silently dropped by ElevenLabs, like the c7 top-level client_events.
+// c10-3 (owner, 2026-12-04): 'patient' → 'normal' (ElevenLabs' default, between eager and
+// patient). With 'patient' Anna only acted once a voicemail greeting had ENDED: the greeting
+// starts ~3 s in and says "leave a message" / "buzón de voz" in its first words, yet she hung
+// up 12 s later (voicemails = 55% of answered calls, 38% of credits on 12-03/04). 'normal' ends
+// the turn at the greeting's first sentence pause, so voicemail_detection fires sooner. 'eager'
+// stays out: it made Anna restart the greeting on every "hola/¿aló?/sí" (c6). To roll back,
+// set 'patient' again and bump US_SCRIPT_VERSION.
 export const SILENCE_END_CALL_S = 45;
-const BASIC_TURN = { turn_eagerness: 'patient', speculative_turn: false, silence_end_call_timeout: SILENCE_END_CALL_S };
+const BASIC_TURN = { turn_eagerness: 'normal', speculative_turn: false, silence_end_call_timeout: SILENCE_END_CALL_S };
 const IGNORED_REPLIES = [
   'sí', 'si', 'ajá', 'aja', 'mhm', 'ujum', 'ok', 'okey', 'ya', 'bueno', 'claro', 'listo',
   'perfecto', 'gracias', 'muchas gracias', 'yes', 'yeah', 'sure', 'uh-huh',

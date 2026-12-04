@@ -181,12 +181,13 @@ test('Anna’s reason to call names the lead’s REAL source, never a guessed El
   for (const [ref, note] of [['', ''], [null, null], ['otro.com', 'x']]) assert.equal(usLeadSource(ref, note), '');
 });
 
-test('Anna answers fast: minimal reasoning, patient turn-taking (c6), no speculative replies (c10), all verified', () => {
+test('Anna answers fast: minimal reasoning, normal turn-taking (c10-3), no speculative replies (c10), all verified', () => {
   const config = usAgentConfig('Alejandro', ROUTE);
   assert.equal(config.conversation_config.agent.prompt.reasoning_effort, 'minimal');
-  // Owner 2026-12-04 c6 (point 4): with eager Anna restarted the greeting on every "hola/¿aló?" —
-  // the agents now run 'patient'.
-  assert.equal(config.conversation_config.turn.turn_eagerness, 'patient');
+  // Owner 2026-12-04 c6 (point 4): with eager Anna restarted the greeting on every "hola/¿aló?".
+  // c10-3: 'patient' waited out the whole voicemail greeting; 'normal' sits between the two.
+  assert.equal(config.conversation_config.turn.turn_eagerness, 'normal');
+  assert.equal(usAgentConfig('Alejandro', ROUTE, { basicTurn: true }).conversation_config.turn.turn_eagerness, 'normal');
   // c10 cost pass: speculative starts drafted replies that were thrown away (extra model credits).
   assert.equal(config.conversation_config.turn.speculative_turn, false);
   assert.equal(usAgentConfig('Alejandro', ROUTE, { basicTurn: true }).conversation_config.turn.speculative_turn, false);
