@@ -1,7 +1,15 @@
 // Prospect remarker runner (owner 2026-12-03): re-calls existing prospects with Anna and the
 // same US line, follow-up opening, oldest first, only while the main dialer is paused/stopped,
 // sharing the 10-line budget. Same mechanics as the main runner: claim -> dispatch -> sync.
-import { providerReason, usAsrKeywords, usBusinessType, usCallReason, usEndDetails, usLeadSource } from './provider.js';
+import {
+  providerReason,
+  usAsrKeywords,
+  usBusinessType,
+  usCallReason,
+  usDeclinedOutcome,
+  usEndDetails,
+  usLeadSource,
+} from './provider.js';
 
 const OUTBOUND_TIMEOUT_S = 45;
 const STUCK_GIVE_UP_MS = 3 * 60_000;
@@ -173,7 +181,14 @@ export async function syncRemarkerCalls(db, apiKey, fetchImpl = fetch) {
         if (!update.state) return;
         // Outcome from Anna's c5 data collection, else the line's result.
         const collected = data.analysis?.data_collection_results ?? {};
-        const outcome = String(collected.plw_outcome?.value ?? '') || null;
+        const said = (id) => String(collected[id]?.value ?? '').trim();
+        // 12-04: a soft "interested" whose client ended on a clear "no" and agreed to nothing is a no.
+        const outcome = usDeclinedOutcome(String(collected.plw_outcome?.value ?? '') || null, transcript, {
+          contact_email: said('plw_contact_email'),
+          callback_confirmed: said('plw_callback_confirmed'),
+          text_requested: said('plw_text_requested'),
+          email_requested: said('plw_email_requested'),
+        });
         if (outcome) await checked(db.from('prospect_remarker_calls').update({ outcome }).eq('id', call.id));
         // Owner rule 4: a re-engaged prospect becomes "Interesado" with the captured email.
         if (outcome && INTERESTED_OUTCOMES.has(outcome)) {

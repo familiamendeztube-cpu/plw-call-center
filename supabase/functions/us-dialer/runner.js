@@ -23,6 +23,7 @@ import {
   providerRequest,
   usRefusalKind,
   usRescuedOutcome,
+  usDeclinedOutcome,
 } from './provider.js';
 import { ensureUsReception, RECEPTION_VERSION, RECEPTION_SETTINGS_KEY } from './reception.js';
 import { US_SCRIPT_VERSION, PLW_US_ADDRESS } from './usScript.js';
@@ -283,9 +284,14 @@ export async function syncUsCalls(db, apiKey, fetchImpl = fetch) {
         const details = { ...results.details, ...usEndDetails(data.metadata) };
         // Every finished call gets an outcome: the analysis code, else the line's result or HUNG_UP.
         // Owner c6 (point 10): a warm signal rescues HUNG_UP / NOT_INTERESTED as INTERESTED_FOLLOW_UP.
-        const outcome = usRescuedOutcome(
-          results.outcome ?? (update.state ? usFallbackOutcome(details.call_result, transcript) : null),
-          transcript
+        // 12-04: and a soft "interested" whose client ended on a clear "no" is NOT_INTERESTED.
+        const outcome = usDeclinedOutcome(
+          usRescuedOutcome(
+            results.outcome ?? (update.state ? usFallbackOutcome(details.call_result, transcript) : null),
+            transcript
+          ),
+          transcript,
+          details
         );
         if (outcome || Object.keys(details).length) {
           const { error } = await db

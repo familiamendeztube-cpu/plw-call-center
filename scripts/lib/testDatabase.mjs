@@ -56,16 +56,32 @@ const SUPABASE_PLATFORM = `
   $$;
 `;
 
-export async function createTestDatabase() {
+async function applyMigration(db, file) {
+  const sql = readFileSync(new URL(file, MIGRATIONS), 'utf8');
+  try {
+    await db.exec(sql.replace(UNAVAILABLE_EXTENSIONS, ''));
+  } catch (error) {
+    throw new Error(`${file}: ${error.message}`, { cause: error });
+  }
+}
+
+/**
+ * Every migration, or with `before` only those that sort before that name: a data-fixing
+ * migration can then be tested on rows seeded first, with applyMigrationsFrom.
+ */
+export async function createTestDatabase({ before } = {}) {
   const db = new PGlite({ extensions: { pgcrypto } });
   await db.exec(SUPABASE_PLATFORM);
   for (const file of readdirSync(MIGRATIONS).sort()) {
-    const sql = readFileSync(new URL(file, MIGRATIONS), 'utf8');
-    try {
-      await db.exec(sql.replace(UNAVAILABLE_EXTENSIONS, ''));
-    } catch (error) {
-      throw new Error(`${file}: ${error.message}`, { cause: error });
-    }
+    if (before && file >= before) break;
+    await applyMigration(db, file);
   }
   return db;
+}
+
+/** The migrations from `first` on, in order (the rest of a createTestDatabase({ before })). */
+export async function applyMigrationsFrom(db, first) {
+  for (const file of readdirSync(MIGRATIONS).sort()) {
+    if (file >= first) await applyMigration(db, file);
+  }
 }

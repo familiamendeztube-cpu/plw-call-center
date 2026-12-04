@@ -27,6 +27,7 @@ import { StatusMessage } from '@/components/ui/StatusMessage';
 import { CopyButton } from '@/components/ui/CopyButton';
 import { AiCallPanel } from '@/features/ai-calls/components/AiCallSections';
 import { ProspectAiCalls } from '@/features/ai-calls/components/ProspectAiCalls';
+import { CallBriefCard, type CallBriefActions } from '@/features/leads/components/CallBriefCard';
 import { TourismMilestones } from '@/features/customers/components/TourismMilestones';
 import { HotelDemoLinkCard } from '@/features/customers/components/HotelDemoLinkCard';
 import { HotelClosingCard } from '@/features/customers/components/HotelClosingCard';
@@ -67,11 +68,16 @@ export function CustomerWorkspace({
   const [editing, setEditing] = useState(false);
   // A material link waiting in the WhatsApp reply box; the agent still presses Enviar.
   const [whatsAppDraft, setWhatsAppDraft] = useState('');
+  // The demo-number text Anna promised, waiting in the SMS reply box; the agent still sends it.
+  const [smsDraft, setSmsDraft] = useState('');
   const { changeDialNumber } = useTelephony();
   const { leads } = useAppServices();
   const { prospect, conversation } = entry;
   const dialable = toUsNumber(prospect.phone);
-  const fromCall = prospect.source === 'ai_call';
+  // Inbound calls to the AI ('ai_call') and Anna's US outbound leads ('ai_call_us') open on the
+  // call, not on an empty email thread.
+  const fromAnnaUs = prospect.source === 'ai_call_us';
+  const fromCall = prospect.source === 'ai_call' || fromAnnaUs;
   const fromWhatsApp = prospect.source === 'whatsapp';
   const fromSms = prospect.source === 'sms';
   // US customers text instead of WhatsApp: every customer with a US number has an SMS tab.
@@ -85,6 +91,8 @@ export function CustomerWorkspace({
       ? [SMS_TAB, ...SHARED_TABS]
       : [
           fromCall ? CALL_TAB : EMAIL_TAB,
+          // A call customer who gave an email (Anna asks for it) can be written to as well.
+          ...(fromCall && prospect.email ? [EMAIL_TAB] : []),
           ...(chat ? [WHATSAPP_TAB] : []),
           ...(texts ? [SMS_TAB] : []),
           ...SHARED_TABS,
@@ -93,9 +101,6 @@ export function CustomerWorkspace({
   const requested = parseCustomerTab(searchParams.get(CUSTOMER_TAB_PARAM));
   // A link to a tab this customer does not have (e.g. "correo" for a call) opens the first one.
   const tab = tabs.some((item) => item.id === requested) ? requested : firstTab;
-  const callDetails = fromCall ? (
-    <AiCallPanel prospectId={prospect.id} agentNames={agentNames} className="flex flex-col gap-3" />
-  ) : undefined;
 
   useEffect(() => {
     if (searchParams.get(CUSTOMER_ACTION_PARAM) !== CUSTOMER_ACTION_SCHEDULE) return;
@@ -138,6 +143,7 @@ export function CustomerWorkspace({
   const selectTab = (next: CustomerTab) => {
     // Leaving the chat drops an unsent material link, so it never comes back after sending.
     setWhatsAppDraft('');
+    setSmsDraft('');
     setSearchParams(
       (previous) => {
         const params = new URLSearchParams(previous);
@@ -147,6 +153,36 @@ export function CustomerWorkspace({
       { replace: true }
     );
   };
+
+  // The steps of Anna's lead open the tab that does each one.
+  const briefActions: CallBriefActions = {
+    dial: dialable ? () => changeDialNumber(dialable) : undefined,
+    sms:
+      texts && agentId
+        ? (message) => {
+            selectTab('sms');
+            setSmsDraft(message);
+          }
+        : undefined,
+    demo: () => selectTab('oferta'),
+    email: tabs.some((item) => item.id === 'correo') ? () => selectTab('correo') : undefined,
+  };
+  const callDetails = fromCall ? (
+    <div className="flex flex-col gap-3">
+      <CallBriefCard
+        prospect={prospect}
+        agentName={agentId ? (agentNames[agentId] ?? '') : ''}
+        actions={briefActions}
+      />
+      <AiCallPanel
+        prospectId={prospect.id}
+        agentNames={agentNames}
+        className="flex flex-col gap-3"
+      />
+      {/* Anna's outbound call itself: recording and the full conversation. */}
+      {fromAnnaUs ? <ProspectAiCalls prospectId={prospect.id} /> : null}
+    </div>
+  ) : undefined;
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-white">
@@ -161,7 +197,9 @@ export function CustomerWorkspace({
                 Marcar en el teléfono
               </Button>
             ) : callerOrigin(prospect.phone) === 'cr' ? (
-              <span className="px-2 text-xs text-neutral-500">Número de Costa Rica: las llamadas salientes son solo a EE. UU. Use WhatsApp.</span>
+              <span className="px-2 text-xs text-neutral-500">
+                Número de Costa Rica: las llamadas salientes son solo a EE. UU. Use WhatsApp.
+              </span>
             ) : null}
             {agentId ? (
               <Button variant="ghost" size="sm" onClick={() => setScheduling('')}>
@@ -295,6 +333,23 @@ export function CustomerWorkspace({
               key={conversation.id}
               conversationId={conversation.id}
               prospect={prospect}
+              agentId={agentId}
+              agentNames={agentNames}
+              onProspectChange={onProspectChange}
+              initialText={smsDraft}
+            />
+          ) : (
+            <div className="p-6">
+              <StatusMessage tone="error" title="No se encontró la conversación de este cliente." />
+            </div>
+          )
+        ) : null}
+        {/* The email thread of a call customer, next to the call. */}
+        {tab === 'correo' && tab !== firstTab ? (
+          conversation ? (
+            <ConversationPane
+              key={conversation.id}
+              conversationId={conversation.id}
               agentId={agentId}
               agentNames={agentNames}
               onProspectChange={onProspectChange}

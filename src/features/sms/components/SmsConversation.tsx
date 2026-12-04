@@ -9,7 +9,8 @@ import type { AgentId } from '@/features/auth/models/agent';
 import type { Prospect } from '@/features/leads/models/prospect';
 
 const REPLY_LABEL = 'Respuesta por SMS';
-const NOTICE = 'rounded-lg border border-plw-gold/60 bg-plw-gold-soft/15 px-4 py-3 text-sm text-plw-ink';
+const NOTICE =
+  'rounded-lg border border-plw-gold/60 bg-plw-gold-soft/15 px-4 py-3 text-sm text-plw-ink';
 
 interface SmsConversationProps {
   /** The customer's PLW conversation: header, sales stage and private notes. */
@@ -20,6 +21,8 @@ interface SmsConversationProps {
   agentNames: Record<string, string>;
   /** Called after the stage or details are saved in the header. */
   onProspectChange?: (prospect: Prospect) => void;
+  /** A text waiting in the reply box (e.g. the demo number Anna promised); the agent still sends it. */
+  initialText?: string;
 }
 
 /**
@@ -32,6 +35,7 @@ export function SmsConversation({
   agentId,
   agentNames,
   onProspectChange,
+  initialText = '',
 }: SmsConversationProps) {
   const { state, reload, send, agreeOnCall, markRead } = useSmsThread(prospect.id);
   const shown = state.status === 'ready';
@@ -65,8 +69,8 @@ export function SmsConversation({
     const thread = state.data;
     const notice = thread.stopped ? (
       <p role="status" className={NOTICE}>
-        El cliente pidió no recibir más mensajes (STOP). Podrá escribirle de nuevo solo si el cliente
-        vuelve a escribir.
+        El cliente pidió no recibir más mensajes (STOP). Podrá escribirle de nuevo solo si el
+        cliente vuelve a escribir.
       </p>
     ) : !thread.allowed ? (
       <AskConsent onAgreed={agentId ? agreeOnCall : undefined} />
@@ -76,7 +80,9 @@ export function SmsConversation({
       messages: thread.messages,
       replyLabel: REPLY_LABEL,
       notice,
-      reply: notice ? null : <SmsComposer prospectId={prospect.id} onSend={send} />,
+      reply: notice ? null : (
+        <SmsComposer prospectId={prospect.id} onSend={send} initialText={initialText} />
+      ),
     };
   }
 
@@ -115,8 +121,8 @@ function AskConsent({ onAgreed }: { onAgreed?: () => Promise<void> }) {
     <div role="status" className={`${NOTICE} flex flex-col gap-3`}>
       <p>
         Para escribirle por SMS, el cliente tiene que aceptarlo en una llamada. Pregúntele: «¿Le
-        puedo mandar la información por mensaje de texto a este número?». Si el cliente le escribe al{' '}
-        {PLW_US_SMS_NUMBER}, también podrá responderle.
+        puedo mandar la información por mensaje de texto a este número?». Si el cliente le escribe
+        al {PLW_US_SMS_NUMBER}, también podrá responderle.
       </p>
       {onAgreed ? (
         <div className="flex flex-wrap items-center gap-3">
@@ -138,11 +144,13 @@ function AskConsent({ onAgreed }: { onAgreed?: () => Promise<void> }) {
 function SmsComposer({
   prospectId,
   onSend,
+  initialText,
 }: {
   prospectId: string;
   onSend: (body: string) => Promise<void>;
+  initialText: string;
 }) {
-  const [text, setText] = useState('');
+  const [text, setText] = useState(initialText);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -192,7 +200,12 @@ function SmsComposer({
           placeholder="Escriba un SMS"
           className="max-h-40 min-h-10 flex-1 resize-none overflow-y-auto rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm leading-relaxed text-plw-ink placeholder:text-neutral-400 focus:border-plw-gold focus:outline-none focus:ring-2 focus:ring-plw-gold/30"
         />
-        <Button type="submit" className="shrink-0" disabled={!ready || sending} aria-label="Enviar por SMS">
+        <Button
+          type="submit"
+          className="shrink-0"
+          disabled={!ready || sending}
+          aria-label="Enviar por SMS"
+        >
           <SendHorizontal size={16} aria-hidden="true" />
           {sending ? 'Enviando...' : 'Enviar'}
         </Button>

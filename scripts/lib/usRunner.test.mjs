@@ -8,7 +8,7 @@ import {
   syncUsCalls,
   telnyxLineBudget,
 } from '../../supabase/functions/us-dialer/runner.js';
-import { businessNow, greetingFor, usAgentConfig, usAsrKeywords, usBusinessType, usCallReason, usCallResults, usEndDetails, usEndedReason, usFallbackOutcome, usRescuedOutcome, usConfigFailures, usLeadSource, normalizeUsPhone, looksLikeUsWithCountryCode, findPhoneNumberId, usFirstLine, usNegocioCorto, usPersonName, usRefusalKind, US_OUTCOMES } from '../../supabase/functions/us-dialer/provider.js';
+import { businessNow, greetingFor, usAgentConfig, usAsrKeywords, usBusinessType, usCallReason, usCallResults, usEndDetails, usEndedReason, usFallbackOutcome, usRescuedOutcome, usDeclinedOutcome, usTurnKind, usConfigFailures, usLeadSource, normalizeUsPhone, looksLikeUsWithCountryCode, findPhoneNumberId, usFirstLine, usNegocioCorto, usPersonName, usRefusalKind, US_OUTCOMES } from '../../supabase/functions/us-dialer/provider.js';
 import {
   US_SCRIPT_VERSION,
   US_FIRST_MESSAGE,
@@ -863,4 +863,67 @@ test('c6 outcomes: SCREENED exists, maps to voicemail, and warm signals rescue t
   };
   assert.equal(await run('HUNG_UP', [{ role: 'user', message: 'Me interesa, llámeme' }]), 'INTERESTED_FOLLOW_UP');
   assert.equal(await run('HUNG_UP', [{ role: 'user', message: 'no, gracias' }]), 'HUNG_UP');
+});
+
+// 2026-12-04: clients who said "no, gracias" were landing in Interesados.
+test('a polite no is a no: it is never rescued and it undoes a soft interested', async () => {
+  const user = (message) => ({ role: 'user', message });
+  // Polite declines, however they are punctuated or accented.
+  for (const line of [
+    'No, está bien, gracias.',
+    'No. Muchas gracias',
+    'no estamos interesados',
+    'Ahorita no, gracias',
+    'No lo necesito',
+    'No ocupamos eso',
+    'Por el momento no',
+    'Quíteme de su lista',
+    'No thank you',
+  ]) {
+    assert.equal(usTurnKind(line), 'decline', line);
+    assert.equal(usRescuedOutcome('HUNG_UP', [user('Está bien'), user(line)]), 'HUNG_UP', line);
+  }
+  assert.equal(usTurnKind('Sí, me interesa'), 'warm');
+  assert.equal(usTurnKind('¿Y cuánto cobran?'), 'warm');
+  assert.equal(usTurnKind('Está bien'), 'weak');
+  // A bare "claro" is how people say "go on": it is no longer a sign of interest.
+  assert.equal(usTurnKind('Claro'), null);
+  assert.equal(usRescuedOutcome('HUNG_UP', [user('Claro.')]), 'HUNG_UP');
+
+  // A soft interested that ENDS on a no, with nothing agreed, becomes NOT_INTERESTED.
+  const endsOnNo = [user('¿Cuánto cuesta?'), user('Ah no, no gracias')];
+  assert.equal(usDeclinedOutcome('INTERESTED_FOLLOW_UP', endsOnNo, {}), 'NOT_INTERESTED');
+  // A no followed by real interest keeps the interest.
+  const warmsUp = [user('No gracias'), user('Bueno, ¿y cuánto cuesta?')];
+  assert.equal(usDeclinedOutcome('INTERESTED_FOLLOW_UP', warmsUp, {}), 'INTERESTED_FOLLOW_UP');
+  // A "maybe" after the no does not undo it ("está bien, bye").
+  assert.equal(
+    usDeclinedOutcome('INTERESTED_FOLLOW_UP', [user('No me interesa'), user('Está bien, bye')], {}),
+    'NOT_INTERESTED'
+  );
+  // Anything concrete agreed keeps the lead: email, a day and time, the demo text, email info.
+  for (const details of [
+    { contact_email: 'dueno@negocio.com' },
+    { callback_confirmed: 'true' },
+    { text_requested: 'true' },
+    { email_requested: 'true' },
+  ])
+    assert.equal(usDeclinedOutcome('INTERESTED_FOLLOW_UP', endsOnNo, details), 'INTERESTED_FOLLOW_UP');
+  // Only the soft outcome is second-guessed.
+  assert.equal(usDeclinedOutcome('CALLBACK_REQUESTED', endsOnNo, {}), 'CALLBACK_REQUESTED');
+  assert.equal(usDeclinedOutcome(null, endsOnNo, {}), null);
+
+  // The sync saves the corrected outcome, so no prospect is created for it.
+  const db = fakeDb({
+    us_calls: [{ id: 'call-1', lead_id: 'lead-1', conversation_id: 'conv_1', provider_agent_id: 'us_agent', phone: '+13055551234', is_test: false, error: '', created_at: '2026-11-26T21:00:00Z' }],
+    us_dialer_runtime: RUNTIME,
+  });
+  await syncUsCalls(db, 'key', async () => agentJson({
+    agent_id: 'us_agent',
+    status: 'done',
+    conversation_initiation_client_data: { dynamic_variables: { plw_us_call_id: 'call-1' } },
+    transcript: [{ role: 'user', message: 'Suena bien' }, { role: 'user', message: 'No, está bien, gracias' }],
+    analysis: { data_collection_results: { plw_outcome: { value: 'INTERESTED_FOLLOW_UP' } } },
+  }));
+  assert.equal(db.updates.find((u) => u.table === 'us_calls' && u.values.outcome)?.values.outcome, 'NOT_INTERESTED');
 });

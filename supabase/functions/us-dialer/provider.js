@@ -352,16 +352,37 @@ export const US_OUTCOMES = [
   'IVR_NO_HUMAN', 'TECHNICAL_FAILURE', 'HUNG_UP',
 ];
 
-/** Signals of real interest (owner, 2026-12-04 c6): a warm call is rescued as interested. */
-const WARM_SIGNALS = [
-  'está bien', 'esta bien', 'suena bien', 'claro', 'me interesa', 'me parece bien',
-  'en la mañana', 'en la tarde', 'a qué hora', 'cuánto cuesta', 'cuanto cuesta',
-  'cuánto es', 'cuanto es', 'el precio', 'doscientos', 'doscientas',
-];
+// What one client line says, matched on its plain words (lowercase, no accents, no punctuation),
+// so "No, gracias." and "no gracias" read the same. Kept identical to public.us_turn_kind (SQL).
 // A clear decline is never interest, even if a warm word slipped in (owner 2026-12-04 c7-fix:
-// Servicio de Fumigacion said "no me interesa" three times and was still booked as interested).
-const DECLINE_SIGNALS = ['no me interesa', 'no gracias', 'no, gracias', "i'm not interested", 'not interested'];
-export const US_DECLINE_SIGNALS = DECLINE_SIGNALS;
+// Servicio de Fumigacion said "no me interesa" three times and was still booked as interested;
+// 12-04: "No, está bien, gracias" and "no, muchas gracias" were still landing in Interesados).
+const DECLINE =
+  / (no (me|nos) interesa|no (estoy|estamos) interesad[oa]s?|no gracias|no muchas gracias|no esta bien|no por ahora|por ahora no|por el momento no|ahorita no|no (lo |la )?(necesito|necesitamos|ocupo|ocupamos)|no (me|nos) hace falta|no (me|nos) llamen?|no (vuelva|vuelvan) a llamar|quite(me|nos)? de (su|la) lista|not interested|no thank you|no thanks) /;
+// Clear interest (owner, 2026-12-04 c6). A bare "claro" is not here: it is how people say "go on".
+const WARM =
+  / (me interesa|nos interesa|suena bien|me parece bien|cuanto cuesta|cuanto es|cuanto cobran?|el precio|a que hora|claro que si|si claro|mandeme|mandemelo|mandemela) /;
+// A maybe: enough to rescue a call with no "no" in it (owner c6), never enough to undo a "no".
+const WEAK = / (esta bien|en la manana|en la tarde|doscientos|doscientas) /;
+const plainWords = (text) =>
+  ` ${String(text ?? '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()} `;
+
+/** 'decline', 'warm' (clear interest), 'weak' (a maybe) or null for one client line. */
+export function usTurnKind(message) {
+  const said = plainWords(message);
+  if (DECLINE.test(said)) return 'decline';
+  if (WARM.test(said)) return 'warm';
+  return WEAK.test(said) ? 'weak' : null;
+}
+const clientKinds = (transcript) =>
+  (Array.isArray(transcript) ? transcript : [])
+    .filter((turn) => turn?.role === 'user')
+    .map((turn) => usTurnKind(turn.message));
 const spoke = (turn) => turn?.role === 'user' && String(turn.message ?? '').replace(/[\s.…]/g, '') !== '';
 
 /**
@@ -384,14 +405,32 @@ export function usFallbackOutcome(callResult, transcript) {
  */
 export function usRescuedOutcome(outcome, transcript) {
   if (outcome !== 'HUNG_UP' && outcome !== 'NOT_INTERESTED') return outcome;
-  const said = (Array.isArray(transcript) ? transcript : [])
-    .filter((turn) => turn?.role === 'user')
-    .map((turn) => String(turn.message ?? '').toLowerCase());
+  const kinds = clientKinds(transcript);
   // A clear decline ("no me interesa", even once) blocks the rescue: no warm word undoes a no.
-  if (said.some((line) => DECLINE_SIGNALS.some((signal) => line.includes(signal)))) return outcome;
-  return said.some((line) => WARM_SIGNALS.some((signal) => line.includes(signal)))
+  if (kinds.includes('decline')) return outcome;
+  return kinds.some((kind) => kind === 'warm' || kind === 'weak')
     ? 'INTERESTED_FOLLOW_UP'
     : outcome;
+}
+
+/** The client agreed to something concrete: an email, a callback day and time, the demo text. */
+export function usAgreedToSomething(details) {
+  if (String(details?.contact_email ?? '').trim() !== '') return true;
+  return ['callback_confirmed', 'text_requested', 'email_requested'].some(
+    (key) => String(details?.[key] ?? '') === 'true'
+  );
+}
+
+/**
+ * 2026-12-04: a soft INTERESTED_FOLLOW_UP whose client's last clear word was a "no" (and who agreed
+ * to nothing concrete) is NOT_INTERESTED: it must land in Perdido, not in Interesados. A "no"
+ * followed later by real interest ("no gracias… ¿y cuánto cuesta?") keeps the interest. Same rule
+ * as public.us_client_said_no (SQL).
+ */
+export function usDeclinedOutcome(outcome, transcript, details) {
+  if (outcome !== 'INTERESTED_FOLLOW_UP' || usAgreedToSomething(details)) return outcome;
+  const decisive = clientKinds(transcript).filter((kind) => kind === 'decline' || kind === 'warm');
+  return decisive[decisive.length - 1] === 'decline' ? 'NOT_INTERESTED' : outcome;
 }
 
 /** How the provider says the call ended, kept in us_calls.details (values are undocumented). */

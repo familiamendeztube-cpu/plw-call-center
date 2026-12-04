@@ -139,6 +139,9 @@ const BROWSER_CALLABLE_FUNCTIONS = [
   // Every AI call of one prospect (owner + assigned agent), SECURITY DEFINER:
   // scripts/lib/prospectAiCalls.test.mjs.
   'prospect_ai_calls',
+  // What happened on Anna's call, owner (or admin for one prospect) only, SECURITY DEFINER:
+  // scripts/lib/prospectCallBriefs.test.mjs.
+  'prospect_call_briefs',
   'pending_tourism_emails',
   'verify_tourism_email',
   'public_agent_directory',
