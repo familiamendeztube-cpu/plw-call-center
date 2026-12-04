@@ -43,7 +43,7 @@
     },
     "elevenlabs-webhook": {
       "hasChanged": false,
-      "hash": "c5c5453fbf4088aee65eaedced51effba2332164988328bde48feaca4fa7f00f"
+      "hash": "b46c6afa152de497934f9c3481c2656590d9b7f3724f945acba6e85bc3eef648"
     },
     "google-workspace": {
       "hasChanged": false,
@@ -91,7 +91,7 @@
     },
     "us-dialer": {
       "hasChanged": false,
-      "hash": "f16a79fb673f42efc625c6499f7ba3e1df3f456c40d50c1d42f8d7a8d939574e"
+      "hash": "8c5e0fb133ed58e12877b14794fd4d3a5251ebc3c268b85e212faf21f1595a79"
     },
     "us-sms": {
       "hasChanged": false,
@@ -100,6 +100,10 @@
     "whatsapp": {
       "hasChanged": false,
       "hash": "07be34126010cc7f64eb0eeb150cd3636a8c48f16471493f9a8d83b943302c6b"
+    },
+    "telnyx-inbound-switch": {
+      "hasChanged": false,
+      "hash": "e2eb5f26d7d5393861927a8fb40d09a52ef2a0a080609979aafb202a297a2f31"
     }
   }
 }

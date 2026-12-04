@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   callFromEvent,
+  isInterestedOutcome,
   readLimited,
   verifySignature,
 } from '../supabase/functions/elevenlabs-webhook/rules.js';
@@ -47,6 +48,9 @@ test('maps a post-call event to the stored fields', () => {
       preferred_contact: 'whatsapp',
       preferred_time: 'mañana 10 am',
       consent: true,
+      contact_email: null,
+      call_outcome: null,
+      transcript: 'Anna: Hola, gracias por llamar a PLW.\nCliente: Quiero que me llamen mañana.',
       summary: 'Prueba de PLW: la clienta pide que la llamen mañana.',
       call_started_at: '2026-11-04T00:00:00.000Z',
       call_duration_seconds: 58,
@@ -151,6 +155,31 @@ test('reads the contact method in Spanish or English, and nothing else', () => {
   assert.equal(contact('Por WhatsApp'), 'whatsapp');
   assert.equal(contact('correo'), null);
   assert.equal(contact(null), null);
+});
+
+test('reads the email, the outcome and the transcript; interest moves the pipeline', async () => {
+  const event = postCallEvent();
+  event.data.transcript = [
+    { role: 'agent', message: '¡Hola! Le habla Anna de PLW.' },
+    { role: 'user', message: 'Sí, me interesa.' },
+  ];
+  event.data.analysis = {
+    transcript_summary: 'Resumen',
+    data_collection_results: {
+      contact_email: { value: 'Pedro@Tienda.Com ' },
+      call_outcome: { value: 'INTERESTED_FOLLOW_UP' },
+    },
+  };
+  const result = callFromEvent(event);
+  assert.equal(result.call.contact_email, 'Pedro@Tienda.Com');
+  assert.equal(result.call.call_outcome, 'INTERESTED_FOLLOW_UP');
+  assert.equal(result.call.transcript, 'Anna: ¡Hola! Le habla Anna de PLW.\nCliente: Sí, me interesa.');
+  for (const code of ['APPOINTMENT_CONFIRMED', 'CALLBACK_REQUESTED', 'DEMO_SCHEDULED']) {
+    assert.equal(isInterestedOutcome(code), true, code);
+  }
+  for (const code of ['NOT_INTERESTED', 'DO_NOT_CALL', 'CURRENT_CLIENT', 'JOB_SEEKER', 'HUNG_UP', null]) {
+    assert.equal(isInterestedOutcome(code), false, String(code));
+  }
 });
 
 test('prefers the Spanish call_summary field over the English transcript summary', () => {

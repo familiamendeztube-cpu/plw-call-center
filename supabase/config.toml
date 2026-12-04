@@ -92,3 +92,7 @@ verify_jwt = false
 [functions.elevenlabs-assign-us]
 # ONE-OFF: assigns the US number on the NEW ElevenLabs account to Anna's US agent.
 verify_jwt = false
+
+[functions.telnyx-inbound-switch]
+# ONE-OFF: points PLW-USA-ElevenLabs' inbound FQDN at ElevenLabs (or back). Runner key only.
+verify_jwt = false

@@ -183,6 +183,11 @@ const BROWSER_CALLABLE_FUNCTIONS = [
   'us_normalize_phone',
   'us_mark_dnc',
   'classify_us_phone',
+  // Remarcador panel RPCs (SECURITY DEFINER, admin-checked inside): scripts/lib/usDialer.test.mjs.
+  'remarker_control',
+  'remarker_snapshot',
+  'reserve_remarker_test',
+  'tune_remarker',
 ];
 
 const OWNER_ACTIONS = [

@@ -67,6 +67,20 @@ function phone(value) {
   return /^\+?[0-9]{3,20}$/.test(clean) ? clean : null;
 }
 
+// Post-call transcripts arrive as [{role, message}]; stored flat for the agent to read.
+function transcripts(entries) {
+  if (!Array.isArray(entries)) return null;
+  const lines = entries
+    .map((entry) =>
+      typeof entry?.role === 'string' && typeof entry?.message === 'string'
+        ? `${entry.role === 'agent' ? 'Anna' : 'Cliente'}: ${entry.message}`
+        : null
+    )
+    .filter(Boolean);
+  const joined = lines.join('\n');
+  return joined ? joined.slice(0, 40000) : null;
+}
+
 function isoFromUnix(seconds) {
   return Number.isInteger(seconds) && seconds > 0 ? new Date(seconds * 1000).toISOString() : null;
 }
@@ -80,8 +94,20 @@ export const FIELD_IDS = [
   'callback_time',
   'callback_phone',
   'callback_consent',
+  'contact_email',
+  'call_outcome',
   'call_summary',
 ];
+
+// Outcomes that mean real interest: the prospect's stage moves to Interesado.
+const INTERESTED_OUTCOMES = new Set([
+  'APPOINTMENT_CONFIRMED',
+  'INTERESTED_FOLLOW_UP',
+  'EMAIL_INFO_REQUESTED',
+  'CALLBACK_REQUESTED',
+  'DEMO_SCHEDULED',
+]);
+export const isInterestedOutcome = (outcome) => INTERESTED_OUTCOMES.has(outcome);
 
 /**
  * The schema allows entries keyed by identifier, keyed by an internal ID with the
@@ -160,6 +186,9 @@ export function callFromEvent(event, extraAgentIds = []) {
       preferred_contact: contactMethod(value('preferred_contact')),
       preferred_time: text(value('callback_time'), 200),
       consent: bool(value('callback_consent')),
+      contact_email: text(value('contact_email'), 200),
+      call_outcome: text(value('call_outcome'), 40),
+      transcript: transcripts(data.transcript),
       // ElevenLabs writes transcript_summary in English; the call_summary field is asked for in Spanish.
       summary: text(value('call_summary'), 4000) ?? text(data.analysis?.transcript_summary, 4000),
       call_started_at: startedAt,

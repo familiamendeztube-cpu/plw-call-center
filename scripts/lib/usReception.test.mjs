@@ -44,24 +44,25 @@ test('the US receptionist collects exactly what PLW reads, with Anna\'s US voice
   // The Costa Rica webhook id lives on the old account; the US account uses its default webhook.
   assert.equal(config.platform_settings.workspace_overrides, undefined);
   assert.equal(agent.prompt.timezone, 'America/Los_Angeles');
-  // Owner's entry line (2026-11-27): why they call comes first, no language announcement.
-  assert.equal(agent.first_message, 'Gracias por llamar a Professional Latino Workers. Soy Anna. ¿En qué le puedo ayudar?');
-  assert.match(agent.prompt.prompt, /ningún agente pudo atender/);
-  // Inbound priority: the reason for the call before any data collection; no live transfers.
-  assert.match(agent.prompt.prompt, /Su prioridad es POR QUÉ llama/);
+  // Owner's callback line (2026-12-04): she opens as if returning their call.
+  assert.equal(agent.first_message, '¡Hola! ¿Cómo está? Le habla Anna de Professional Latino Workers. ¿Recibió una llamada de nosotros?');
+  // Owner rules 2026-12-04: callback AND sales, c5 offer, message for clients/job seekers.
+  const rp = receptionPrompt();
+  assert.match(agent.prompt.prompt, /¿Recibió una llamada de nosotros\?/);
+  assert.match(agent.prompt.prompt, /notamos que su negocio no tiene uno de estos servicios/);
+  assert.match(agent.prompt.prompt, /DOS comerciales semanales/);
+  assert.match(agent.prompt.prompt, /completamente gratis, trabaje con nosotros o no/);
+  assert.match(agent.prompt.prompt, /SI ES CLIENTE ACTUAL de PLW, busca empleo/);
   assert.match(agent.prompt.prompt, /Nunca transfieras la llamada/);
   assert.doesNotMatch(agent.prompt.prompt, /Costa Rica/);
+  assert.doesNotMatch(agent.prompt.prompt, /ningún agente pudo atender/);
   assert.deepEqual(Object.keys(agent.prompt.built_in_tools).sort(), ['end_call', 'language_detection']);
-  // Owner rules 2026-11-27b: proactive sale on interest, no WhatsApp, exact AI closing,
-  // real date/time confirmations, Mandarin as a sample phrase only.
-  const rp = receptionPrompt();
-  assert.match(rp, /venda de forma proactiva/);
-  assert.ok(!/WhatsApp/i.test(rp), 'no WhatsApp in the US reception flow');
   assert.match(rp, /¿qué le pareció cómo hablo\? ¿Le sueno bien\?/);
   assert.match(rp, /¿Sabía que soy una inteligencia artificial\?/);
   assert.match(rp, /hasta 45 días/);
-  assert.match(rp, /nunca con un "hoy o mañana" suelto/);
-  assert.match(rp, /No prometas "todos los idiomas" ni soporte completo en mandarín/);
+  assert.match(rp, /NUNCA invente otro precio/);
+  assert.match(rp, /Le decía: /);
+  assert.match(rp, /Do you speak Spanish\?/);
   assert.equal(RECEPTION_FIELDS.preferred_contact.description.includes('whatsapp'), false);
 });
 
