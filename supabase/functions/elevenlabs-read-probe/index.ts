@@ -75,7 +75,23 @@ Deno.serve(async (req) => {
     out.agent_conversation_keys = Object.keys(c);
     out.agent_keys = Object.keys(agentRead.data.agent ?? {});
     out.agent_turn = c.turn ?? null;
-    out.agent_client_events = c.agent?.client_events ?? c.client_events ?? null;
+    // ElevenLabs only reads client_events under `conversation`; a top-level list is dropped.
+    out.anna_conversation_client_events = c.conversation?.client_events ?? null;
+  }
+  // Same read-back for PLW USA — Recepción (id in settings key us_reception_agent).
+  const { data: reception } = await db
+    .from('settings')
+    .select('value')
+    .eq('key', 'us_reception_agent')
+    .maybeSingle();
+  const receptionId = String(reception?.value?.agent_id ?? '');
+  out.reception_agent_id = receptionId;
+  if (receptionId) {
+    const receptionRead = await get(`/convai/agents/${encodeURIComponent(receptionId)}`);
+    out.reception_read_status = receptionRead.status;
+    out.reception_conversation_client_events =
+      receptionRead.data?.conversation_config?.conversation?.client_events ?? null;
+    out.reception_turn = receptionRead.data?.conversation_config?.turn ?? null;
   }
   const test = await fetch('https://api.elevenlabs.io/v1/convai/sip-trunk/outbound-call', {
     method: 'POST',

@@ -333,6 +333,7 @@ const OUTCOME_FIELD = {
       'SCREENED, IVR_NO_HUMAN, TECHNICAL_FAILURE. Use CALLBACK_REQUESTED only when a PLW callback ' +
       'on a confirmed future day (up to 45 days out) was explicitly agreed by the person. Use DEMO_SCHEDULED only when the person confirmed ' +
       'both day and time for the demo. Use DO_NOT_CALL whenever the person asked not to be called again. ' +
+      "A person who clearly declines — for example says 'no me interesa' more than once — and gives no email, no callback time and no yes is NOT_INTERESTED, never INTERESTED_FOLLOW_UP. " +
       'Use NOT_SPANISH_SPEAKER when the person answered in English and said they do NOT speak Spanish (Anna says goodbye and hangs up). ' +
       'IVR_NO_HUMAN only when the call stayed inside a phone menu with no human. A recording is never NOT_INTERESTED. ' +
       'HUNG_UP when a person answered but the call ended before any of the other results (they hung up or the line dropped).',
@@ -352,6 +353,10 @@ const WARM_SIGNALS = [
   'en la mañana', 'en la tarde', 'a qué hora', 'cuánto cuesta', 'cuanto cuesta',
   'cuánto es', 'cuanto es', 'el precio', 'doscientos', 'doscientas',
 ];
+// A clear decline is never interest, even if a warm word slipped in (owner 2026-12-04 c7-fix:
+// Servicio de Fumigacion said "no me interesa" three times and was still booked as interested).
+const DECLINE_SIGNALS = ['no me interesa', 'no gracias', 'no, gracias', "i'm not interested", 'not interested'];
+export const US_DECLINE_SIGNALS = DECLINE_SIGNALS;
 const spoke = (turn) => turn?.role === 'user' && String(turn.message ?? '').replace(/[\s.…]/g, '') !== '';
 
 /**
@@ -377,6 +382,8 @@ export function usRescuedOutcome(outcome, transcript) {
   const said = (Array.isArray(transcript) ? transcript : [])
     .filter((turn) => turn?.role === 'user')
     .map((turn) => String(turn.message ?? '').toLowerCase());
+  // A clear decline ("no me interesa", even once) blocks the rescue: no warm word undoes a no.
+  if (said.some((line) => DECLINE_SIGNALS.some((signal) => line.includes(signal)))) return outcome;
   return said.some((line) => WARM_SIGNALS.some((signal) => line.includes(signal)))
     ? 'INTERESTED_FOLLOW_UP'
     : outcome;
@@ -433,10 +440,10 @@ export function usAgentConfig(staffName, route, { basicTurn = false } = {}) {
       tts: { voice_id: US_VOICE_ES, model_id: US_VOICE_MODEL, expressive_mode: false },
       vad: { background_voice_detection: true },
       turn: basicTurn ? BASIC_TURN : INTERRUPTION_OFF_TURN,
-      // Owner 2026-12-02: 6-minute cap; ElevenLabs ends the call itself at the limit.
-      conversation: { max_duration_seconds: 360 },
-      // c7: no 'interruption' event — the person cannot cut Anna off mid-sentence.
-      client_events: CLIENT_EVENTS_WITHOUT_INTERRUPTION,
+      // Owner 2026-12-02: 6-minute cap; ElevenLabs ends the call itself at the limit. c7-fix:
+      // client events are only read under `conversation` (a top-level list is silently dropped —
+      // Anna was still cut off on 13 of 92 lines on the night of 12-04).
+      conversation: { max_duration_seconds: 360, client_events: CLIENT_EVENTS_WITHOUT_INTERRUPTION },
     },
     platform_settings: {
       data_collection: {
@@ -544,11 +551,11 @@ export function usConfigFailures(config, route) {
   if (config.conversation_config?.conversation?.max_duration_seconds !== 360) failures.push('max_duration');
   const turn = config.conversation_config?.turn;
   if (turn?.speculative_turn !== true) failures.push('turn_speed');
-  // c7: interruptions disabled — no 'interruption' client event, and what the person says while
-  // Anna speaks is still transcribed for the next turn.
-  if (Array.isArray(config.conversation_config?.client_events)) {
-    if (config.conversation_config.client_events.includes('interruption')) failures.push('interruptions_off');
-  }
+  // c7: interruptions disabled — no 'interruption' event in conversation.client_events (the only
+  // place ElevenLabs reads them), and what the person says while Anna speaks is still transcribed
+  // for the next turn.
+  const events = config.conversation_config?.conversation?.client_events;
+  if (!Array.isArray(events) || events.includes('interruption')) failures.push('interruptions_off');
   if (turn?.transcribe_on_disabled_interruptions !== true) failures.push('interruptions_off');
   if (!text(p?.prompt).startsWith(text(usPrompt()))) failures.push('prompt_base');
   if (!text(p?.prompt).includes(US_SCRIPT_VERSION)) failures.push('script_version');

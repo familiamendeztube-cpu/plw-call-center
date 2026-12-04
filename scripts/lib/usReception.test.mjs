@@ -41,8 +41,8 @@ test('the US receptionist collects exactly what PLW reads, with Anna\'s US voice
   assert.equal(agent.prompt.reasoning_effort, 'minimal');
   assert.equal(agent.prompt.temperature, 0.3, 'speech tuning still comes from Costa Rica');
   assert.deepEqual(config.conversation_config.turn, { turn_timeout: 7, transcribe_on_disabled_interruptions: true });
-  // c7: interruptions disabled, same as Anna (owner 2026-12-04 point 3).
-  assert.ok(!config.conversation_config.client_events.includes('interruption'));
+  // c7-fix: interruptions disabled under conversation.client_events, same as Anna.
+  assert.ok(!config.conversation_config.conversation.client_events.includes('interruption'));
   // The Costa Rica webhook id lives on the old account; the US account uses its default webhook.
   assert.equal(config.platform_settings.workspace_overrides, undefined);
   assert.equal(agent.prompt.timezone, 'America/Los_Angeles');
@@ -71,6 +71,7 @@ test('the US receptionist collects exactly what PLW reads, with Anna\'s US voice
   assert.match(rp, /¿Sabía que soy una inteligencia artificial\?/);
   assert.match(rp, /hasta 45 días/);
   assert.match(rp, /NUNCA invente otro precio/);
+  assert.match(RECEPTION_FIELDS.call_outcome.description, /NOT_INTERESTED, never INTERESTED_FOLLOW_UP/, 'a clear decline is never interested (c7-fix)');
   assert.match(rp, /Le decía: /);
   assert.match(rp, /Do you speak Spanish\?/);
   assert.equal(RECEPTION_FIELDS.preferred_contact.description.includes('whatsapp'), false);

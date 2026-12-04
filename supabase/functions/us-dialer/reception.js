@@ -50,7 +50,8 @@ export const RECEPTION_FIELDS = {
       + 'TECHNICAL_FAILURE, HUNG_UP. Use CURRENT_CLIENT for a current PLW client and JOB_SEEKER for someone '
       + 'looking for a job — both take a message and a callback time. Use CALLBACK_REQUESTED only when a PLW '
       + 'callback on a confirmed future day (up to 45 days out) was explicitly agreed. DO_NOT_CALL whenever the '
-      + 'person asked not to be called again. HUNG_UP when a person answered but the call ended before any other result.',
+      + "person asked not to be called again. A person who clearly declines — for example says 'no me interesa' more than once — and gives no email, no callback time and no yes is NOT_INTERESTED, never INTERESTED_FOLLOW_UP. "
+      + 'HUNG_UP when a person answered but the call ended before any other result.',
   },
   call_summary: field('Resumen breve en español de la llamada para el agente de PLW: quién llamó, qué necesita y cuándo llamarle.'),
 };
@@ -116,9 +117,10 @@ export function usReceptionConfig(crAgent) {
     conversation_config: {
       ...pick(cr, ['asr', 'turn', 'vad', 'conversation']),
       // c7: same interruption rule as Anna — she finishes her sentence, then answers; what the
-      // person said meanwhile is transcribed and carries into the next turn.
+      // person said meanwhile is transcribed and carries into the next turn. Client events are
+      // only read under `conversation` (a top-level list is silently dropped).
       turn: { ...pick(cr, ['turn']).turn, transcribe_on_disabled_interruptions: true },
-      client_events: CLIENT_EVENTS_WITHOUT_INTERRUPTION,
+      conversation: { ...pick(cr, ['conversation']).conversation, client_events: CLIENT_EVENTS_WITHOUT_INTERRUPTION },
       tts: { ...cr.tts, voice_id: US_VOICE_ES, model_id: US_VOICE_MODEL },
       agent: {
         language: 'es',

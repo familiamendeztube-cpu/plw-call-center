@@ -161,16 +161,20 @@ test('Anna answers fast: minimal reasoning, patient turn-taking (c6), speculativ
   // the agents now run 'patient', with speculative starts kept for the fast back-and-forth.
   assert.equal(config.conversation_config.turn.turn_eagerness, 'patient');
   assert.equal(config.conversation_config.turn.speculative_turn, true);
-  // c7 (owner point 3): interruptions disabled — no 'interruption' client event, and what the
-  // person says while Anna speaks is transcribed for her next turn.
-  assert.ok(!config.conversation_config.client_events.includes('interruption'));
+  // c7-fix: the events list lives under conversation (ElevenLabs ignores it at the top level).
+  assert.ok(!config.conversation_config.conversation.client_events.includes('interruption'));
   assert.equal(config.conversation_config.turn.transcribe_on_disabled_interruptions, true);
   const noEvents = structuredClone({ ...config, agent_id: 'us_agent' });
-  delete noEvents.conversation_config.client_events;
-  // Absent client_events cannot be judged (the API may default them) — only a live 'interruption'
-  // entry is drift; the transcription guard is always checked.
+  noEvents.conversation_config.conversation.client_events = noEvents.conversation_config.conversation.client_events.filter((e) => e !== 'interruption');
   noEvents.conversation_config.turn.transcribe_on_disabled_interruptions = false;
   assert.ok(usConfigFailures(noEvents, ROUTE).includes('interruptions_off'));
+  // A live agent still carrying the 'interruption' event is drift, never "cannot judge".
+  const stillOn = structuredClone({ ...config, agent_id: 'us_agent' });
+  stillOn.conversation_config.conversation.client_events.push('interruption');
+  assert.ok(usConfigFailures(stillOn, ROUTE).includes('interruptions_off'));
+  const missingEvents = structuredClone({ ...config, agent_id: 'us_agent' });
+  delete missingEvents.conversation_config.conversation.client_events;
+  assert.ok(usConfigFailures(missingEvents, ROUTE).includes('interruptions_off'));
   const live = { ...config, agent_id: 'us_agent' };
   live.conversation_config = { ...config.conversation_config, turn: { ...config.conversation_config.turn, turn_eagerness: 'eager' } };
   assert.ok(usConfigFailures(live, ROUTE).includes('turn_speed'));
@@ -272,7 +276,8 @@ test('the US verifier self-check passes and catches drift', () => {
     ['language_presets', (c) => (c.conversation_config.language_presets.en.overrides.tts.voice_id = 'kjHz50TasdqbpbfK4uaN')],
     ['language_presets', (c) => (c.conversation_config.language_presets.fr = { overrides: { agent: {} } })],
     ['interruptions_off', (c) => (c.conversation_config.turn.transcribe_on_disabled_interruptions = false)],
-    ['interruptions_off', (c) => c.conversation_config.client_events.push('interruption')],
+    ['interruptions_off', (c) => c.conversation_config.conversation.client_events.push('interruption')],
+    ['interruptions_off', (c) => (delete c.conversation_config.conversation.client_events)],
   ]) {
     const config = structuredClone(healthy);
     drift(config);
@@ -757,6 +762,12 @@ test('c6 outcomes: SCREENED exists, maps to voicemail, and warm signals rescue t
   assert.equal(usRescuedOutcome('HUNG_UP', [{ role: 'agent', message: 'Está bien' }]), 'HUNG_UP');
   assert.equal(usRescuedOutcome('CALLBACK_REQUESTED', [{ role: 'user', message: 'claro' }]), 'CALLBACK_REQUESTED');
   assert.equal(usRescuedOutcome(null, []), null);
+  // c7-fix (Servicio de Fumigacion): a clear decline is never rescued, even with a warm word around.
+  assert.equal(usRescuedOutcome('INTERESTED_FOLLOW_UP', [{ role: 'user', message: 'No me interesa' }]), 'INTERESTED_FOLLOW_UP', 'only HUNG_UP/NOT_INTERESTED are re-marked; the AI outcome stands');
+  assert.equal(usRescuedOutcome('HUNG_UP', [{ role: 'user', message: 'No me interesa, no me interesa' }]), 'HUNG_UP');
+  assert.equal(usRescuedOutcome('NOT_INTERESTED', [{ role: 'user', message: 'No, gracias' }]), 'NOT_INTERESTED');
+  assert.equal(usRescuedOutcome('NOT_INTERESTED', [{ role: 'user', message: 'I am not interested' }]), 'NOT_INTERESTED');
+  assert.equal(usRescuedOutcome('HUNG_UP', [{ role: 'user', message: 'Suena bien, pero no me interesa' }]), 'HUNG_UP', 'a warm word does not undo a decline');
 
   // The sync applies the rescue before saving (owner, point 10).
   const run = async (outcome, transcript) => {
