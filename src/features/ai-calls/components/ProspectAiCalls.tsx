@@ -64,7 +64,7 @@ function transcriptText(raw: string): string {
       .map((entry) => {
         if (typeof entry !== 'object' || entry === null) return '';
         const role = (entry as { role?: unknown }).role;
-        const text = (entry as { message?: unknown; content?: unknown; text?: unknown });
+        const text = entry as { message?: unknown; content?: unknown; text?: unknown };
         const message = text.message ?? text.content ?? text.text;
         if (typeof message !== 'string' || message === '') return '';
         const who = role === 'agent' ? 'Anna' : 'Cliente';
@@ -77,11 +77,14 @@ function transcriptText(raw: string): string {
   }
 }
 
-function AudioForCall({ call }: { call: ProspectAiCall }) {
-  // Remarcador recordings live on the US account with the same conversation ids as Anna's
-  // outbound calls, so the audio endpoint treats both as US calls; the endpoint checks access.
+function AudioForCall({ call, prospectId }: { call: ProspectAiCall; prospectId: string }) {
+  // Anna's outbound and remarcador calls are found through the prospect's own call list, so
+  // the agent who owns the prospect can hear them (a us_calls id is readable by admins only,
+  // and a remarcador id is not in us_calls at all). The endpoint checks access.
   const target: CallAudioTarget =
-    call.kind === 'entrante' ? { requestId: call.id } : { usCallId: call.id };
+    call.kind === 'entrante'
+      ? { requestId: call.id }
+      : { prospectId, conversationId: call.conversationId };
   return <CallRecording target={target} />;
 }
 
@@ -112,7 +115,7 @@ function Transcript({ call }: { call: ProspectAiCall }) {
   );
 }
 
-function ProspectAiCallCard({ call }: { call: ProspectAiCall }) {
+function ProspectAiCallCard({ call, prospectId }: { call: ProspectAiCall; prospectId: string }) {
   return (
     <Panel as="article" className="p-4">
       <div className="flex flex-wrap items-center gap-2">
@@ -127,7 +130,7 @@ function ProspectAiCallCard({ call }: { call: ProspectAiCall }) {
       </div>
       {call.summary ? <p className="mt-2 text-sm text-plw-ink">{call.summary}</p> : null}
       <div className="mt-3 flex flex-col gap-3">
-        <AudioForCall call={call} />
+        <AudioForCall call={call} prospectId={prospectId} />
         <Transcript call={call} />
       </div>
     </Panel>
@@ -152,7 +155,8 @@ export function ProspectAiCalls({ prospectId }: { prospectId: string }) {
         if (alive)
           setState({
             status: 'error',
-            message: cause instanceof Error ? cause.message : 'No se pudieron cargar las llamadas de IA.',
+            message:
+              cause instanceof Error ? cause.message : 'No se pudieron cargar las llamadas de IA.',
           });
       });
     return () => {
@@ -185,7 +189,7 @@ export function ProspectAiCalls({ prospectId }: { prospectId: string }) {
     <section aria-label="Llamadas de IA" className="flex flex-col gap-2">
       <h3 className="text-sm font-semibold text-plw-ink">Llamadas de IA ({state.calls.length})</h3>
       {state.calls.map((call) => (
-        <ProspectAiCallCard key={`${call.kind}-${call.id}`} call={call} />
+        <ProspectAiCallCard key={`${call.kind}-${call.id}`} call={call} prospectId={prospectId} />
       ))}
     </section>
   );

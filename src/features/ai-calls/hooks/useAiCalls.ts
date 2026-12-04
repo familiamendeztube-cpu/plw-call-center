@@ -41,11 +41,19 @@ export async function setAiCallStatus(
     p_contact_note: contact?.note ?? null,
   });
   // 22023 is the server explaining what is missing; show it as it is.
-  if (error) throw new Error(error.code === '22023' ? error.message : 'No se pudo cambiar el estado.');
+  if (error)
+    throw new Error(error.code === '22023' ? error.message : 'No se pudo cambiar el estado.');
 }
 
-/** A customer's AI request, one of Anna's dental calls, or one of Anna's US dialer calls. */
-export type CallAudioTarget = { requestId: string } | { dentalCallId: string } | { usCallId: string };
+/**
+ * A customer's AI request, one of Anna's dental calls, one of Anna's US dialer calls (admin), or
+ * any call on a prospect's file, which its agent may hear too (checked against prospect_ai_calls).
+ */
+export type CallAudioTarget =
+  | { requestId: string }
+  | { dentalCallId: string }
+  | { usCallId: string }
+  | { prospectId: string; conversationId: string };
 
 /** The call recording, fetched through the server so the ElevenLabs key never reaches the browser. */
 export async function loadAiCallAudio(target: CallAudioTarget): Promise<Blob> {

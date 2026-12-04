@@ -56,6 +56,51 @@ Deno.serve(async (req) => {
   if (!authorization.startsWith('Bearer ')) return json({ error: 'Sesión no válida.' }, 401);
   const token = authorization.slice(7);
   const body = await req.json().catch(() => null);
+  const usKey = Deno.env.get('ELEVENLABS_US_API_KEY') ?? '';
+
+  // One call from a prospect's file (2026-12-04): the agent who owns the prospect hears Anna's
+  // outbound and remarcador calls too. us_calls is admin-only and remarcador calls are not in
+  // it, so the lookup asked "Llamada no encontrada." Access is prospect_ai_calls' own check
+  // (owner or administrator) under the caller's session: the call must be on that list.
+  if (typeof body?.prospectId === 'string' || typeof body?.conversationId === 'string') {
+    const prospectId = String(body?.prospectId ?? '');
+    const conversationId = String(body?.conversationId ?? '');
+    if (!UUID.test(prospectId) || !/^[A-Za-z0-9_-]{1,100}$/.test(conversationId)) {
+      return json({ error: 'Solicitud no válida.' }, 400);
+    }
+    const userDb = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_ANON_KEY')!, {
+      global: { headers: { Authorization: authorization } },
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+    const { data: calls, error } = await userDb.rpc('prospect_ai_calls', { p_prospect_id: prospectId });
+    // Same answer for "does not exist" and "not yours".
+    if (error) {
+      return /No autorizado/.test(error.message ?? '')
+        ? json({ error: 'Llamada no encontrada.' }, 404)
+        : json({ error: 'Sesión no válida.' }, 401);
+    }
+    const call = (Array.isArray(calls) ? calls : []).find(
+      (row: { conversation_id?: string }) => row.conversation_id === conversationId
+    ) as { kind?: string } | undefined;
+    if (!call) return json({ error: 'Llamada no encontrada.' }, 404);
+    // Anna's outbound and remarcador calls live on the US account; inbound ones may be on either.
+    const keys = (call.kind === 'entrante' ? [apiKey, usKey] : [usKey, apiKey]).filter(Boolean);
+    const upstream = await fetchRecording(keys, conversationId);
+    if (!upstream.ok || !upstream.body) {
+      console.error('ai-call-audio upstream', upstream.status);
+      return upstream.status === 404
+        ? json({ error: 'ElevenLabs no tiene grabación de esta llamada.' }, 404)
+        : json({ error: 'No se pudo obtener la grabación. Intente de nuevo.' }, 502);
+    }
+    return new Response(upstream.body, {
+      headers: {
+        ...corsHeaders,
+        'Content-Type': upstream.headers.get('Content-Type') ?? 'audio/mpeg',
+        'Cache-Control': 'private, no-store',
+      },
+    });
+  }
+
   // A customer's AI request, one of Anna's dental calls, one of Anna's US dialer calls,
   // or an admin download request.
   const dental = typeof body?.dentalCallId === 'string';
@@ -65,7 +110,6 @@ Deno.serve(async (req) => {
   if (!UUID.test(id)) return json({ error: 'Solicitud no válida.' }, 400);
   // Anna's US calls start on the US account; everything else (and PLW USA — Recepción's
   // requests, which can be on either) starts on the original one.
-  const usKey = Deno.env.get('ELEVENLABS_US_API_KEY') ?? '';
   const apiKeys = (usCall ? [usKey, apiKey] : [apiKey, usKey]).filter(Boolean);
 
   // The caller's own session: row-level security returns the call only to the customer's
