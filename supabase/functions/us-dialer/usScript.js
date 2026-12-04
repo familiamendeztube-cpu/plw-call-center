@@ -90,6 +90,9 @@
 // the first sentence is PRECOMPUTED per call into {{first_line}} and sent as the agent's
 // first_message — no model latency before the first word. Interruptions stay disabled (c7).
 export const US_SCRIPT_VERSION = 'anna-2026-12-04-us-c9';
+// c9-fix2: changed on every deploy-relevant edit so the `diag` dry run proves WHICH build is
+// live — a Publish that rolls the runner back shows an old marker without dialing a call.
+export const US_BUILD_MARKER = 'us-dialer-c9-fix2-20261204-no-override';
 export const US_FIRST_MESSAGE = '{{first_line}}';
 // Eleven v4 Turbo; Melissa speaks Spanish (default), Siren speaks English (language tool).
 // Owner, 2026-11-30: GPT-6 Luna was too slow on calls → Gemini 3.5 Flash with minimal reasoning

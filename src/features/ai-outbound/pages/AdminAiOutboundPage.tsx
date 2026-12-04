@@ -126,7 +126,12 @@ export function AdminAiOutboundPage() {
         setCallbacks(callbackRows.error ? [] : ((callbackRows.data ?? []) as unknown as UsCallback[]));
         setSms(smsRows.error ? [] : ((smsRows.data ?? []) as unknown as UsSmsMessage[]));
         const alert = (alertRows.data ?? [])[0] as { reason?: string } | undefined;
-        setPauseReason(runtimeData?.paused ? (alert?.reason ?? null) : null);
+        // Owner 2026-12-04 (c9-fix2): a runner-written last_error (e.g. the 3-calls-without-
+        // conversation warning) shows in RED even while the dialer keeps running — only a pause
+        // shows the alert row's reason.
+        setPauseReason(
+          runtimeData?.paused ? (alert?.reason ?? null) : runtimeData?.last_error ? runtimeData.last_error : null
+        );
         // Possible spam flag: SIP 603 "Network Blocked" above 10% in the last hour (owner).
         const blocked = blockedRow.data as { blocked?: number; rate?: number } | null;
         setBlockedRate(typeof blocked?.rate === 'number' ? blocked : null);

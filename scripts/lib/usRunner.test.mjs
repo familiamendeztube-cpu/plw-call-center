@@ -7,11 +7,14 @@ import {
   runUsTick,
   syncUsCalls,
   telnyxLineBudget,
+  usDispatchBody,
+  usDiagPayload,
 } from '../../supabase/functions/us-dialer/runner.js';
 import { businessNow, greetingFor, usAgentConfig, usAsrKeywords, usBusinessType, usCallReason, usCallResults, usEndDetails, usEndedReason, usFallbackOutcome, usRescuedOutcome, usDeclinedOutcome, usTurnKind, usConfigFailures, usLeadSource, normalizeUsPhone, looksLikeUsWithCountryCode, findPhoneNumberId, usFirstLine, usNegocioCorto, usPersonName, usRefusalKind, US_OUTCOMES } from '../../supabase/functions/us-dialer/provider.js';
 import {
   US_SCRIPT_VERSION,
   US_FIRST_MESSAGE,
+  US_BUILD_MARKER,
   usPrompt,
   PLW_US_ADDRESS,
 } from '../../supabase/functions/us-dialer/usScript.js';
@@ -600,8 +603,27 @@ test('negocio_corto keeps the short business name and the person’s first name 
   assert.equal(usNegocioCorto('Mudanzas Economicas | Los Angeles'), 'Mudanzas Economicas');
   assert.equal(usNegocioCorto('La Parada Corp'), 'La Parada');
   assert.equal(usNegocioCorto('Servicios del Valle'), 'Servicios del Valle', 'a lone generic tail is kept: never an empty name');
-  assert.equal(usNegocioCorto('J & H Handyman'), 'J', 'the split takes the head before &');
+  assert.equal(usNegocioCorto('J & H Handyman'), 'J H', 'c9-fix2: a bare initial is never left alone — the head words pad it');
+  // c9-fix2: a one-word short name is padded back with the first ORIGINAL non-legal words
+  // ("VICTORIA" alone was heard as a person's name and answered with "¡No!").
+  assert.equal(usNegocioCorto('VICTORIA SERVICES & REPAIR INC'), 'VICTORIA SERVICES', 'one-word result is padded with the next original word');
+  assert.equal(usNegocioCorto('Fire and Water Restoration'), 'Fire and Water', 'the 3-word cap still applies');
+  assert.equal(usNegocioCorto('Alpha Corp'), 'Alpha', 'nothing left to pad: the lone word stays (the fallback keeps the first original word)');
   assert.equal(usNegocioCorto(''), '');
+  // c9-fix2: the dispatch body NEVER carries an agent override — only the allowed ASR keywords.
+  const body = usDispatchBody(
+    { id: 'call-x', is_test: true, phone: '+13055551234', provider_agent_id: 'us_agent' },
+    { business_name: 'Lions Construction Services LLC', timezone: 'America/Chicago' },
+    { phone_number_id: 'telnyx_line' }
+  );
+  assert.deepEqual(Object.keys(body.conversation_initiation_client_data.conversation_config_override), ['asr'], 'only the permitted ASR override is sent');
+  assert.equal(body.conversation_initiation_client_data.dynamic_variables.negocio_corto, 'Lions Construction');
+  assert.match(body.conversation_initiation_client_data.dynamic_variables.first_line, /^¡Hola, /);
+  // The diag dry run exposes the same shape without dialing, plus the build marker.
+  const diag = usDiagPayload({ business_name: 'VICTORIA SERVICES & REPAIR INC' }, { provider_agent_id: 'us_agent' });
+  assert.deepEqual(diag.override_keys, ['asr']);
+  assert.equal(diag.negocio_corto, 'VICTORIA SERVICES');
+  assert.ok(US_BUILD_MARKER.length > 0);
   assert.equal(usNegocioCorto(null), '');
   // NOMBRE VÁLIDO as code: a person gives the FIRST name, a business or role gives nothing.
   assert.equal(usPersonName('Jorge Martinez'), 'Jorge');

@@ -533,7 +533,10 @@ export function greetingFor(timezone, at = new Date()) {
 
 // Owner 2026-12-04 c9: the SHORT business name Anna opens with — legal suffixes (LLC, Inc...),
 // generic tail words (Services/Servicios) and everything after " - ", "|", "&" are dropped, and
-// at most 3 words are kept: "Lions Construction Services LLC" → "Lions Construction".
+// at most 3 words are kept: "Lions Construction Services LLC" → "Lions Construction". c9-fix2:
+// a result left with ONE word ("VICTORIA SERVICES & REPAIR INC" → "VICTORIA" heard as a bare
+// first name and answered with "¡No!") is padded back with the first ORIGINAL words that are
+// not legal suffixes: "Victoria Services". Never fewer than two words when the name has them.
 const LEGAL_TAIL_WORDS = new Set(['llc', 'inc', 'corp', 'corporation', 'co', 'ltd', 'services', 'service', 'servicios']);
 export function usNegocioCorto(businessName) {
   const original = String(businessName ?? '').replace(/\s+/g, ' ').trim();
@@ -541,7 +544,17 @@ export function usNegocioCorto(businessName) {
   const head = original.split(/\s+[-&|]\s+/)[0].trim() || original;
   const words = head.split(' ');
   while (words.length > 1 && LEGAL_TAIL_WORDS.has(words[words.length - 1].toLowerCase().replace(/[.,]/g, ''))) words.pop();
-  return words.slice(0, 3).join(' ') || original;
+  const short = words.slice(0, 3).join(' ');
+  if (short && short.includes(' ')) return short;
+  // One-word result (or only legal tails before it): the first TWO original words that are
+  // not LEGAL suffixes (generic tails like "Services" stay — they make the name natural;
+  // bare "&"/"-"/"|" tokens dropped), e.g. "VICTORIA SERVICES & REPAIR INC" → "Victoria Services".
+  const clean = (w) => w.toLowerCase().replace(/[.,]/g, '');
+  const LEGAL_ONLY = new Set(['llc', 'inc', 'corp', 'corporation', 'co', 'ltd']);
+  const kept = original
+    .split(' ')
+    .filter((w) => w.replace(/[^\p{L}\p{N}]/gu, '') !== '' && !LEGAL_ONLY.has(clean(w)));
+  return kept.slice(0, 2).join(' ') || original;
 }
 
 // The c7 NOMBRE VÁLIDO rule as code (c9): a contact name is a person only when it has no

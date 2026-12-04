@@ -86,9 +86,77 @@ async function checked(query) {
   return data;
 }
 
+/**
+ * The SINGLE builder of the ElevenLabs dispatch body. c9-fix2 (owner, 2026-12-04): the ONLY
+ * per-call override this agent accepts is ASR keywords (platform_settings.overrides); anything
+ * else — agent.first_message included — is rejected and kills the conversation before the first
+ * word (339 calls lost on 2026-12-04). The `diag` action reports this body's shape, so a stale
+ * redeploy (the 15:53 Publish rolled the runner back) is caught without dialing a single call.
+ */
+export function usDispatchBody(call, lead, runtime) {
+  // Owner c9: the SHORT business name ({{negocio_corto}}), the person's first name when the
+  // contact looks like a person, and the PRECOMPUTED first sentence — the agent's saved
+  // first_message is {{first_line}} and the dynamic variable fills it at conversation start
+  // (no model latency, no per-call override: ElevenLabs rejects unauthorized agent overrides).
+  const negocioCorto = usNegocioCorto(lead.business_name);
+  const contactFirst = usPersonName(lead.contact_name);
+  const firstLine = usFirstLine(greetingFor(lead.timezone), negocioCorto, contactFirst);
+  return {
+    agent_id: call.provider_agent_id,
+    agent_phone_number_id: runtime?.phone_number_id,
+    // Full E.164 destination: the destination string is never truncated to its last digits.
+    to_number: call.phone,
+    conversation_initiation_client_data: {
+      dynamic_variables: {
+        business_name: lead.business_name || 'su negocio',
+        // Owner 2026-12-04 c9: the SHORT name Anna says in the opening ("Lions Construction",
+        // never "Lions Construction Services LLC"); falls back to the full name.
+        negocio_corto: negocioCorto || lead.business_name || 'su negocio',
+        contact_name: lead.contact_name || '',
+        business_type: usBusinessType(lead.business_type, lead.business_name),
+        business_now: businessNow(lead.timezone),
+        // Owner 2026-12-04 c8 (point 1): {{greeting}} in the opener is computed per call from
+        // the LEAD'S local clock (buenos días / buenas tardes / buenas noches).
+        greeting: greetingFor(lead.timezone),
+        // The lead's real source: "El Clasificado" only when true, else the prompt says
+        // "vi su negocio en línea" (owner 2026-12-03).
+        lead_source: leadSourceFrom(lead),
+        call_reason: usCallReason(leadSourceFrom(lead), usBusinessType(lead.business_type, lead.business_name)),
+        plw_office: PLW_US_ADDRESS,
+        plw_us_call_id: call.id,
+        plw_script_version: US_SCRIPT_VERSION,
+        // Owner 2026-12-04 c9: the first sentence, spoken via the agent's first_message.
+        first_line: firstLine,
+      },
+      // Only the override ElevenLabs allows for this agent. NEVER add agent.first_message here.
+      conversation_config_override: {
+        asr: { keywords: usAsrKeywords(lead.business_name) },
+      },
+    },
+  };
+}
+
+/** Dry-run shape of the dispatch body (the `diag` action): nothing is dialed, nothing is sent. */
+export function usDiagPayload(lead, runtime) {
+  const body = usDispatchBody({ id: 'diag', is_test: true, provider_agent_id: runtime?.provider_agent_id ?? 'diag' }, lead, runtime ?? {});
+  const clientData = body.conversation_initiation_client_data;
+  return {
+    override_keys: Object.keys(clientData.conversation_config_override ?? {}),
+    dynamic_variable_keys: Object.keys(clientData.dynamic_variables ?? {}),
+    first_line: clientData.dynamic_variables?.first_line ?? null,
+    negocio_corto: clientData.dynamic_variables?.negocio_corto ?? null,
+  };
+}
+
+// The lead's source needs the us_leads row (consent_ref); the diag action has no row, so the
+// same generic reason the dispatcher uses on a failed read applies there.
+function leadSourceFrom(lead) {
+  return lead.__source ?? '';
+}
+
 export async function dispatchUsCall(db, apiKey, claim, fetchImpl = fetch) {
   const { call } = claim;
-  const lead = claim.lead ?? {};
+  const leadIn = claim.lead ?? {};
   const runtime = await checked(db.from('us_dialer_runtime').select('*').eq('id', 1).maybeSingle());
   if (!call.is_test && (!runtime?.scheduler_ready || isPaused(runtime))) {
     await checked(
@@ -127,59 +195,16 @@ export async function dispatchUsCall(db, apiKey, claim, fetchImpl = fetch) {
   }
   // Where PLW found the lead ("elclasificado.com · …") gives Anna her reason to call, with the
   // lead's REAL source only (owner 2026-12-03). A failed read only costs the generic reason.
-  const { data: found } = lead.id
-    ? await db.from('us_leads').select('consent_ref,consent_ref_note').eq('id', lead.id).maybeSingle()
+  const { data: found } = leadIn.id
+    ? await db.from('us_leads').select('consent_ref,consent_ref_note').eq('id', leadIn.id).maybeSingle()
     : { data: null };
-  const leadSource = usLeadSource(found?.consent_ref, found?.consent_ref_note);
-  // Owner c9: the SHORT business name ({{negocio_corto}}), the person's first name when the
-  // contact looks like a person, and the PRECOMPUTED first sentence — the agent's saved
-  // first_message is {{first_line}} and the dynamic variable fills it at conversation start
-  // (no model latency, no per-call override: ElevenLabs rejects unauthorized agent overrides).
-  const negocioCorto = usNegocioCorto(lead.business_name);
-  const contactFirst = usPersonName(lead.contact_name);
-  const firstLine = usFirstLine(greetingFor(lead.timezone), negocioCorto, contactFirst);
+  const lead = { ...leadIn, __source: usLeadSource(found?.consent_ref, found?.consent_ref_note) };
   try {
     result = await fetchImpl('https://api.elevenlabs.io/v1/convai/sip-trunk/outbound-call', {
       method: 'POST',
       headers: { 'xi-api-key': apiKey, 'Content-Type': 'application/json' },
       signal: AbortSignal.timeout(OUTBOUND_TIMEOUT_S * 1000),
-      body: JSON.stringify({
-        agent_id: call.provider_agent_id,
-        agent_phone_number_id: runtime.phone_number_id,
-        // Full E.164 destination: the destination string is never truncated to its last digits.
-        to_number: call.phone,
-        conversation_initiation_client_data: {
-          dynamic_variables: {
-            business_name: lead.business_name || 'su negocio',
-            // Owner 2026-12-04 c9: the SHORT name Anna says in the opening ("Lions Construction",
-            // never "Lions Construction Services LLC"); falls back to the full name.
-            negocio_corto: negocioCorto || lead.business_name || 'su negocio',
-            contact_name: lead.contact_name || '',
-            business_type: usBusinessType(lead.business_type, lead.business_name),
-            business_now: businessNow(lead.timezone),
-            // Owner 2026-12-04 c8 (point 1): {{greeting}} in the opener is computed per call from
-            // the LEAD'S local clock (buenos días / buenas tardes / buenas noches).
-            greeting: greetingFor(lead.timezone),
-            // The lead's real source: "El Clasificado" only when true, else the prompt says
-            // "vi su negocio en línea" (owner 2026-12-03).
-            lead_source: leadSource,
-            call_reason: usCallReason(leadSource, usBusinessType(lead.business_type, lead.business_name)),
-            plw_office: PLW_US_ADDRESS,
-            plw_us_call_id: call.id,
-            plw_script_version: US_SCRIPT_VERSION,
-            // Owner 2026-12-04 c9: the first sentence, spoken as the agent's first_message below.
-            first_line: firstLine,
-          },
-          // c9-fix (15:5x): a per-call agent override is REJECTED unless the agent allows it in
-          // platform_settings.overrides — ElevenLabs killed every conversation at the start
-          // (no transcript since 15:22). The agent's own first_message IS {{first_line}}, and
-          // dynamic_variables above fills it at conversation start: same instant speech, no
-          // model latency, no override needed. Only the permitted ASR keywords stay here.
-          conversation_config_override: {
-            asr: { keywords: usAsrKeywords(lead.business_name) },
-          },
-        },
-      }),
+      body: JSON.stringify(usDispatchBody(call, lead, runtime)),
     });
     result = { ok: result.ok, status: result.status, data: await result.json().catch(() => null) };
   } catch {
@@ -324,6 +349,52 @@ export async function syncUsCalls(db, apiKey, fetchImpl = fetch) {
       }
     })
   );
+  // Owner 2026-12-04 (c9-fix2): three connected calls in a row with no conversation are the
+  // signature of a rejected override — shout in the panel WITHOUT pausing the dialer.
+  await checkUsConversationHealth(db).catch(() => {});
+}
+
+/**
+ * Owner 2026-12-04 (c9-fix2): if the three most recent connected calls all ended with no
+ * conversation (empty transcript on a failed call, or ElevenLabs' "Override for field" death),
+ * write a clear message into us_dialer_runtime.last_error AND raise a panel alert. The dialer is
+ * NEVER paused or stopped here — only warned, exactly as the owner asked.
+ */
+export async function checkUsConversationHealth(db) {
+  const { data, error } = await db
+    .from('us_calls')
+    .select('id,state,transcript,details')
+    .not('conversation_id', 'is', null)
+    .not('finished_at', 'is', null)
+    .eq('is_test', false)
+    .gte('finished_at', new Date(Date.now() - 30 * 60_000).toISOString())
+    .order('finished_at', { ascending: false })
+    .limit(8);
+  if (error || !data || data.length < 3) return;
+  const bad = (call) => {
+    const overrideError = String(call.details?.ended_by ?? '').includes('Override for field');
+    const transcriptEmpty = !Array.isArray(call.transcript) || call.transcript.length === 0;
+    return overrideError || (transcriptEmpty && call.state === 'failed');
+  };
+  let streak = 0;
+  for (const call of data) {
+    if (!bad(call)) break;
+    streak += 1;
+  }
+  if (streak < 3) return;
+  const reason =
+    'AVISO: 3 llamadas conectadas seguidas terminaron sin conversación (sin transcripción). ' +
+    'Suele ser un problema de configuración con ElevenLabs (por ejemplo, un override de first_message rechazado). ' +
+    'El marcador NO se detuvo solo; revise la configuración antes de continuar.';
+  const { data: recent } = await db
+    .from('us_dialer_alerts')
+    .select('id')
+    .like('reason', 'AVISO: 3 llamadas%')
+    .gte('created_at', new Date(Date.now() - 6 * 3600_000).toISOString())
+    .limit(1);
+  if (!recent?.length)
+    await db.from('us_dialer_alerts').insert({ reason, evidence: { calls: data.slice(0, 3).map((call) => call.id) } });
+  await setRuntime(db, { last_error: reason });
 }
 
 async function findUsConversation(apiKey, call, fetchImpl) {

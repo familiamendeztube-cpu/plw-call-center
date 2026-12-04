@@ -1,6 +1,6 @@
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { authorizeAdmin } from './auth.ts';
-import { runUsTick, dispatchUsCall, syncUsCalls, reconcileUsStuckCalls } from './runner.js';
+import { runUsTick, dispatchUsCall, syncUsCalls, reconcileUsStuckCalls, usDiagPayload } from './runner.js';
 import { runRemarkerTick, syncRemarkerCalls, reconcileRemarkerCalls, dispatchRemarkerCall } from './remarkerRunner.js';
 import { assignUsReception, ensureUsReception, usNumberAgent } from './reception.js';
 import {
@@ -11,6 +11,7 @@ import {
   usAgentConfig,
   usConfigFailures,
 } from './provider.js';
+import { US_SCRIPT_VERSION, US_BUILD_MARKER } from './usScript.js';
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -51,6 +52,24 @@ Deno.serve(async (req) => {
       if (body?.action === 'assign_reception') return json(await assignUsReception(db, apiKey));
       if (body?.action === 'configure') return await configureUs(db, apiKey, body.callerNumber);
       if (body?.action === 'voices') return json(await usVoices(db, apiKey));
+      // Owner 2026-12-04 (c9-fix2): read-only dry run. Reports the deployed script version,
+      // a build marker and the override keys the dispatcher WOULD send — without dialing. If a
+      // Publish ever rolls us-dialer back to the override version, this shows `override_keys`
+      // containing `agent` instead of the single allowed `asr`.
+      if (body?.action === 'diag') {
+        const { data: runtimeRow } = await db
+          .from('us_dialer_runtime')
+          .select('provider_agent_id,phone_number_id')
+          .eq('id', 1)
+          .maybeSingle();
+        const lead = (body.lead ?? {}) as Record<string, unknown>;
+        return json({
+          ok: true,
+          build: US_BUILD_MARKER,
+          script_version: US_SCRIPT_VERSION,
+          ...(usDiagPayload(lead as never, runtimeRow as never) as object),
+        });
+      }
       // The remarker's own cron tick (same runner key, action remarker_tick): it never dials
       // while the main dialer runs — claim_remarker_call enforces that under its lock.
       if (body?.action === 'remarker_tick') {
