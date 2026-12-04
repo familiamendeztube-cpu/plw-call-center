@@ -29,9 +29,9 @@ import { ensureUsReception, RECEPTION_VERSION, RECEPTION_SETTINGS_KEY } from './
 import { US_SCRIPT_VERSION, PLW_US_ADDRESS } from './usScript.js';
 
 const OUTBOUND_TIMEOUT_S = 45;
-// Owner speed pass (2026-12-02): 38 lines died stuck for 15 min; max_duration is now 360 s, so
-// three minutes is already generous. Freeing the line sooner keeps all 10 lines busy.
-const STUCK_GIVE_UP_MS = 3 * 60_000;
+// Owner c10 (2026-12-04): 88 lines sat stuck 3 minutes each ("Sin conversación en ElevenLabs
+// después de 3 minutos"); 60 s frees the line faster. Failed calls never consume an attempt.
+const STUCK_GIVE_UP_MS = 60_000;
 // A call ElevenLabs still has open is only given up early when ElevenLabs itself says nobody
 // answered (every stuck call of 12-02/12-03: call_result no_answer, 0 s). Anything else may be
 // a live conversation (up to 360 s after the answer, plus dialing and ringing): forcing it

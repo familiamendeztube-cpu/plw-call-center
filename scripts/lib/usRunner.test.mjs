@@ -733,7 +733,7 @@ test('every finished call gets an outcome and keeps how the provider says it end
   assert.equal((await run('in-progress')).outcome, null, 'no guess while the call is still running');
 });
 
-test('a no-answer call ElevenLabs never closes frees its line after 3 minutes; a live one keeps it', async () => {
+test('a no-answer call ElevenLabs never closes frees its line after 60 s; a live one keeps it', async () => {
   const run = async (minutesAgo, metadata = { call_duration_secs: 0, phone_call: { call_result: 'no_answer' } }) => {
     const db = fakeDb({
       us_calls: [{ id: 'call-1', conversation_id: 'conv_1', provider_agent_id: 'us_agent', phone: '+13055551234', is_test: false, error: '', finished_at: null,
@@ -751,7 +751,8 @@ test('a no-answer call ElevenLabs never closes frees its line after 3 minutes; a
   assert.equal(stuck[0].state, 'failed');
   assert.ok(stuck[0].finished_at);
   assert.equal(stuck[1].outcome, 'NO_ANSWER');
-  assert.equal((await run(2))[0].state, undefined, 'a young call keeps its line');
+  // c10 (owner): the line give-up is 60 s — a call still ringing keeps its line until then.
+  assert.equal((await run(0.5))[0].state, undefined, 'a young call keeps its line');
   // 12-03: calls run up to 6 min; closing a conversation at 3 min would lose its analysis.
   const talking = { call_duration_secs: 200 };
   assert.equal((await run(5, talking))[0].state, undefined, 'a conversation keeps its line past 3 minutes');

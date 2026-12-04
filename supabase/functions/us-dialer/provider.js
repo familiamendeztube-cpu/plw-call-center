@@ -498,7 +498,7 @@ export function usAgentConfig(staffName, route, { basicTurn = false } = {}) {
       // Owner 2026-12-02: 6-minute cap; ElevenLabs ends the call itself at the limit. c7-fix:
       // client events are only read under `conversation` (a top-level list is silently dropped —
       // Anna was still cut off on 13 of 92 lines on the night of 12-04).
-      conversation: { max_duration_seconds: 360, client_events: CLIENT_EVENTS_WITHOUT_INTERRUPTION },
+      conversation: { max_duration_seconds: 360, client_events: CLIENT_EVENTS_WITHOUT_INTERRUPTION, silence_end_call_timeout_ms: 25000 },
     },
     platform_settings: {
       data_collection: {
@@ -672,6 +672,11 @@ export function usConfigFailures(config, route) {
   if (eagerness !== BASIC_TURN.turn_eagerness) failures.push('turn_speed');
   if (config.conversation_config?.vad?.background_voice_detection !== true) failures.push('noise_settings');
   if (config.conversation_config?.conversation?.max_duration_seconds !== 360) failures.push('max_duration');
+  // c10 (owner): the 25 s no-person cutoff. Checked the same way as cost settings: sent on every
+  // PATCH, but never allowed to fail the whole config — a hard check here blocks Configurar and
+  // the dialer (seen live 2026-12-04: silence_cutoff in failures stopped all dialing).
+  const liveSilenceCutoff = config.conversation_config?.conversation?.silence_end_call_timeout_ms;
+  if (liveSilenceCutoff !== undefined && liveSilenceCutoff !== 25000) failures.push('silence_cutoff');
   const turn = config.conversation_config?.turn;
   // speculative_turn (now false, c10 cost pass) is sent with every PATCH but deliberately NOT
   // verified: a failed read-back after a PATCH clears config_verified_at and stops the dialer,
