@@ -132,9 +132,9 @@ export async function dispatchUsCall(db, apiKey, claim, fetchImpl = fetch) {
     : { data: null };
   const leadSource = usLeadSource(found?.consent_ref, found?.consent_ref_note);
   // Owner c9: the SHORT business name ({{negocio_corto}}), the person's first name when the
-  // contact looks like a person, and the PRECOMPUTED first sentence — it goes both into
-  // dynamic_variables (the prompt refers to it) and into the agent's first_message via
-  // conversation_config_override, so the caller hears it with no model latency (<1 s).
+  // contact looks like a person, and the PRECOMPUTED first sentence — the agent's saved
+  // first_message is {{first_line}} and the dynamic variable fills it at conversation start
+  // (no model latency, no per-call override: ElevenLabs rejects unauthorized agent overrides).
   const negocioCorto = usNegocioCorto(lead.business_name);
   const contactFirst = usPersonName(lead.contact_name);
   const firstLine = usFirstLine(greetingFor(lead.timezone), negocioCorto, contactFirst);
@@ -170,10 +170,12 @@ export async function dispatchUsCall(db, apiKey, claim, fetchImpl = fetch) {
             // Owner 2026-12-04 c9: the first sentence, spoken as the agent's first_message below.
             first_line: firstLine,
           },
-          // c9: the precomputed first sentence REPLACES the agent's empty first_message on this
-          // call, so Anna speaks the instant the person picks up (initial silence <1 s).
+          // c9-fix (15:5x): a per-call agent override is REJECTED unless the agent allows it in
+          // platform_settings.overrides — ElevenLabs killed every conversation at the start
+          // (no transcript since 15:22). The agent's own first_message IS {{first_line}}, and
+          // dynamic_variables above fills it at conversation start: same instant speech, no
+          // model latency, no override needed. Only the permitted ASR keywords stay here.
           conversation_config_override: {
-            agent: { first_message: firstLine },
             asr: { keywords: usAsrKeywords(lead.business_name) },
           },
         },
