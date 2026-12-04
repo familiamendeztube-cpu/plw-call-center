@@ -6,7 +6,7 @@ import {
   CUSTOMER_ACTION_SCHEDULE,
   CUSTOMER_REASON_PARAM,
 } from '@/features/customers/models/customerLinks';
-import { formatDateTime } from '@/app/dates';
+import { formatCrDateTime } from '@/app/dates';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Panel } from '@/components/ui/Panel';
@@ -135,7 +135,7 @@ export function AiCallCard({ call, agentNames, canDial, onChanged }: AiCallCardP
   };
   const footer = [
     call.statusBy && call.statusAt
-      ? `Último cambio: ${agentNames[call.statusBy] ?? call.statusBy}, ${formatDateTime(call.statusAt)}`
+      ? `Último cambio: ${agentNames[call.statusBy] ?? call.statusBy}, ${formatCrDateTime(call.statusAt)} hora de Costa Rica`
       : null,
     // Only administrators need the ElevenLabs reference, to look a call up there.
     isAdmin ? `ID de ElevenLabs: ${call.conversationId}` : null,
@@ -172,7 +172,7 @@ export function AiCallCard({ call, agentNames, canDial, onChanged }: AiCallCardP
         {call.preferredContact ? (
           <Badge tone="gold">Prefiere: {CONTACT_LABELS[call.preferredContact]}</Badge>
         ) : null}
-        <span className="text-sm text-neutral-500">{formatDateTime(call.callStartedAt)}</span>
+        <span className="text-sm text-neutral-500">{formatCrDateTime(call.callStartedAt)} hora de Costa Rica</span>
         {waiting ? <Badge tone={waiting.late ? 'danger' : 'neutral'}>{waiting.text}</Badge> : null}
         {call.prospectId ? (
           <span className="text-sm text-neutral-500">

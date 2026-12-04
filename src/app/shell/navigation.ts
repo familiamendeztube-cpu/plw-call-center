@@ -3,10 +3,11 @@ export interface NavItem {
   label: string;
 }
 
-export const AGENT_HOME = '/hoy';
+export const AGENT_HOME = '/prospectos';
 export const ADMIN_HOME = '/admin/resumen';
 
 export const AGENT_NAV_ITEMS: NavItem[] = [
+  { to: '/prospectos', label: 'Mis prospectos' },
   { to: '/hoy', label: 'Hoy' },
   { to: '/clientes', label: 'Clientes' },
   { to: '/seguimientos', label: 'Seguimientos' },

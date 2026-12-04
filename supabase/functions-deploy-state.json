@@ -7,7 +7,7 @@
     },
     "ai-call-audio": {
       "hasChanged": false,
-      "hash": "07e5b631d9152dcd5e299c67ea045f8d65ec4ea6609a8e0ca73b1f30fe7e674e"
+      "hash": "21c1434db0b893ba49fc43049217632d3024406076173ae445a930795141647b"
     },
     "ai-outbound-test-call": {
       "hasChanged": false,
@@ -81,6 +81,10 @@
       "hasChanged": false,
       "hash": "f4a9548bfb34c7bd1f231fea9e68f2ccd787eb7d12a0de103ae945d80b3f770e"
     },
+    "telnyx-inbound-switch": {
+      "hasChanged": false,
+      "hash": "e2eb5f26d7d5393861927a8fb40d09a52ef2a0a080609979aafb202a297a2f31"
+    },
     "telnyx-read-probe": {
       "hasChanged": false,
       "hash": "6ed05f298cc3274587ce727900d3226569dda8b9e875ba7352ca4bc0af89dc08"
@@ -100,10 +104,6 @@
     "whatsapp": {
       "hasChanged": false,
       "hash": "07be34126010cc7f64eb0eeb150cd3636a8c48f16471493f9a8d83b943302c6b"
-    },
-    "telnyx-inbound-switch": {
-      "hasChanged": false,
-      "hash": "e2eb5f26d7d5393861927a8fb40d09a52ef2a0a080609979aafb202a297a2f31"
     }
   }
 }

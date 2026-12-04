@@ -44,6 +44,19 @@ export function formatDateTime(iso: string): string {
   return DATE_TIME_FORMAT.format(new Date(iso));
 }
 
+// Costa Rica clock (owner, 2026-12-04): the team's own hours, shown on the AI requests panel.
+const CR_DATE_TIME_FORMAT = new Intl.DateTimeFormat('es-CR', {
+  timeZone: 'America/Costa_Rica',
+  day: '2-digit',
+  month: 'short',
+  hour: '2-digit',
+  minute: '2-digit',
+});
+
+export function formatCrDateTime(iso: string): string {
+  return CR_DATE_TIME_FORMAT.format(new Date(iso));
+}
+
 export function formatTime(iso: string): string {
   return TIME_FORMAT.format(new Date(iso));
 }

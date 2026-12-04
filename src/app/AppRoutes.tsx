@@ -8,6 +8,7 @@ import { AgentLoginPage } from '@/features/auth/pages/AgentLoginPage';
 import { ActivityPage } from '@/features/presence/pages/ActivityPage';
 import { CustomersPage } from '@/features/customers/pages/CustomersPage';
 import { TodayPage } from '@/features/today/pages/TodayPage';
+import { MyProspectsPage } from '@/features/leads/pages/MyProspectsPage';
 import { FollowupsPage } from '@/features/followups/pages/FollowupsPage';
 import { MaterialsPage } from '@/features/sales-materials/pages/MaterialsPage';
 import { AdminOverviewPage } from '@/features/admin/pages/AdminOverviewPage';
@@ -38,13 +39,13 @@ export function AppRoutes() {
           </RequireRole>
         }
       >
+        <Route path="/prospectos" element={<MyProspectsPage />} />
         <Route path="/hoy" element={<TodayPage />} />
         <Route path="/clientes" element={<CustomersPage />} />
         <Route path="/dentistas" element={<Navigate to="/hoy" replace />} />
         {/* Dental campaign retired: old dialer links go to the current general dialer. */}
         <Route path="/llamadas-dentales" element={<Navigate to="/admin/marcador-general" replace />} />
         <Route path="/bandeja" element={<Navigate to="/clientes" replace />} />
-        <Route path="/prospectos" element={<Navigate to="/clientes" replace />} />
         <Route path="/seguimientos" element={<FollowupsPage />} />
         <Route path="/material-comercial" element={<MaterialsPage />} />
         <Route path="/mi-actividad" element={<ActivityPage />} />

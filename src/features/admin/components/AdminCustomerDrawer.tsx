@@ -5,6 +5,7 @@ import { formatDateTime } from '@/app/dates';
 import { Badge } from '@/components/ui/Badge';
 import { Drawer } from '@/components/ui/Drawer';
 import { AiCallPanel } from '@/features/ai-calls/components/AiCallSections';
+import { ProspectAiCalls } from '@/features/ai-calls/components/ProspectAiCalls';
 import { loadPhoneRecords } from '@/features/admin/services/phoneRecords';
 import type { AdminSnapshot } from '@/features/admin/models/overview';
 import { FOLLOWUP_KIND_LABELS } from '@/features/followups/models/followup';
@@ -165,6 +166,10 @@ export function AdminCustomerDrawer({
           canDial={false}
           className="flex flex-col gap-3"
         />
+
+        <section aria-label="Todas las llamadas de IA" className="flex flex-col gap-2">
+          <ProspectAiCalls prospectId={prospect.id} />
+        </section>
 
         {/* Same card the agent sees: the administrator verifies the draft, secretary demo,
             and preview link here, including for the isolated test prospect used for real

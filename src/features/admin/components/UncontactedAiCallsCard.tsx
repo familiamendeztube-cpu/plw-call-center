@@ -1,5 +1,5 @@
 import { useAsync } from '@/app/useAsync';
-import { formatDateTime } from '@/app/dates';
+import { formatCrDateTime } from '@/app/dates';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { CopyButton } from '@/components/ui/CopyButton';
@@ -61,7 +61,7 @@ export function UncontactedAiCallsCard({ agentNames }: { agentNames: Record<stri
                 <p className="text-xs text-neutral-500">
                   {call.phone ? `${formatPhone(call.phone)} · ` : ''}
                   {call.owner_id ? (agentNames[call.owner_id] ?? call.owner_id) : 'Sin agente'} ·
-                  vencía {formatDateTime(call.due_at)}
+                  vencía {formatCrDateTime(call.due_at)} hora de Costa Rica
                 </p>
               </div>
               <Badge tone="danger">{AI_CALL_STATUS_LABELS[call.status]}, sin nota</Badge>

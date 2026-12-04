@@ -31,7 +31,8 @@ function sessionIdFromJwt(jwt: string): string | null {
 }
 
 // Tries each account in order: US calls since 2026-12-03 live on the US account, older ones on
-// the original account. A 404 means "not in this account", so the next key gets a turn.
+// the original account. "Not in this account" can come back as 404 (deleted/expired recording)
+// or as 401/403 (conversation belongs to the other account), so only a 200 stops the search.
 async function fetchRecording(apiKeys: string[], conversationId: string) {
   let response!: Response;
   for (const apiKey of apiKeys) {
@@ -39,7 +40,7 @@ async function fetchRecording(apiKeys: string[], conversationId: string) {
       `https://api.elevenlabs.io/v1/convai/conversations/${encodeURIComponent(conversationId)}/audio`,
       { headers: { 'xi-api-key': apiKey } }
     );
-    if (response.status !== 404) return response;
+    if (response.ok) return response;
     await response.body?.cancel();
   }
   return response;

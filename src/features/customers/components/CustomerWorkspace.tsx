@@ -26,6 +26,7 @@ import { cx } from '@/components/ui/cx';
 import { StatusMessage } from '@/components/ui/StatusMessage';
 import { CopyButton } from '@/components/ui/CopyButton';
 import { AiCallPanel } from '@/features/ai-calls/components/AiCallSections';
+import { ProspectAiCalls } from '@/features/ai-calls/components/ProspectAiCalls';
 import { TourismMilestones } from '@/features/customers/components/TourismMilestones';
 import { HotelDemoLinkCard } from '@/features/customers/components/HotelDemoLinkCard';
 import { HotelClosingCard } from '@/features/customers/components/HotelClosingCard';
@@ -251,8 +252,19 @@ export function CustomerWorkspace({
       {/* An email customer who later phoned the AI: show that call above the tabs, except over
           the WhatsApp and SMS chats, which need the height. */}
       {fromCall || tab === 'whatsapp' || tab === 'sms' ? null : (
-        <AiCallPanel prospectId={prospect.id} agentNames={agentNames} />
+        <>
+          <AiCallPanel prospectId={prospect.id} agentNames={agentNames} />
+          <div className="border-b border-neutral-200 bg-plw-ivory/60 px-4 pb-4">
+            <ProspectAiCalls prospectId={prospect.id} />
+          </div>
+        </>
       )}
+      {/* Every AI call with audio and full conversation, on the chat tabs too (below them). */}
+      {tab === 'whatsapp' || tab === 'sms' ? (
+        <div className="border-b border-neutral-200 bg-plw-ivory/60 px-4 py-3">
+          <ProspectAiCalls prospectId={prospect.id} />
+        </div>
+      ) : null}
 
       <div
         role="tabpanel"

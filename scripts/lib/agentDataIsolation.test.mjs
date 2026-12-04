@@ -136,6 +136,9 @@ const BROWSER_CALLABLE_FUNCTIONS = [
   'register_sms_reply',
   // The US business on an inbound call, agents only: scripts/lib/usDialer.test.mjs.
   'us_caller',
+  // Every AI call of one prospect (owner + assigned agent), SECURITY DEFINER:
+  // scripts/lib/prospectAiCalls.test.mjs.
+  'prospect_ai_calls',
   'pending_tourism_emails',
   'verify_tourism_email',
   'public_agent_directory',
