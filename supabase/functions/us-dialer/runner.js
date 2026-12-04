@@ -24,6 +24,7 @@ import {
   usRefusalKind,
   usRescuedOutcome,
   usDeclinedOutcome,
+  usVoicemailOutcome,
 } from './provider.js';
 import { ensureUsReception, RECEPTION_VERSION, RECEPTION_SETTINGS_KEY } from './reception.js';
 import { US_SCRIPT_VERSION, PLW_US_ADDRESS } from './usScript.js';
@@ -316,9 +317,14 @@ export async function syncUsCalls(db, apiKey, fetchImpl = fetch) {
         // Every finished call gets an outcome: the analysis code, else the line's result or HUNG_UP.
         // Owner c6 (point 10): a warm signal rescues HUNG_UP / NOT_INTERESTED as INTERESTED_FOLLOW_UP.
         // 12-04: and a soft "interested" whose client ended on a clear "no" is NOT_INTERESTED.
+        // c10-2: ElevenLabs' own 'voicemail' line result relabels a machine call the model called
+        // NO_ANSWER / IVR_NO_HUMAN / TECHNICAL_FAILURE (one IVR_NO_HUMAN stops a lead for good).
         const outcome = usDeclinedOutcome(
           usRescuedOutcome(
-            results.outcome ?? (update.state ? usFallbackOutcome(details.call_result, transcript) : null),
+            usVoicemailOutcome(
+              results.outcome ?? (update.state ? usFallbackOutcome(details.call_result, transcript) : null),
+              details
+            ),
             transcript
           ),
           transcript,

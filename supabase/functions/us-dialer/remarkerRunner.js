@@ -9,6 +9,7 @@ import {
   usBusinessType,
   usCallReason,
   usDeclinedOutcome,
+  usVoicemailOutcome,
   usEndDetails,
   usLeadSource,
   usNegocioCorto,
@@ -229,7 +230,8 @@ export async function syncRemarkerCalls(db, apiKey, fetchImpl = fetch) {
         const collected = data.analysis?.data_collection_results ?? {};
         const said = (id) => String(collected[id]?.value ?? '').trim();
         // 12-04: a soft "interested" whose client ended on a clear "no" and agreed to nothing is a no.
-        const outcome = usDeclinedOutcome(String(collected.plw_outcome?.value ?? '') || null, transcript, {
+        const label = usVoicemailOutcome(String(collected.plw_outcome?.value ?? '') || null, usEndDetails(data.metadata));
+        const outcome = usDeclinedOutcome(label, transcript, {
           contact_email: said('plw_contact_email'),
           callback_confirmed: said('plw_callback_confirmed'),
           text_requested: said('plw_text_requested'),

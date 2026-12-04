@@ -92,11 +92,11 @@
 // c10-1 (2026-12-04): same prompt; the bump is what makes the dialer tick PATCH Anna, because
 // agent settings that are deliberately NOT verified (speculative_turn, the 45 s
 // turn.silence_end_call_timeout) never trigger a PATCH on their own. Bump it whenever only
-// such a setting changes.
-export const US_SCRIPT_VERSION = 'anna-2026-12-04-us-c10-1';
+// such a setting changes. c10-2: VOICEMAIL is back in the plw_outcome codes (c6 had dropped it).
+export const US_SCRIPT_VERSION = 'anna-2026-12-04-us-c10-2';
 // c9-fix2: changed on every deploy-relevant edit so the `diag` dry run proves WHICH build is
 // live — a Publish that rolls the runner back shows an old marker without dialing a call.
-export const US_BUILD_MARKER = 'us-dialer-c10-1-silence45-remarker-20261204-no-override';
+export const US_BUILD_MARKER = 'us-dialer-c10-2-voicemail-labels-20261204-no-override';
 export const US_FIRST_MESSAGE = '{{first_line}}';
 // Eleven v4 Turbo; Melissa speaks Spanish (default), Siren speaks English (language tool).
 // Owner, 2026-11-30: GPT-6 Luna was too slow on calls → Gemini 3.5 Flash with minimal reasoning

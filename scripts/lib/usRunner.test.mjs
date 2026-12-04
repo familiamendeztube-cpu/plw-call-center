@@ -10,7 +10,7 @@ import {
   usDispatchBody,
   usDiagPayload,
 } from '../../supabase/functions/us-dialer/runner.js';
-import { businessNow, greetingFor, usAgentConfig, usAsrKeywords, usBusinessType, usCallReason, usCallResults, usEndDetails, usEndedReason, usFallbackOutcome, usRescuedOutcome, usDeclinedOutcome, usTurnKind, usConfigFailures, usLeadSource, normalizeUsPhone, looksLikeUsWithCountryCode, findPhoneNumberId, usFirstLine, usNegocioCorto, usPersonName, usRefusalKind, US_OUTCOMES } from '../../supabase/functions/us-dialer/provider.js';
+import { businessNow, greetingFor, usAgentConfig, usAsrKeywords, usBusinessType, usCallReason, usCallResults, usEndDetails, usEndedReason, usFallbackOutcome, usRescuedOutcome, usDeclinedOutcome, usVoicemailOutcome, usTurnKind, usConfigFailures, usLeadSource, normalizeUsPhone, looksLikeUsWithCountryCode, findPhoneNumberId, usFirstLine, usNegocioCorto, usPersonName, usRefusalKind, US_OUTCOMES } from '../../supabase/functions/us-dialer/provider.js';
 import {
   US_SCRIPT_VERSION,
   US_FIRST_MESSAGE,
@@ -746,6 +746,43 @@ test('every finished call gets an outcome and keeps how the provider says it end
   assert.equal(done.details.ended_by, 'Call ended by remote party');
   assert.equal(done.details.duration_secs, 9);
   assert.equal((await run('in-progress')).outcome, null, 'no guess while the call is still running');
+});
+
+// c10-2 (2026-12-04): c6 dropped VOICEMAIL from the codes the model may pick, so from 02h UTC
+// voicemails came back as NO_ANSWER or IVR_NO_HUMAN — and one IVR_NO_HUMAN stops a lead for good.
+test('voicemails are labeled VOICEMAIL: the code is offered again and ElevenLabs’ line result wins', async () => {
+  const description = usAgentConfig('Alejandro', ROUTE).platform_settings.data_collection.plw_outcome.description;
+  assert.match(description, /NO_ANSWER, VOICEMAIL, SCREENED, IVR_NO_HUMAN/);
+  assert.match(description, /Use VOICEMAIL when a voicemail box or answering machine answered/);
+  assert.match(description, /a voicemail greeting is VOICEMAIL, never IVR_NO_HUMAN/);
+
+  const vm = { call_result: 'voicemail' };
+  for (const label of ['NO_ANSWER', 'IVR_NO_HUMAN', 'TECHNICAL_FAILURE']) assert.equal(usVoicemailOutcome(label, vm), 'VOICEMAIL', label);
+  // More specific labels stay: the screener, a dead number, an opt-out, a real conversation.
+  for (const label of ['VOICEMAIL', 'SCREENED', 'WRONG_NUMBER', 'DO_NOT_CALL', 'DECISION_MAKER_UNAVAILABLE', 'INTERESTED_FOLLOW_UP', null])
+    assert.equal(usVoicemailOutcome(label, vm), label, String(label));
+  // Without ElevenLabs saying voicemail, the model's label stands.
+  assert.equal(usVoicemailOutcome('IVR_NO_HUMAN', { call_result: 'answered' }), 'IVR_NO_HUMAN');
+  assert.equal(usVoicemailOutcome('NO_ANSWER', {}), 'NO_ANSWER');
+  assert.equal(usVoicemailOutcome('NO_ANSWER', undefined), 'NO_ANSWER');
+
+  // End to end through the sync: the model said IVR_NO_HUMAN, ElevenLabs said voicemail.
+  const db = fakeDb({
+    us_calls: [{ id: 'call-1', lead_id: 'lead-1', conversation_id: 'conv_1', provider_agent_id: 'us_agent', phone: '+13055551234', is_test: false, error: '' }],
+    us_dialer_runtime: RUNTIME,
+  });
+  await syncUsCalls(db, 'key', async () => agentJson({
+    agent_id: 'us_agent',
+    status: 'done',
+    conversation_initiation_client_data: { dynamic_variables: { plw_us_call_id: 'call-1' } },
+    transcript: [{ role: 'agent', message: '¡Hola, Buenos días! ¿Es Rite Way Painting?', time_in_call_secs: 0 },
+      { role: 'user', message: 'Your call has been forwarded to an automated voice messaging system.', time_in_call_secs: 3 }],
+    metadata: { termination_reason: 'voicemail_detection tool was called.', call_duration_secs: 22, phone_call: { call_result: 'voicemail' } },
+    analysis: { data_collection_results: { plw_outcome: { data_collection_id: 'plw_outcome', value: 'IVR_NO_HUMAN' } } },
+  }));
+  const saved = db.updates.find((u) => 'outcome' in u.values)?.values;
+  assert.equal(saved.outcome, 'VOICEMAIL');
+  assert.equal(saved.ended_reason, 'voicemail');
 });
 
 test('a no-answer call ElevenLabs never closes frees its line after 60 s; a live one keeps it', async () => {

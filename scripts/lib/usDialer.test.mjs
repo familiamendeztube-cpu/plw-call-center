@@ -119,21 +119,22 @@ test('Anna runs up to max_lines calls at once (10 live), and no more', async () 
     assert.ok((await tx.query('SELECT claim_us_call($1) AS c', [at])).rows[0].c, 'a line frees up, the next call starts');
   }));
 
-test('a lead with no conversation gets one more try on a later day; fresh leads go first', async () =>
+test('a lead with no conversation gets one more try on a later day; fresh leads go first; voicemails never', async () =>
   fixture(async (tx, campaign) => {
     await tx.exec(READY);
-    for (let n = 1; n <= 7; n++) await lead(tx, campaign, n, `+130555501${n}0`, 'America/New_York');
+    for (let n = 1; n <= 8; n++) await lead(tx, campaign, n, `+130555501${n}0`, 'America/New_York');
     // As a claim does: the call, and the lead's last_call_at.
-    const earlier = async (n, state, outcome, at, error = '') => {
+    const earlier = async (n, state, outcome, at, error = '', details = {}) => {
       await tx.query(
-        `INSERT INTO us_calls(lead_id,campaign_id,staff_id,phone,provider_agent_id,state,outcome,error,created_at)
-         VALUES($1,$2,'agent-2',$3,'us_agent',$4,$5,$6,$7)`,
-        [id(500 + n), campaign, `+130555501${n}0`, state, outcome, error, at]
+        `INSERT INTO us_calls(lead_id,campaign_id,staff_id,phone,provider_agent_id,state,outcome,error,created_at,details)
+         VALUES($1,$2,'agent-2',$3,'us_agent',$4,$5,$6,$7,$8)`,
+        [id(500 + n), campaign, `+130555501${n}0`, state, outcome, error, at, JSON.stringify(details)]
       );
       await tx.query('UPDATE us_leads SET last_call_at=$2 WHERE id=$1', [id(500 + n), at]);
     };
     // Monday in New York: voicemail, a hang-up during the opening (no outcome), a real "no",
-    // a number that does not exist, and a lead already tried twice. Lead 6 was never called.
+    // a number that does not exist, a lead already tried twice, and a voicemail the model
+    // mislabeled NO_ANSWER (ElevenLabs said call_result voicemail). Lead 6 was never called.
     const monday = '2026-11-30T15:00:00Z';
     await earlier(1, 'completed', 'VOICEMAIL', monday);
     await earlier(2, 'completed', null, monday);
@@ -142,9 +143,10 @@ test('a lead with no conversation gets one more try on a later day; fresh leads 
     // dispatchUsCall marks the lead the moment the provider answers 404/604.
     await tx.query("UPDATE us_leads SET excluded_reason='Telnyx 404/604: número inexistente' WHERE id=$1", [id(504)]);
     await earlier(5, 'failed', null, '2026-11-27T15:00:00Z');
-    await earlier(5, 'completed', 'VOICEMAIL', monday);
-    // Lead 7 went to voicemail this morning (Tuesday 09:30 New York): not again today.
-    await earlier(7, 'completed', 'VOICEMAIL', '2026-12-01T14:30:00Z');
+    await earlier(5, 'completed', 'NO_ANSWER', monday);
+    // Lead 7 did not answer this morning (Tuesday 09:30 New York): not again today.
+    await earlier(7, 'completed', 'NO_ANSWER', '2026-12-01T14:30:00Z');
+    await earlier(8, 'completed', 'NO_ANSWER', monday, '', { call_result: 'voicemail' });
 
     // 2026-12-03 conversion pass: a retry needs a LATER day than the last attempt AND an owner
     // pickup strip (07:30-09:00, 12:00-13:00 or 17:00-18:00 the lead's own zone), at most 3
@@ -153,15 +155,18 @@ test('a lead with no conversation gets one more try on a later day; fresh leads 
     const tuesday = (minute) => `2026-12-01T15:1${minute}:00Z`; // 10:1x in New York
     assert.equal((await claimAt(tx, tuesday(0))).lead.id, id(506), 'a fresh lead goes first');
     assert.equal(await claimAt(tx, tuesday(1)), null, 'outside the pickup strips: no retry at 10:1x');
-    // 08:30 New York on Wednesday (13:30Z) is inside the 07:30-09:00 strip: the voicemail, the
-    // hang-up and the twice-tried lead (third and last attempt) all get their retry.
+    // 08:30 New York on Wednesday (13:30Z) is inside the 07:30-09:00 strip: the hang-up, the
+    // no-answers and the twice-tried lead (third and last attempt) get their retry.
+    // Owner 2026-12-04: a voicemail is NEVER redialed (lead 1), also when the model mislabeled it
+    // NO_ANSWER but ElevenLabs said call_result voicemail (lead 8).
     const wednesday = (hour, minute) => `2026-12-02T1${hour}:${minute}:00Z`;
-    assert.equal((await claimAt(tx, wednesday(3, '30'))).lead.id, id(501), 'voicemail: one more try, in the strip');
     assert.equal((await claimAt(tx, wednesday(3, '31'))).lead.id, id(502), 'hung up before any reply: one more try');
     assert.equal((await claimAt(tx, wednesday(3, '32'))).lead.id, id(506), 'tried once Tuesday: its second try, in the strip');
     assert.equal((await claimAt(tx, wednesday(3, '33'))).lead.id, id(507), "tried Tuesday morning: its retry is the next day's strip");
     assert.equal((await claimAt(tx, wednesday(3, '34'))).lead.id, id(505), 'two tries with no conversation: the third is allowed');
-    assert.equal(await claimAt(tx, wednesday(3, '35')), null, 'a real no, a dead number, and a 4th attempt: final');
+    assert.equal(await claimAt(tx, wednesday(3, '35')), null, 'voicemails, a real no, a dead number, and a 4th attempt: final');
+    const voicemailRedials = (await tx.query('SELECT count(*)::int n FROM us_calls WHERE lead_id IN ($1,$2)', [id(501), id(508)])).rows[0].n;
+    assert.equal(voicemailRedials, 2, 'the two voicemail leads kept only their first call');
     // The dead number (lead 4) is excluded at the source now: the runner marks it when the
     // provider rejects with 404/604, so no later day ever redials it.
     const dead = (await tx.query('SELECT excluded_reason FROM us_leads WHERE id=$1', [id(504)])).rows[0];
@@ -611,10 +616,11 @@ test('a refused call is given back: the lead is fresh again and the dial is retu
     await tx.exec(READY);
     await lead(tx, campaign, 1, '+13055550101', 'America/New_York');
     await lead(tx, campaign, 2, '+13055550102', 'America/New_York');
-    // Lead 1 had a real voicemail Monday; lead 2 was never called before.
+    // Lead 1 hung up Monday (a voicemail would never be redialed, owner 2026-12-04); lead 2 was
+    // never called before.
     await tx.query(
       `INSERT INTO us_calls(lead_id,campaign_id,staff_id,phone,provider_agent_id,state,outcome,conversation_id,created_at)
-       VALUES($1,$2,'agent-2','+13055550101','us_agent','completed','VOICEMAIL','conv_1','2026-11-30T15:00:00Z')`,
+       VALUES($1,$2,'agent-2','+13055550101','us_agent','completed','HUNG_UP','conv_1','2026-11-30T15:00:00Z')`,
       [id(501), campaign]
     );
     await tx.query("UPDATE us_leads SET last_call_at='2026-11-30T15:00:00Z' WHERE id=$1", [id(501)]);

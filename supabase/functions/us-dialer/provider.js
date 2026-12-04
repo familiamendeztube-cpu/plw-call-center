@@ -344,12 +344,19 @@ const OUTCOME_FIELD = {
       'Exactly one code for how the call ended: APPOINTMENT_CONFIRMED, ' +
       'INTERESTED_FOLLOW_UP, EMAIL_INFO_REQUESTED, CALLBACK_REQUESTED, RECEPTIONIST_CONTACT, ' +
       'DECISION_MAKER_UNAVAILABLE, NOT_INTERESTED, DO_NOT_CALL, WRONG_NUMBER, NO_ANSWER, ' +
-      'SCREENED, IVR_NO_HUMAN, TECHNICAL_FAILURE. Use CALLBACK_REQUESTED only when a PLW callback ' +
+      'VOICEMAIL, SCREENED, IVR_NO_HUMAN, TECHNICAL_FAILURE. ' +
+      // 2026-12-04 c10-2: c6 replaced VOICEMAIL with SCREENED in this list, so from 12-04 02h UTC
+      // voicemails were labeled NO_ANSWER or IVR_NO_HUMAN (and one IVR_NO_HUMAN stops a lead for good).
+      "Use VOICEMAIL when a voicemail box or answering machine answered (a recorded greeting such as 'leave a message', " +
+      "'not available', 'at the tone', 'mailbox is full', 'forwarded to an automated voice messaging system') and no person spoke. " +
+      "Use SCREENED only for a call screener (Google/iPhone: 'state your name and the reason for your call') where no person came on. " +
+      'Use NO_ANSWER only when nothing answered at all. ' +
+      'Use CALLBACK_REQUESTED only when a PLW callback ' +
       'on a confirmed future day (up to 45 days out) was explicitly agreed by the person. Use DEMO_SCHEDULED only when the person confirmed ' +
       'both day and time for the demo. Use DO_NOT_CALL whenever the person asked not to be called again. ' +
       "A person who clearly declines — for example says 'no me interesa' more than once — and gives no email, no callback time and no yes is NOT_INTERESTED, never INTERESTED_FOLLOW_UP. " +
       'Use NOT_SPANISH_SPEAKER when the person answered in English and said they do NOT speak Spanish (Anna says goodbye and hangs up). ' +
-      'IVR_NO_HUMAN only when the call stayed inside a phone menu with no human. A recording is never NOT_INTERESTED. ' +
+      'IVR_NO_HUMAN only when the call stayed inside a phone menu of options with no human; a voicemail greeting is VOICEMAIL, never IVR_NO_HUMAN. A recording is never NOT_INTERESTED. ' +
       'HUNG_UP when a person answered but the call ended before any of the other results (they hung up or the line dropped).',
   },
 };
@@ -405,6 +412,18 @@ export function usFallbackOutcome(callResult, transcript) {
   if (callResult === 'busy' || callResult === 'no_answer') return 'NO_ANSWER';
   if (callResult === 'failed') return 'TECHNICAL_FAILURE';
   return (Array.isArray(transcript) ? transcript : []).some(spoke) ? 'HUNG_UP' : 'SCREENED';
+}
+
+/**
+ * ElevenLabs' own line result wins over the model's label for machines (2026-12-04 c10-2): when
+ * call_result is 'voicemail' (its voicemail detection hung up), a NO_ANSWER / IVR_NO_HUMAN /
+ * TECHNICAL_FAILURE label is a voicemail. It matters for redials: one IVR_NO_HUMAN stops a lead
+ * for good, while VOICEMAIL keeps its later-day retries. Every other label (SCREENED, WRONG_NUMBER,
+ * DO_NOT_CALL, a real conversation...) is more specific and stays.
+ */
+const MACHINE_MISLABELS = new Set(['NO_ANSWER', 'IVR_NO_HUMAN', 'TECHNICAL_FAILURE']);
+export function usVoicemailOutcome(outcome, details) {
+  return details?.call_result === 'voicemail' && MACHINE_MISLABELS.has(outcome) ? 'VOICEMAIL' : outcome;
 }
 
 /**
