@@ -57,6 +57,8 @@ Deno.serve(async (req) => {
   const token = authorization.slice(7);
   const body = await req.json().catch(() => null);
   const usKey = Deno.env.get('ELEVENLABS_US_API_KEY') ?? '';
+  // Third account (2026-12-07): PLW USA — Recepción answers the US number's overflow there.
+  const inboundKey = Deno.env.get('ELEVENLABS_INBOUND_API_KEY') ?? '';
 
   // One call from a prospect's file (2026-12-04): the agent who owns the prospect hears Anna's
   // outbound and remarcador calls too. us_calls is admin-only and remarcador calls are not in
@@ -84,7 +86,7 @@ Deno.serve(async (req) => {
     ) as { kind?: string } | undefined;
     if (!call) return json({ error: 'Llamada no encontrada.' }, 404);
     // Anna's outbound and remarcador calls live on the US account; inbound ones may be on either.
-    const keys = (call.kind === 'entrante' ? [apiKey, usKey] : [usKey, apiKey]).filter(Boolean);
+    const keys = (call.kind === 'entrante' ? [inboundKey, apiKey, usKey] : [usKey, apiKey]).filter(Boolean);
     const upstream = await fetchRecording(keys, conversationId);
     if (!upstream.ok || !upstream.body) {
       console.error('ai-call-audio upstream', upstream.status);
@@ -109,8 +111,8 @@ Deno.serve(async (req) => {
   const id = dental ? body.dentalCallId : usCall ? body.usCallId : typeof body?.requestId === 'string' ? body.requestId : '';
   if (!UUID.test(id)) return json({ error: 'Solicitud no válida.' }, 400);
   // Anna's US calls start on the US account; everything else (and PLW USA — Recepción's
-  // requests, which can be on either) starts on the original one.
-  const apiKeys = (usCall ? [usKey, apiKey] : [apiKey, usKey]).filter(Boolean);
+  // requests, which can be on any of the three) starts on the original one.
+  const apiKeys = (usCall ? [usKey, apiKey] : [apiKey, usKey, inboundKey]).filter(Boolean);
 
   // The caller's own session: row-level security returns the call only to the customer's
   // agent (or, for a dental call, the agent who owns it) or an administrator, and rejects

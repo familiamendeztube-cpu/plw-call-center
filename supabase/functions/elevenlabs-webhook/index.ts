@@ -19,8 +19,13 @@ async function logFailure(db: SupabaseClient, reason: string, conversationId: st
 
 Deno.serve(async req => {
   if (req.method !== 'POST') return reply({ error: 'Method not allowed' }, 405);
-  // Two ElevenLabs accounts sign with their own secret: Costa Rica + clients, and the US campaign.
-  const secrets = [Deno.env.get('ELEVENLABS_WEBHOOK_SECRET'), Deno.env.get('ELEVENLABS_US_WEBHOOK_SECRET')]
+  // Each ElevenLabs account signs with its own secret: Costa Rica + clients, the US campaign,
+  // and (2026-12-07) the account PLW USA — Recepción answers US inbound calls on.
+  const secrets = [
+    Deno.env.get('ELEVENLABS_WEBHOOK_SECRET'),
+    Deno.env.get('ELEVENLABS_US_WEBHOOK_SECRET'),
+    Deno.env.get('ELEVENLABS_INBOUND_WEBHOOK_SECRET'),
+  ]
     .filter((secret): secret is string => (secret ?? '').length >= 16);
   // 503 so ElevenLabs retries instead of dropping calls while the secret is being set.
   if (!secrets.length) return reply({ error: 'Not configured' }, 503);
