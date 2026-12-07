@@ -1,5 +1,5 @@
 // ONE-OFF (owner 2026-12-03): the owner moved the US campaign to a NEW ElevenLabs account
-// (ELEVENLABS_US_API_KEY). The number +17547991065 is already imported there as
+// (ELEVENLABS_US_API_KEY). The number +17867330959 is already imported there as
 // "PLW USA — Hollywood" (sip trunk via Telnyx) but has no assigned agent, and the stored
 // agent id (agent_5001...) belongs to the OLD account. This lists agents read-only so the
 // operator can decide whether to reuse one or rebuild Anna with script c4. No writes.

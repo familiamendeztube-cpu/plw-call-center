@@ -125,7 +125,7 @@ test('the US number gets PLW USA — Recepción: only the agent changes, and it 
       patches.push(JSON.parse(init.body));
       assigned = { agent_id: 'agent_reception', agent_name: 'PLW USA — Recepción' };
     }
-    return { ok: true, status: 200, json: async () => ({ phone_number: '+17547991065', assigned_agent: assigned }) };
+    return { ok: true, status: 200, json: async () => ({ phone_number: '+17867330959', assigned_agent: assigned }) };
   };
   const result = await assignUsReception(db, 'key', fetchImpl);
   assert.deepEqual(patches, [{ agent_id: 'agent_reception' }], 'nothing but the agent is sent');

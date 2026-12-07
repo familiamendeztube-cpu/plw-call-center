@@ -119,6 +119,6 @@ describe('helpers', () => {
     expect(demoTextMessage(role, { contactName: '' }, '')).toMatch(
       /^Hola, le escribe el equipo de PLW/
     );
-    expect(demoTextMessage(role, { contactName: '' }, '')).toContain('(754) 799-1065');
+    expect(demoTextMessage(role, { contactName: '' }, '')).toContain('(786) 733-0959');
   });
 });

@@ -113,7 +113,7 @@ test('the c9 opening: two yeses, the short business name and the precomputed fir
   // "No tengo trabajo ahorita" / sick: offer another day and book it (owner 2026-12-03).
   assert.match(prompt, /SIN TRABAJO AHORITA O ENFERMO/);
   assert.match(prompt, /¿Le llamo el jueves en la mañana o mejor en la tarde\?/);
-  assert.match(US_SCRIPT_VERSION, /anna-2026-12-04-us-c10/, 'script version bumped for the c10 lean pass');
+  assert.match(US_SCRIPT_VERSION, /anna-2026-12-0[47]-us-c10/, 'script version bumped for the c10 lean pass');
   // Owner's 9-step flow (2026-12-02): one goal — a 10-minute PLW call.
   assert.match(prompt, /REGLA DEL OFICIO/);
   assert.match(prompt, /NUNCA use "plomería" por defecto/);
@@ -124,7 +124,7 @@ test('the c9 opening: two yeses, the short business name and the precomputed fir
   assert.doesNotMatch(prompt, /palabra por palabra:\s*"[^"]*minutito/, 'no permission question to say');
   assert.match(prompt, /ACEPTE \("Sí, por favor, gracias"\)/, 'a staff transfer is accepted');
   assert.match(prompt, /¿a qué hora le llamo hoy o mañana\?/, 'busy people get a callback time');
-  assert.ok(prompt.includes('(754) 799-1065') && /Nunca diga que no tiene un número/.test(prompt), 'Anna has PLW’s number');
+  assert.ok(prompt.includes('(786) 733-0959') && /Nunca diga que no tiene un número/.test(prompt), 'Anna has PLW’s number');
   assert.match(prompt, /nunca diga "¿En qué le puedo ayudar\?"/);
   assert.ok(prompt.includes(PLW_US_ADDRESS), 'the LA office address is in the prompt');
   assert.match(prompt, /ESTADOS UNIDOS/);

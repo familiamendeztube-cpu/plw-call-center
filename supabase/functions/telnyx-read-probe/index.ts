@@ -119,7 +119,7 @@ Deno.serve(async (req) => {
     out.phone_numbers_status = nums.status;
     out.phone_numbers = Array.isArray(numsData?.data)
       ? (numsData.data as Record<string, unknown>[])
-          .filter((n) => String(n.phone_number ?? '').includes('7547991065'))
+          .filter((n) => String(n.phone_number ?? '').includes('7867330959'))
           .map((n) => ({ id: n.id, phone_number: n.phone_number, connection_id: n.connection_id, status: n.status }))
       : numsData;
   } catch (e) {

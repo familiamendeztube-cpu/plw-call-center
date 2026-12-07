@@ -1,5 +1,5 @@
 // The ElevenLabs receptionists whose calls PLW stores: Costa Rica (4010 6199) and PLW USA —
-// Recepción (+1 754-799-1065, made by us-dialer/reception.js). Other agents are ignored.
+// Recepción (+1 786-733-0959, made by us-dialer/reception.js). Other agents are ignored.
 export const PLW_AGENT_ID = 'agent_8601m6hbjwamevz887627c1qp0sq';
 export const US_RECEPTION_AGENT_ID = 'agent_8501m8cq6azdfjdafr3x94rfec0a';
 const RECEPTION_AGENT_IDS = new Set([PLW_AGENT_ID, US_RECEPTION_AGENT_ID]);

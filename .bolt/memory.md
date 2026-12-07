@@ -4,7 +4,7 @@
 
 - PLW (Professional Latino Workers) voice-agent product for US-based small businesses (plumbing, auto repair, painting, etc.).
 - Two ElevenLabs agents: Anna (outbound dialer / sales) and "PLW USA – Recepción" (inbound receptionist/callback). Service: answering client calls for solopreneurs while they work; USD 200/month with website included free.
-- Inbound number +1 754-799-1065 routes to the AI receptionist. Outbound funnel history (731 calls → ~181 reached → 108 hung up) plus daily human-call analysis drives script iteration.
+- Inbound number +1 786-733-0959 routes to the AI receptionist. Outbound funnel history (731 calls → ~181 reached → 108 hung up) plus daily human-call analysis drives script iteration.
 - Spanish-first; English only after caller answers in English; Mandarin/Vietnamese used only as short demo phrases. Never claim unsupported languages.
 - Users/roles: owner (admin panel, `/acceso-administrador`), human agents Jose and Alejandro with an agent UI.
 

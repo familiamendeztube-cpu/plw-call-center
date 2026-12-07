@@ -94,11 +94,12 @@
 // turn.silence_end_call_timeout) never trigger a PATCH on their own. Bump it whenever only
 // such a setting changes. c10-2: VOICEMAIL is back in the plw_outcome codes (c6 had dropped it).
 // c10-3: same prompt; turn_eagerness 'patient' → 'normal' so voicemails hang up sooner.
-export const US_SCRIPT_VERSION = 'anna-2026-12-04-us-c10-3';
+// c10-4 (2026-12-07): same script; PLW's number is now (786) 733-0959 (was (754) 799-1065).
+export const US_SCRIPT_VERSION = 'anna-2026-12-07-us-c10-4';
 // c9-fix2: changed on every deploy-relevant edit so the `diag` dry run proves WHICH build is
 // live — a Publish that rolls the runner back shows an old marker without dialing a call.
 // t1 (2026-12-04): the prompt-size trial (usTrial.js); the live Anna's own config is unchanged.
-export const US_BUILD_MARKER = 'us-dialer-c10-3-trial-t1-20261204-no-override';
+export const US_BUILD_MARKER = 'us-dialer-c10-4-trial-t2-20261207-new-number';
 export const US_FIRST_MESSAGE = '{{first_line}}';
 // Eleven v4 Turbo; Melissa speaks Spanish (default), Siren speaks English (language tool).
 // Owner, 2026-11-30: GPT-6 Luna was too slow on calls → Gemini 3.5 Flash with minimal reasoning
@@ -110,7 +111,7 @@ export const US_VOICE_ES = 'kjHz50TasdqbpbfK4uaN'; // Melissa - Warm, Smiling an
 export const US_VOICE_EN = 'eXpIbVcVbLo8ZJQDlDnl'; // Siren - natural realistic podcast voice
 export const PLW_US_ADDRESS = '6725 Sunset Blvd, Los Angeles, CA 90028';
 // The Hollywood line: rings the agents first, then PLW USA — Recepción.
-export const PLW_US_PHONE_SPOKEN = '(754) 799-1065';
+export const PLW_US_PHONE_SPOKEN = '(786) 733-0959';
 export const US_PRICE_MONTHLY_USD = 200;
 
 // c10 lean pass (2026-12-04): Anna's model (Gemini) cost 118K credits on 12-03, ~43% of the day,
@@ -152,7 +153,7 @@ QUÉ OFRECE PLW (use solo esto; nada de tarifas, garantías ni resultados que no
 - PRECIO: solo el del paso 6.
 - NUNCA diga estadísticas (por ejemplo "el 70 % de las llamadas…").
 - MUESTRAS: no prometa enviar nada ni diga que algo ya fue enviado; si piden una muestra del sitio o de la voz, diga que una persona de PLW la envía por mensaje de texto después de esta llamada, cuando confirme su interés. El envío lo hace siempre una persona, nunca usted.
-- NÚMERO DE PLW: ${PLW_US_PHONE_SPOKEN} (contesta el equipo de PLW). Déselo a quien lo pida, despacio y en grupos: "siete cinco cuatro… siete nueve nueve… diez sesenta y cinco". Nunca diga que no tiene un número.
+- NÚMERO DE PLW: ${PLW_US_PHONE_SPOKEN} (contesta el equipo de PLW). Déselo a quien lo pida, despacio y en grupos: "siete ocho seis… siete tres tres… cero nueve cinco nueve". Nunca diga que no tiene un número.
 
 IDIOMA (regla dura — SOLO HISPANOHABLANTES):
 - APERTURA SIEMPRE EN ESPAÑOL (regla dura): su primer turno es SIEMPRE el saludo en español del paso 1, aunque contesten "Hello". Solo si la persona RESPONDE en inglés a ESA frase, pregunte UNA vez, palabra por palabra: "Do you speak Spanish?" ("¿Habla español?").

@@ -1,4 +1,4 @@
-// US SMS on Telnyx, from PLW's US number (us_dialer_runtime.caller_e164, +1 754-799-1065).
+// US SMS on Telnyx, from PLW's US number (us_dialer_runtime.caller_e164, +1 786-733-0959).
 // - Telnyx webhooks (?telnyx=1, signed with Ed25519): delivery results, and customers' texts,
 //   which land on the customer's SMS tab (record_sms_received).
 // - reply (any agent): texts a customer who agreed on a call or texted PLW, never after STOP;

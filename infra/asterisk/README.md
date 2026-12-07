@@ -183,14 +183,14 @@ plw-agents rotate agent-1
 
 **Current setup (set up by hand on 2026-11-26). Do not run `plw-telnyx` on this server; it refuses to anyway.**
 
-- Telnyx: FQDN connection **PLW-USA-ElevenLabs**, outbound credential authentication, US-only outbound profile, Hollywood number **+1 754-799-1065** assigned.
-- Agents' US calls: browser → this server → endpoint **plw-us-telnyx** → Telnyx. The dialplan sets the caller ID to +1 754-799-1065. Costa Rica calls still come in through the plw-inbound queue.
+- Telnyx: FQDN connection **PLW-USA-ElevenLabs**, outbound credential authentication, US-only outbound profile, US number **+1 786-733-0959** assigned (since 2026-12-07; it replaced +1 754-799-1065).
+- Agents' US calls: browser → this server → endpoint **plw-us-telnyx** → Telnyx. The dialplan sets the caller ID to +1 786-733-0959. Costa Rica calls still come in through the plw-inbound queue.
 - Calls to the Hollywood number go from Telnyx straight to the ElevenLabs agent **PLW USA — Demo** (the number is imported in ElevenLabs as **PLW USA — Hollywood**). They don't ring the agents.
 - Anna's US dialer (Marcador IA): not configured or tested yet. **Configurar** only reads ElevenLabs' number list, creates its own US agent, and saves the number and Alejandro's transfer address in PLW. It doesn't touch the Demo agent, the number's inbound assistant or Telnyx. Her transfer to Alejandro is still open: it's a SIP REFER to his browser login on this server, which only works if her calls run through this server.
 
 ### US number: greeting, then Alejandro, then the AI (2026-12-07)
 
-Route on the server (`plw-us-inbound`, `/etc/asterisk/extensions_plw_us_inbound.conf`): Telnyx → `Answer()` → `Playback(/var/lib/asterisk/sounds/custom/plw-us-greeting)` → `Queue(plw-inbound,r,,,30)` → if nobody answers, `Dial(PJSIP/elevenlabs-overflow/sip:+17547991065@sip.rtc.elevenlabs.io…)`. The greeting is [sounds/plw-us-greeting.wav](sounds/plw-us-greeting.wav) (Melissa, Eleven v4 with emotion tags, 12.8 s, 8 kHz mono; owner picked take B of three): "¡Hola! ¿Recibió una llamada de nosotros? ¡ Somos Professional Latino Workers… Quédese en línea mientras le transfiero con uno de nuestros agentes." The AI is PLW USA — Recepción on the third ElevenLabs account (`ELEVENLABS_INBOUND_API_KEY`), which holds +1 754-799-1065 for inbound only, from this server's address. Telnyx sends the number to this server, never straight to ElevenLabs (owner, 2026-12-07).
+Route on the server (`plw-us-inbound`, `/etc/asterisk/extensions_plw_us_inbound.conf`): Telnyx → `Answer()` → `Playback(/var/lib/asterisk/sounds/custom/plw-us-greeting)` → `Queue(plw-inbound,r,,,30)` → if nobody answers, `Dial(PJSIP/elevenlabs-overflow/sip:+17867330959@sip.rtc.elevenlabs.io…)`. The greeting is [sounds/plw-us-greeting.wav](sounds/plw-us-greeting.wav) (Melissa, Eleven v4 with emotion tags, 12.8 s, 8 kHz mono; owner picked take B of three): "¡Hola! ¿Recibió una llamada de nosotros? ¡ Somos Professional Latino Workers… Quédese en línea mientras le transfiero con uno de nuestros agentes." The AI is PLW USA — Recepción on the third ElevenLabs account (`ELEVENLABS_INBOUND_API_KEY`), which holds +1 786-733-0959 for inbound only, from this server's address. Telnyx sends the number to this server, never straight to ElevenLabs (owner, 2026-12-07).
 
 ### Calls to the US number that drop (found 2026-12-03)
 

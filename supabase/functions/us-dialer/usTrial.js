@@ -15,7 +15,7 @@ import { usLeanPrompt, usOpeningPrompt, usSalesPrompt } from './usScriptLean.js'
 
 export const TRIAL_SETTINGS_KEY = 'us_prompt_trial';
 // Bump to re-create/PATCH the trial agents (also re-enables an arm that was switched off).
-export const US_TRIAL_VERSION = 'trial-2026-12-04-t1';
+export const US_TRIAL_VERSION = 'trial-2026-12-07-t2';
 // Share of the calls per trial arm; the rest stay on the live Anna ('control').
 export const TRIAL_SHARES = { lean: 1 / 3, twostep: 1 / 3 };
 export const TRIAL_ARMS = Object.keys(TRIAL_SHARES);

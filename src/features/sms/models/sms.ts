@@ -1,7 +1,7 @@
 import type { Message } from '@/features/inbox/models/message';
 
 /** PLW's US number: customers text it, and agents' replies come from it. */
-export const PLW_US_SMS_NUMBER = '(754) 799-1065';
+export const PLW_US_SMS_NUMBER = '(786) 733-0959';
 /**
  * Longest text an agent may send. Telnyx sends at most 10 parts, and a text with á, í, ó or ú
  * (almost every Spanish one) goes in parts of 67 characters: 670 in all, minus the ~74 of the
