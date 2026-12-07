@@ -41,6 +41,8 @@ const RING_VOLUME = 0.5;
 const AUTHENTICATION_ERROR = 'Authentication Error';
 const AUDIO_LOST_CAUSE = 'RTP Timeout';
 const LOCAL_CANCEL_CAUSE = 'Canceled';
+// JsSIP's cause when either side hangs up a call that was answered: a normal end, not a failure.
+const HUNG_UP_CAUSE = 'Terminated';
 
 const OK: ConnectorResult = { ok: true, message: '' };
 const NO_CALL = 'No hay ninguna llamada en curso.';
@@ -91,7 +93,9 @@ function microphoneMessage(error: unknown): string {
 
 function failureMessage(cause: string, direction: CallSnapshot['direction']): string | undefined {
   if (cause === AUDIO_LOST_CAUSE) return FAILURE_MESSAGES[cause];
-  if (direction === 'inbound' || cause === LOCAL_CANCEL_CAUSE) return undefined;
+  if (direction === 'inbound' || cause === LOCAL_CANCEL_CAUSE || cause === HUNG_UP_CAUSE) {
+    return undefined;
+  }
   return FAILURE_MESSAGES[cause] ?? CALL_FAILED;
 }
 
