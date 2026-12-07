@@ -148,6 +148,13 @@ The app needs no rollback. Without a working server the phone panel shows an err
 plw-agents setup agent-1 agent-2
 ```
 
+A new login starts in `from-agents`, which only dials Costa Rica: a US number fails with **El número no existe o no está permitido**. Give it the US route that agent-1 and agent-2 use (since 2026-12-07), changing `agent-N`:
+
+```bash
+sed -i '/^auth=agent-N$/{n;s/^context=.*/context=plw-alejandro-out/}' /etc/asterisk/pjsip_agents.conf
+asterisk -rx 'module reload res_pjsip.so'
+```
+
 **Replace a password**, for example when someone leaves. Do this as well as disabling them in the app, because disabling only stops the app from handing out the password. A login the person already copied keeps working until it is replaced. Then repeat step 4.
 
 ```bash
