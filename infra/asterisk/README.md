@@ -181,6 +181,10 @@ plw-agents rotate agent-1
 - Calls to the Hollywood number go from Telnyx straight to the ElevenLabs agent **PLW USA — Demo** (the number is imported in ElevenLabs as **PLW USA — Hollywood**). They don't ring the agents.
 - Anna's US dialer (Marcador IA): not configured or tested yet. **Configurar** only reads ElevenLabs' number list, creates its own US agent, and saves the number and Alejandro's transfer address in PLW. It doesn't touch the Demo agent, the number's inbound assistant or Telnyx. Her transfer to Alejandro is still open: it's a SIP REFER to his browser login on this server, which only works if her calls run through this server.
 
+### US number: greeting, then Alejandro, then the AI (2026-12-07)
+
+Route on the server (`plw-us-inbound`, `/etc/asterisk/extensions_plw_us_inbound.conf`): Telnyx → `Answer()` → `Playback(/var/lib/asterisk/sounds/custom/plw-us-greeting)` → `Queue(plw-inbound,r,,,30)` → if nobody answers, `Dial(PJSIP/elevenlabs-overflow/sip:+17547991065@sip.rtc.elevenlabs.io…)`. The greeting is [sounds/plw-us-greeting.wav](sounds/plw-us-greeting.wav) (Melissa, 13 s, 8 kHz mono): "Hola, ¿recibió una llamada de nosotros? Somos Professional Latino Workers… Quédese en línea mientras le transfiero con uno de nuestros agentes." The AI is PLW USA — Recepción on the third ElevenLabs account (`ELEVENLABS_INBOUND_API_KEY`), which holds +1 754-799-1065 for inbound only, from this server's address. Telnyx sends the number to this server, never straight to ElevenLabs (owner, 2026-12-07).
+
 ### Calls to the US number that drop (found 2026-12-03)
 
 Since 11-26 most calls to the US number that no agent answers are cut at 0 seconds: the phone server picks up, finds nobody in the queue and hangs up. The AI receptionist hasn't taken a single call since 11-26. The Costa Rica route (`plw-dental-ring` in `dental/plw-dental.sh`) does it right: 30 s in the queue, then the AI. Make the US route do the same. PLW now turns every missed call from a customer or a business Anna called into a "Devolver llamada perdida" follow-up, but the caller should reach someone the first time.
