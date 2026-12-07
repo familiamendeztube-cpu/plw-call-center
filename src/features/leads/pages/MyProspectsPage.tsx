@@ -128,7 +128,20 @@ export function MyProspectsPage() {
                   <p className="mt-1.5 truncate text-sm font-semibold text-plw-ink">
                     {prospect.businessName}
                   </p>
-                  {prospect.phone ? (
+                  {prospect.businessCategory ? (
+                    <p className="mt-0.5 truncate text-xs text-neutral-600">
+                      {prospect.businessCategory}
+                    </p>
+                  ) : null}
+                  {/* tel: opens the cell phone's own dialer when the app is open on a phone. */}
+                  {dialable ? (
+                    <a
+                      href={`tel:${dialable}`}
+                      className="mt-0.5 inline-block py-1 text-sm font-medium text-plw-navy underline underline-offset-2"
+                    >
+                      {prospect.phone}
+                    </a>
+                  ) : prospect.phone ? (
                     <p className="mt-0.5 text-xs text-neutral-600">{prospect.phone}</p>
                   ) : null}
                   {heard ? (

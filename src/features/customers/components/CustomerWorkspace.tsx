@@ -222,7 +222,14 @@ export function CustomerWorkspace({
             <div>
               <dt className="text-xs text-neutral-500">Teléfono</dt>
               <dd className="flex flex-wrap items-center gap-2 font-medium text-plw-ink">
-                {prospect.phone}
+                {/* tel: opens the cell phone's own dialer when the app is open on a phone. */}
+                {dialable ? (
+                  <a href={`tel:${dialable}`} className="py-1 text-plw-navy underline underline-offset-2">
+                    {prospect.phone}
+                  </a>
+                ) : (
+                  prospect.phone
+                )}
                 <CopyButton value={prospect.phone} label={`Copiar el número ${prospect.phone}`} />
               </dd>
             </div>

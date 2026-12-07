@@ -1,0 +1,119 @@
+/*
+# El remarcador de Anna no llama las listas que son para un agente (2026-12-07)
+
+1. Resumen
+   - El dueño cargó la lista "Oficios latinos sin página web" para que Alejandro la llame
+     desde su teléfono: "I dont want this to go to the AI Dialer".
+   - Esos clientes llevan source = 'lista_agente'. El marcador principal ya no los toca (solo
+     llama us_leads, y salta todo número que ya es cliente). El remarcador sí llamaba a
+     cualquier cliente; ahora salta 'lista_agente' igual que salta 'whatsapp'.
+   - Única diferencia con 20261203233857: la línea de source.
+*/
+
+CREATE OR REPLACE FUNCTION public.claim_remarker_call(p_now timestamptz DEFAULT now())
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+v_runtime public.prospect_remarker_runtime%ROWTYPE;
+v_prospect public.prospects%ROWTYPE;
+v_prospect_id uuid;
+v_call uuid;
+v_free_lines integer;
+BEGIN
+-- One claim at a time for the remarker (separate lock from the main dialer's 72104104).
+PERFORM pg_advisory_xact_lock(72104105);
+SELECT * INTO v_runtime FROM public.prospect_remarker_runtime WHERE id = 1 FOR UPDATE;
+IF v_runtime.paused OR v_runtime.stop_requested THEN
+RETURN NULL;
+END IF;
+-- Rule 5: the remarker only dials while the MAIN dialer is paused, stopped, unverified
+-- — or has already reached its own daily cap (done for the day).
+IF EXISTS (
+SELECT 1 FROM public.us_dialer_runtime m
+WHERE m.id = 1 AND NOT m.paused AND NOT m.stop_requested AND m.scheduler_ready
+AND m.config_verified_at IS NOT NULL
+AND m.dialed_today < m.daily_cap
+) THEN
+RETURN NULL;
+END IF;
+-- ...and the two dialers together never exceed 10 lines.
+v_free_lines := 10
+- (SELECT count(*) FROM public.us_calls WHERE state IN ('reserved', 'started', 'uncertain'))
+- (SELECT count(*) FROM public.prospect_remarker_calls WHERE state IN ('reserved', 'started', 'uncertain'));
+IF v_free_lines > v_runtime.max_lines THEN
+v_free_lines := v_runtime.max_lines;
+END IF;
+IF v_free_lines <= 0
+OR (SELECT count(*) FROM public.prospect_remarker_calls WHERE state IN ('reserved', 'started', 'uncertain'))
+>= v_free_lines THEN
+RETURN NULL;
+END IF;
+IF v_runtime.checked_at IS DISTINCT FROM (p_now AT TIME ZONE 'America/Los_Angeles')::date THEN
+UPDATE public.prospect_remarker_runtime
+SET checked_at = (p_now AT TIME ZONE 'America/Los_Angeles')::date, dialed_today = 0
+WHERE id = 1;
+v_runtime.dialed_today := 0;
+END IF;
+IF v_runtime.dialed_today >= v_runtime.daily_cap THEN
+RETURN NULL;
+END IF;
+
+-- Owner rule 1: bottom of the list up = oldest prospects first. Rule 3 exclusions inline.
+-- Owner 2026-12-03: US only — Costa Rica (WhatsApp source, +506 or 8-digit phones) never called.
+WITH candidates AS (
+SELECT p.id
+FROM public.prospects p
+WHERE NOT p.is_test
+AND (
+regexp_replace(COALESCE(p.phone, ''), '\D', '', 'g') ~ '^\d{10}$'
+OR regexp_replace(COALESCE(p.phone, ''), '\D', '', 'g') ~ '^1\d{10}$'
+)
+AND p.source NOT IN ('whatsapp', 'lista_agente')
+AND regexp_replace(COALESCE(p.phone, ''), '\D', '', 'g') !~ '^\d{8}$'
+AND regexp_replace(COALESCE(p.phone, ''), '\D', '', 'g') !~ '^506'
+AND NOT EXISTS (
+SELECT 1 FROM public.ai_outbound_do_not_call d
+WHERE public.phone_key(d.phone) = public.phone_key(p.phone)
+)
+AND NOT EXISTS (
+SELECT 1 FROM public.prospect_remarker_calls bad
+WHERE bad.prospect_id = p.id AND bad.outcome IN ('DO_NOT_CALL', 'WRONG_NUMBER')
+)
+AND (p.next_follow_up_at IS NULL OR p.next_follow_up_at <= p_now)
+AND NOT EXISTS (
+SELECT 1 FROM public.followups f
+WHERE f.prospect_id = p.id AND NOT f.completed AND f.due_at > p_now
+)
+AND NOT EXISTS (
+SELECT 1 FROM public.prospect_remarker_calls rc
+WHERE rc.prospect_id = p.id AND rc.round_no = v_runtime.round_no
+)
+AND public.us_window_open('America/Chicago', p_now, '09:00'::time, '17:00'::time)
+)
+SELECT id INTO v_prospect_id
+FROM candidates
+ORDER BY created_at, id
+LIMIT 1;
+IF NOT FOUND THEN
+RETURN NULL;
+END IF;
+
+SELECT * INTO v_prospect FROM public.prospects WHERE id = v_prospect_id;
+INSERT INTO public.prospect_remarker_calls (prospect_id, round_no, phone, provider_agent_id)
+VALUES (v_prospect.id, v_runtime.round_no, v_prospect.phone, NULL)
+RETURNING id INTO v_call;
+UPDATE public.prospect_remarker_runtime SET dialed_today = dialed_today + 1 WHERE id = 1;
+RETURN jsonb_build_object(
+'call', jsonb_build_object('id', v_call, 'phone', v_prospect.phone,
+'prospect_id', v_prospect.id, 'round_no', v_runtime.round_no),
+'prospect', jsonb_build_object('id', v_prospect.id, 'business_name', v_prospect.business_name,
+'contact_name', v_prospect.contact_name, 'business_category', v_prospect.business_category)
+);
+END
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.claim_remarker_call(timestamptz) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.claim_remarker_call(timestamptz) TO service_role;
