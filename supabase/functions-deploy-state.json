@@ -37,10 +37,6 @@
       "hasChanged": false,
       "hash": "6d7da29f34c28a0bc958aca8c97b89c41ddcfb5df41c0e47695ebba6699ce7b0"
     },
-    "elevenlabs-reimport-us": {
-      "hasChanged": false,
-      "hash": "898f7ed195b8a9ea48e0cce4fe3b55b39a61143da40c7cc1afd8f05a6e7af3f7"
-    },
     "elevenlabs-webhook": {
       "hasChanged": false,
       "hash": "b46c6afa152de497934f9c3481c2656590d9b7f3724f945acba6e85bc3eef648"
@@ -80,10 +76,6 @@
     "telephony": {
       "hasChanged": false,
       "hash": "f4a9548bfb34c7bd1f231fea9e68f2ccd787eb7d12a0de103ae945d80b3f770e"
-    },
-    "telnyx-inbound-switch": {
-      "hasChanged": false,
-      "hash": "e2eb5f26d7d5393861927a8fb40d09a52ef2a0a080609979aafb202a297a2f31"
     },
     "telnyx-read-probe": {
       "hasChanged": false,

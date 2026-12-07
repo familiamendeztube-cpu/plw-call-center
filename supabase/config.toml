@@ -81,18 +81,10 @@ verify_jwt = false
 # One-off read-only ElevenLabs probe (phone numbers + outbound rejection reason); scheduler key only.
 verify_jwt = false
 
-[functions.elevenlabs-reimport-us]
-# ONE-OFF: re-imports the US number into ElevenLabs after it vanished, assigns Anna, saves the id.
-verify_jwt = false
-
 [functions.elevenlabs-list-agents]
 # One-off read-only listing of agents on the NEW ElevenLabs account; scheduler key only.
 verify_jwt = false
 
 [functions.elevenlabs-assign-us]
 # ONE-OFF: assigns the US number on the NEW ElevenLabs account to Anna's US agent.
-verify_jwt = false
-
-[functions.telnyx-inbound-switch]
-# ONE-OFF: points PLW-USA-ElevenLabs' inbound FQDN at ElevenLabs (or back). Runner key only.
 verify_jwt = false
