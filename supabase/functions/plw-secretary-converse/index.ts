@@ -39,6 +39,8 @@ import {
   type ConverseId,
 } from './grounding.ts';
 
+// Owner, 2026-12-08: the demo runs on the call center's ElevenLabs account (the one PLW USA —
+// Recepción answers on, ELEVENLABS_INBOUND_API_KEY), not the old Costa Rica account.
 // Same verified voice profile as plw-tourism-voice (see scripts/lib/verifyElevenModel.mjs).
 const MODEL = Deno.env.get('ELEVENLABS_TTS_MODEL') ?? 'eleven_multilingual_v2';
 // ELEVENLABS_PREVIEW_VOICE_ID was never set, so every demo spoke with a stock English voice.
@@ -283,7 +285,7 @@ async function liveDemo(action: 'status' | 'start', rawToken: unknown, origin: s
   const usedUp = json({ ...shared, allowed: false, remaining: 0, message: DEMO_USED_UP }, 200, origin);
   if (remaining === 0) return usedUp;
 
-  const apiKey = Deno.env.get('ELEVENLABS_API_KEY');
+  const apiKey = Deno.env.get('ELEVENLABS_INBOUND_API_KEY');
   const agentId = apiKey ? await ensureDemoAgent(db, apiKey, await previewVoiceId(db)) : null;
   if (!apiKey || !agentId) {
     return json({ error: 'La demostración no está disponible en este momento.' }, 503, origin);
@@ -352,7 +354,7 @@ Deno.serve(async (req) => {
     if (parsed.audio.byteLength === 0) {
       return json({ error: 'La grabación llegó vacía. Intente de nuevo.' }, 400, origin);
     }
-    const apiKey = Deno.env.get('ELEVENLABS_API_KEY');
+    const apiKey = Deno.env.get('ELEVENLABS_INBOUND_API_KEY');
     if (!apiKey) {
       return json(
         { error: 'El reconocimiento de voz no está disponible. Puede escribir su pregunta.', unavailable: 'stt' },
@@ -381,7 +383,7 @@ Deno.serve(async (req) => {
     .eq('cache_key', ckey)
     .maybeSingle();
 
-  const apiKey = Deno.env.get('ELEVENLABS_API_KEY');
+  const apiKey = Deno.env.get('ELEVENLABS_INBOUND_API_KEY');
   let mp3: Uint8Array | null = null;
   if (cached?.audio_base64) {
     mp3 = Uint8Array.from(atob(cached.audio_base64), (ch) => ch.charCodeAt(0));

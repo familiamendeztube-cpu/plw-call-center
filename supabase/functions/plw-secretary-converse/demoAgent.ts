@@ -2,8 +2,11 @@
 // whichever business the preview link belongs to. Pure functions only (tested in
 // scripts/lib/secretaryDemo.test.mjs); index.ts does the network calls.
 
-/** Bump to re-PATCH the live agent on the next demo start. */
-export const DEMO_AGENT_VERSION = 'secretaria-demo-2026-11-26b';
+/**
+ * Bump to re-PATCH the live agent on the next demo start. 12-08: bumped for the move to the call
+ * center's account: the saved agent is on the old account, so the PATCH 404s and a new one is made.
+ */
+export const DEMO_AGENT_VERSION = 'secretaria-demo-2026-12-08';
 export const DEMO_SETTINGS_KEY = 'secretary_demo_agent';
 export const DEMO_LIMITS = { conversations: 3, questions: 10, minutes: 5 } as const;
 export const PLW_CONTACT = '6725 Sunset Blvd, Los Angeles, CA 90028';
