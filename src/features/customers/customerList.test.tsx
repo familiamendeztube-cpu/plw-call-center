@@ -58,14 +58,18 @@ test('a phone number is found however the agent types it', () => {
   expect(matchesCustomerQuery({ ...prospect, phone: '' }, '8888')).toBe(false);
 });
 
-function renderCustomers() {
+/** withoutConversations: customers loaded straight into the database have no conversation. */
+function renderCustomers(withoutConversations = false) {
   const services = createDemoServices(NOW);
   const auth = {
     ...services.auth,
     restoreSession: async () => ({ session: AGENT_1, notice: null }),
   };
+  const inbox = withoutConversations
+    ? { ...services.inbox, listConversations: async () => [] }
+    : services.inbox;
   render(
-    <ServicesContext.Provider value={{ ...services, auth }}>
+    <ServicesContext.Provider value={{ ...services, auth, inbox }}>
       <AuthProvider authService={auth}>
         <TelephonyProvider connector={services.telephony}>
           <MemoryRouter initialEntries={['/clientes']}>
@@ -107,4 +111,13 @@ test('the stage tags filter the list and follow a stage change at once', async (
   expect(tags().getByRole('button', { name: 'Contactado 0' })).toBeTruthy();
   expect(screen.getByText('Ningún cliente coincide con la búsqueda o la etapa.')).toBeTruthy();
   // Many clicks and keystrokes: the default 5 s runs out when the whole suite shares the machine.
+}, 20_000);
+
+test('a customer without a conversation still has the stage menu', async () => {
+  const user = userEvent.setup();
+  renderCustomers(true);
+  await user.click(await screen.findByRole('button', { name: /Panadería Los Cedros Demo/ }));
+  expect(await screen.findByText('Este cliente todavía no tiene correos.')).toBeTruthy();
+  await user.selectOptions(screen.getByLabelText('Etapa de venta'), 'interested');
+  await tags().findByRole('button', { name: 'Interesado 1' });
 }, 20_000);

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { ConversationPane } from '@/features/inbox/components/ConversationPane';
+import { ThreadHeader } from '@/features/inbox/components/ThreadHeader';
 import { CustomerOfferPanel } from '@/features/customers/components/CustomerOfferPanel';
 import { CustomerMaterialsPanel } from '@/features/customers/components/CustomerMaterialsPanel';
 import { ScheduleFollowupDialog } from '@/features/followups/components/ScheduleFollowupDialog';
@@ -377,16 +378,28 @@ export function CustomerWorkspace({
               channelDetails={callDetails}
               onProspectChange={onProspectChange}
             />
-          ) : callDetails ? (
-            <div className="p-5">{callDetails}</div>
           ) : (
-            <div className="p-6">
-              <StatusMessage
-                tone="empty"
-                title="Este cliente todavía no tiene correos."
-                description="Cuando haya una conversación, aparecerá aquí."
-              />
-            </div>
+            <>
+              {/* No conversation (e.g. a list loaded for the agent): the stage is set here instead. */}
+              {agentId && onProspectChange ? (
+                <ThreadHeader
+                  prospect={prospect}
+                  ownerName={agentNames[agentId] ?? 'Agente'}
+                  onProspectChange={onProspectChange}
+                />
+              ) : null}
+              {callDetails ? (
+                <div className="p-5">{callDetails}</div>
+              ) : (
+                <div className="p-6">
+                  <StatusMessage
+                    tone="empty"
+                    title="Este cliente todavía no tiene correos."
+                    description="Cuando haya una conversación, aparecerá aquí."
+                  />
+                </div>
+              )}
+            </>
           )
         ) : null}
         {tab === 'oferta' ? (
