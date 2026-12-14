@@ -26,6 +26,7 @@ export const ADMIN_NAV_ITEMS: NavItem[] = [
   { to: '/admin/seguimientos', label: 'Seguimientos' },
   { to: '/admin/material-comercial', label: 'Material comercial' },
   { to: '/admin/integraciones', label: 'Integraciones' },
+  { to: '/admin/outreach', label: 'Outreach Manager' },
   { to: '/admin/registro', label: 'Registro' },
   { to: '/admin/configuracion', label: 'Configuración' },
 ];

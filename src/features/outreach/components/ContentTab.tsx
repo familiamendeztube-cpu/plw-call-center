@@ -1,0 +1,503 @@
+import { useState } from 'react';
+import { useAsync } from '@/app/useAsync';
+import { Badge } from '@/components/ui/Badge';
+import { Button } from '@/components/ui/Button';
+import { Dialog } from '@/components/ui/Dialog';
+import { Drawer } from '@/components/ui/Drawer';
+import { Panel } from '@/components/ui/Panel';
+import { TextField } from '@/components/ui/TextField';
+import { Select } from '@/features/outreach/components/LeadsTab';
+import {
+  ConfirmButton,
+  ErrorLine,
+  Loaded,
+  Pager,
+  SafeLink,
+  TextArea,
+} from '@/features/outreach/components/shared';
+import { fmt, useWrite } from '@/features/outreach/outreachHelpers';
+import {
+  outreachAdmin,
+  type ContentPreview,
+  type ContentReview,
+  type ImportView,
+} from '@/features/outreach/services/outreachAdminService';
+
+export const MAX_OPENING_WORDS = 25;
+// Same rule as the database: the campaign template already introduces PLW.
+const PITCH = /\bPLW\b|professional\s+latino/i;
+const asText = (item: unknown) => (typeof item === 'string' ? item : JSON.stringify(item));
+const list = (value: unknown) => (Array.isArray(value) ? value : []);
+
+export function ContentTab() {
+  const [reviewStatus, setReviewStatus] = useState('pending_review');
+  const [page, setPage] = useState(1);
+  const [open, setOpen] = useState<ContentReview | null>(null);
+  const { state, reload } = useAsync(
+    () => outreachAdmin.listContent({ reviewStatus, page }),
+    [reviewStatus, page]
+  );
+
+  return (
+    <Panel className="overflow-hidden">
+      <div className="flex flex-wrap items-end gap-3 border-b border-neutral-200 p-4">
+        <Select
+          label="Review status"
+          value={reviewStatus}
+          onChange={(value) => {
+            setReviewStatus(value);
+            setPage(1);
+          }}
+          options={['pending_review', 'approved', 'rejected']}
+        />
+      </div>
+      <Loaded state={state}>
+        {(data) => (
+          <>
+            <ul className="divide-y divide-neutral-200">
+              {data.rows.length === 0 ? (
+                <li className="px-4 py-8 text-center text-neutral-500">Nothing to review.</li>
+              ) : null}
+              {data.rows.map((review) => (
+                <li
+                  key={review.id}
+                  className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="font-medium text-plw-ink">{review.business_name ?? '—'}</div>
+                    <div className="truncate text-neutral-600">{review.personalized_opening}</div>
+                  </div>
+                  <Badge tone={review.recounted_words > MAX_OPENING_WORDS ? 'danger' : 'neutral'}>
+                    {review.recounted_words} words
+                  </Badge>
+                  <Badge>{review.review_status.replace(/_/g, ' ')}</Badge>
+                  <Button size="sm" variant="secondary" onClick={() => setOpen(review)}>
+                    Review
+                  </Button>
+                </li>
+              ))}
+            </ul>
+            <Pager page={page} total={data.total} onPage={setPage} />
+          </>
+        )}
+      </Loaded>
+      <Drawer
+        open={open !== null}
+        title="AI opening review"
+        side="right"
+        wide
+        onClose={() => setOpen(null)}
+      >
+        {open ? (
+          <ReviewPanel
+            key={open.id}
+            review={open}
+            onDone={() => {
+              setOpen(null);
+              reload();
+            }}
+            onSettled={reload}
+          />
+        ) : null}
+      </Drawer>
+    </Panel>
+  );
+}
+
+function ReviewPanel({
+  review,
+  onDone,
+  onSettled,
+}: {
+  review: ContentReview;
+  onDone: () => void;
+  onSettled: () => void;
+}) {
+  const [checks, setChecks] = useState({
+    evidenceGrounded: false,
+    noUnsupportedClaims: false,
+    noRepeatedPitch: false,
+  });
+  const [notes, setNotes] = useState('');
+  const write = useWrite(onSettled);
+  const tooLong = review.recounted_words > MAX_OPENING_WORDS;
+  const pitch = PITCH.test(review.personalized_opening);
+  const evidence = list(review.evidence_used);
+  const warnings = list(review.validation_warnings);
+  const pending = review.review_status === 'pending_review';
+  const notesOk = notes.trim().length >= 3;
+  const canApprove =
+    pending &&
+    notesOk &&
+    !tooLong &&
+    !pitch &&
+    evidence.length > 0 &&
+    Object.values(checks).every(Boolean);
+
+  const decide = async (decision: 'approved' | 'rejected') => {
+    const done = await write.run(() =>
+      outreachAdmin.reviewContent({
+        reviewId: review.id,
+        decision,
+        notes,
+        expectedOpening: review.personalized_opening,
+        ...checks,
+      })
+    );
+    if (done) onDone();
+  };
+
+  return (
+    <div className="flex flex-col gap-6 p-4 text-sm">
+      <section>
+        <h3 className="text-lg font-semibold text-plw-ink">{review.business_name ?? '—'}</h3>
+        {review.is_internal_test ? <Badge tone="warning">Internal test record</Badge> : null}
+        <p className="mt-1 text-neutral-600">
+          {[review.contact_name, review.job_title, review.email].filter(Boolean).join(' · ')}
+        </p>
+        <p className="text-neutral-600">
+          {[review.business_category, [review.city, review.state].filter(Boolean).join(', ')]
+            .filter(Boolean)
+            .join(' · ')}
+          {review.rating !== null
+            ? ` · ${review.rating}★ (${review.review_count ?? 0} reviews)`
+            : ''}
+          {review.lead_score !== null ? ` · score ${review.lead_score}` : ''}
+        </p>
+        <SafeLink href={review.website} />
+      </section>
+
+      <section>
+        <h4 className="font-semibold text-plw-ink">Personalized opening</h4>
+        <blockquote className="mt-2 whitespace-pre-wrap rounded-lg border border-neutral-200 bg-white/[0.04] p-3 text-plw-ink">
+          {review.personalized_opening}
+        </blockquote>
+        <p className={tooLong ? 'mt-1 text-danger-700' : 'mt-1 text-neutral-500'}>
+          {review.recounted_words} words (maximum {MAX_OPENING_WORDS})
+        </p>
+        {pitch ? (
+          <p className="text-danger-700">
+            Mentions PLW: the template already has the pitch, so this cannot be approved.
+          </p>
+        ) : null}
+        {warnings.length ? (
+          <ul className="mt-2 list-disc pl-5 text-warning-700" aria-label="Validation warnings">
+            {warnings.map((warning, index) => (
+              <li key={index}>{asText(warning)}</li>
+            ))}
+          </ul>
+        ) : null}
+      </section>
+
+      <section>
+        <h4 className="font-semibold text-plw-ink">Evidence the AI used</h4>
+        {evidence.length === 0 ? (
+          <p className="text-danger-700">No evidence recorded: this opening cannot be approved.</p>
+        ) : null}
+        <ul className="mt-2 list-disc pl-5">
+          {evidence.map((item, index) => (
+            <li key={index} className="break-words">
+              {asText(item)}
+            </li>
+          ))}
+        </ul>
+        <p className="mt-1 text-xs text-neutral-500">
+          Compare each item with the business data above before attesting.
+        </p>
+      </section>
+
+      <EmailPreview reviewId={review.id} />
+
+      {pending ? (
+        <section className="flex flex-col gap-3">
+          <h4 className="font-semibold text-plw-ink">Decision</h4>
+          {(
+            [
+              [
+                'evidenceGrounded',
+                'Every claim is grounded in the evidence and the real business data',
+              ],
+              ['noUnsupportedClaims', 'No unsupported claims, numbers or promises'],
+              ['noRepeatedPitch', 'Does not repeat the PLW pitch'],
+            ] as const
+          ).map(([key, label]) => (
+            <label key={key} className="flex items-start gap-2">
+              <input
+                type="checkbox"
+                checked={checks[key]}
+                onChange={(event) =>
+                  setChecks((current) => ({ ...current, [key]: event.target.checked }))
+                }
+              />
+              <span>{label}</span>
+            </label>
+          ))}
+          <TextArea
+            label="Review notes"
+            hint="Required for approval and rejection."
+            value={notes}
+            maxLength={2000}
+            onChange={(event) => setNotes(event.target.value)}
+          />
+          <div className="flex flex-wrap gap-3">
+            <ConfirmButton
+              variant="success"
+              label="Approve opening"
+              confirmLabel="Confirm: approve opening"
+              disabled={!canApprove || write.busy}
+              onConfirm={() => decide('approved')}
+            />
+            <ConfirmButton
+              variant="danger"
+              label="Reject opening"
+              confirmLabel="Confirm: reject opening"
+              disabled={!notesOk || write.busy}
+              onConfirm={() => decide('rejected')}
+            />
+          </div>
+          <p className="text-xs text-neutral-500">
+            Approving does not send anything. Import to the paused campaign is done by Workflow 03.
+          </p>
+          <ErrorLine message={write.error} />
+        </section>
+      ) : (
+        <section>
+          <h4 className="font-semibold text-plw-ink">Decision</h4>
+          <p>
+            {review.review_status} by {review.reviewed_by ?? '—'} on {fmt(review.reviewed_at)}
+          </p>
+          <p className="text-neutral-600">{review.review_notes}</p>
+        </section>
+      )}
+    </div>
+  );
+}
+
+/** The server turns the template into plain text; it is shown as text, so nothing in it can load or run. */
+export function EmailPreview({ reviewId }: { reviewId: string }) {
+  const [preview, setPreview] = useState<ContentPreview | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const load = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      setPreview(await outreachAdmin.preview(reviewId));
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Could not load the preview.');
+    } finally {
+      setLoading(false);
+    }
+  };
+  const template = preview?.template;
+
+  return (
+    <section aria-label="Email preview">
+      <div className="flex items-center justify-between gap-3">
+        <h4 className="font-semibold text-plw-ink">Email preview</h4>
+        <Button size="sm" variant="secondary" disabled={loading} onClick={load}>
+          {preview ? 'Reload preview' : 'Show preview'}
+        </Button>
+      </div>
+      <ErrorLine message={error} />
+      {template?.status === 'not_configured' ? (
+        <p className="mt-2 text-neutral-500">
+          The campaign template is not available: the Instantly read key is not configured on the
+          server.
+        </p>
+      ) : null}
+      {template?.status === 'unavailable' ? (
+        <p className="mt-2 text-neutral-500">
+          Instantly could not be reached, so the template is not shown.
+        </p>
+      ) : null}
+      {template?.status === 'empty' ? (
+        <p className="mt-2 text-neutral-500">The campaign has no first-step email.</p>
+      ) : null}
+      {template && 'variants' in template
+        ? template.variants.map((variant, index) => (
+            <div
+              key={index}
+              className="mt-3 rounded-lg border border-dashed border-neutral-300 p-3"
+            >
+              <p className="text-xs font-semibold uppercase text-warning-700">
+                Preview only — not sent · campaign {template.campaignStatus}
+                {template.variants.length > 1 ? ` · variant ${index + 1}` : ''}
+                {variant.disabled ? ' (disabled)' : ''}
+              </p>
+              <p className="mt-2 font-medium">Subject: {variant.subject}</p>
+              <pre className="mt-2 whitespace-pre-wrap break-words font-sans text-plw-ink">
+                {variant.body}
+              </pre>
+              {variant.unavailable.length ? (
+                <p className="mt-2 text-xs text-neutral-500">
+                  Not available in this preview: {variant.unavailable.join(', ')}
+                </p>
+              ) : null}
+            </div>
+          ))
+        : null}
+    </section>
+  );
+}
+
+const IMPORT_VIEWS: { value: ImportView; label: string }[] = [
+  { value: 'awaiting', label: 'Awaiting import' },
+  { value: 'reserved', label: 'Reserved' },
+  { value: 'imported', label: 'Imported' },
+  { value: 'failed', label: 'Failed' },
+  { value: 'reconciliation', label: 'Needs reconciliation' },
+];
+
+export function ImportsTab() {
+  const [view, setView] = useState<ImportView>('reconciliation');
+  const [page, setPage] = useState(1);
+  const [reconcile, setReconcile] = useState<ContentReview | null>(null);
+  const { state, reload } = useAsync(
+    () => outreachAdmin.listContent({ importView: view, page }),
+    [view, page]
+  );
+  const counts = state.status === 'ready' ? state.data.counts : null;
+
+  return (
+    <Panel className="overflow-hidden">
+      <div
+        role="tablist"
+        aria-label="Import status"
+        className="flex flex-wrap gap-2 border-b border-neutral-200 p-4"
+      >
+        {IMPORT_VIEWS.map((option) => (
+          <Button
+            key={option.value}
+            role="tab"
+            aria-selected={view === option.value}
+            size="sm"
+            variant={view === option.value ? 'primary' : 'secondary'}
+            onClick={() => {
+              setView(option.value);
+              setPage(1);
+            }}
+          >
+            {option.label}
+            {counts ? ` (${counts[option.value]})` : ''}
+          </Button>
+        ))}
+      </div>
+      <p className="px-4 pt-3 text-xs text-neutral-500">
+        Imports are done by Workflow 03 into the paused campaign. This screen never retries, imports
+        or launches anything.
+      </p>
+      <Loaded state={state}>
+        {(data) => (
+          <>
+            <ul className="divide-y divide-neutral-200">
+              {data.rows.length === 0 ? (
+                <li className="px-4 py-8 text-center text-neutral-500">Nothing here.</li>
+              ) : null}
+              {data.rows.map((review) => (
+                <li key={review.id} className="flex flex-col gap-1 px-4 py-3 text-sm">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-medium text-plw-ink">{review.business_name ?? '—'}</span>
+                    <span className="text-neutral-500">{review.email}</span>
+                    <Badge tone={review.import_status === 'import_failed' ? 'danger' : 'neutral'}>
+                      {review.import_status.replace(/_/g, ' ')}
+                    </Badge>
+                  </div>
+                  <div className="text-neutral-600">
+                    Reserved {fmt(review.import_reserved_at)} · imported {fmt(review.imported_at)}
+                    {review.instantly_lead_id
+                      ? ` · Instantly lead ${review.instantly_lead_id}`
+                      : ''}
+                  </div>
+                  {review.import_error ? (
+                    <div className="text-danger-700">Error: {review.import_error}</div>
+                  ) : null}
+                  {review.reconcilable ? (
+                    <div>
+                      <Button size="sm" variant="secondary" onClick={() => setReconcile(review)}>
+                        Reconcile with Instantly…
+                      </Button>
+                    </div>
+                  ) : null}
+                  {review.needs_reconciliation && !review.reconcilable ? (
+                    <div className="text-warning-700">
+                      Reserved over 10 minutes ago and not finished. Check the Workflow 03 execution
+                      in n8n; this screen cannot correct it.
+                    </div>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+            <Pager page={page} total={data.total} onPage={setPage} />
+          </>
+        )}
+      </Loaded>
+      <ReconcileDialog review={reconcile} onClose={() => setReconcile(null)} onSettled={reload} />
+    </Panel>
+  );
+}
+
+function ReconcileDialog({
+  review,
+  onClose,
+  onSettled,
+}: {
+  review: ContentReview | null;
+  onClose: () => void;
+  onSettled: () => void;
+}) {
+  const [leadId, setLeadId] = useState('');
+  const write = useWrite(onSettled);
+  const valid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+    leadId.trim()
+  );
+  const close = () => {
+    setLeadId('');
+    write.clearError();
+    onClose();
+  };
+  const save = async () => {
+    if (review && (await write.run(() => outreachAdmin.reconcileImport(review.id, leadId))))
+      close();
+  };
+  return (
+    <Dialog
+      open={review !== null}
+      title="Reconcile a failed import"
+      description={review ? `${review.business_name ?? ''} · ${review.email}` : undefined}
+      onClose={close}
+      footer={
+        <>
+          <Button variant="secondary" onClick={close}>
+            Cancel
+          </Button>
+          <ConfirmButton
+            label="Verify and reconcile"
+            confirmLabel="Confirm: mark as imported"
+            disabled={!valid || write.busy}
+            onConfirm={save}
+          />
+        </>
+      }
+    >
+      <div className="flex flex-col gap-3 text-sm">
+        <p>
+          Use this only when the lead was created in Instantly but the workflow recorded a failure.
+          The server reads the lead from Instantly and requires its lead ID, campaign, email,{' '}
+          <code>plw_review_id</code> and <code>personalizedOpening</code> to match this review
+          exactly. Any mismatch changes nothing.
+        </p>
+        {review?.import_error ? (
+          <p className="text-danger-700">Recorded error: {review.import_error}</p>
+        ) : null}
+        <TextField
+          label="Instantly lead ID"
+          value={leadId}
+          maxLength={36}
+          onChange={(event) => setLeadId(event.target.value)}
+        />
+        <ErrorLine message={write.error} />
+      </div>
+    </Dialog>
+  );
+}

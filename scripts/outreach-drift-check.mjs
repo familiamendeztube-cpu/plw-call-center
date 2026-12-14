@@ -1,0 +1,91 @@
+#!/usr/bin/env node
+// Compares the live outreach module with the repo's migrations (read-only on live).
+//
+//   node scripts/outreach-drift-check.mjs --through baseline   before the admin migration is applied
+//   node scripts/outreach-drift-check.mjs --through admin      after it is applied
+//   node scripts/outreach-drift-check.mjs --live-json f.json   compare a saved live fingerprint
+//
+// Covers the email_outreach schema (owner, ACL), the n8n role, tables and columns, constraints,
+// indexes, triggers, RLS flags, policies, table/column/function grants, ownership and function
+// definitions (scripts/sql/outreach_fingerprint.sql). Exit code 1 on any difference.
+import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { createTestDatabase } from './lib/testDatabase.mjs';
+
+const SQL_PATH = fileURLToPath(new URL('./sql/outreach_fingerprint.sql', import.meta.url));
+const THROUGH = {
+  baseline: '20261214120001', // replay up to and including 20261214120000_email_outreach_baseline
+  admin: '20261214120101', // ... and 20261214120100_outreach_manager_admin
+};
+
+function arg(name, fallback) {
+  const index = process.argv.indexOf(name);
+  return index === -1 ? fallback : process.argv[index + 1];
+}
+
+function parseFingerprint(text) {
+  const start = text.search(/[[{]/);
+  if (start === -1) throw new Error('No JSON in the live query output.');
+  const parsed = JSON.parse(text.slice(start));
+  const rows = Array.isArray(parsed) ? parsed : (parsed.rows ?? [parsed]);
+  const value = rows[0].fingerprint;
+  return typeof value === 'string' ? JSON.parse(value) : value;
+}
+
+function liveFingerprint() {
+  const saved = arg('--live-json');
+  if (saved) return parseFingerprint(readFileSync(saved, 'utf8'));
+  const result = spawnSync(`npx supabase db query --linked -o json -f "${SQL_PATH}"`, {
+    encoding: 'utf8',
+    shell: true,
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  if (result.status !== 0) throw new Error(`Live query failed (exit ${result.status}).`);
+  return parseFingerprint(result.stdout);
+}
+
+export async function localFingerprint(through) {
+  const db = await createTestDatabase({ before: THROUGH[through] });
+  const { rows } = await db.query(readFileSync(SQL_PATH, 'utf8'));
+  await db.close();
+  return rows[0].fingerprint;
+}
+
+function flatten(value, path = '', out = new Map()) {
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    for (const key of Object.keys(value)) flatten(value[key], path ? `${path} > ${key}` : key, out);
+  } else {
+    out.set(path, JSON.stringify(value));
+  }
+  return out;
+}
+
+export function diffFingerprints(live, local) {
+  const a = flatten(live);
+  const b = flatten(local);
+  const differences = [];
+  for (const [key, value] of a) {
+    if (!b.has(key)) differences.push(`only on live:   ${key} = ${value}`);
+    else if (b.get(key) !== value) differences.push(`differs:        ${key}\n    live:  ${value}\n    repo:  ${b.get(key)}`);
+  }
+  for (const [key, value] of b) if (!a.has(key)) differences.push(`only in repo:   ${key} = ${value}`);
+  return differences;
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  const through = arg('--through', 'admin');
+  if (!THROUGH[through]) throw new Error('--through must be baseline or admin');
+  const [live, local] = [liveFingerprint(), await localFingerprint(through)];
+  const differences = diffFingerprints(live, local);
+  const counted = (fp) =>
+    `${Object.keys(fp.relations ?? {}).length} relations, ${Object.keys(fp.constraints ?? {}).length} constraints, ` +
+    `${Object.keys(fp.indexes ?? {}).length} indexes, ${Object.keys(fp.policies ?? {}).length} policies, ` +
+    `${Object.keys(fp.functions ?? {}).length} functions`;
+  console.log(`live: ${counted(live)}\nrepo (through ${through}): ${counted(local)}`);
+  if (differences.length) {
+    console.log(`\n${differences.length} difference(s):\n${differences.join('\n')}`);
+    process.exit(1);
+  }
+  console.log('\nNo drift: live matches the repo migrations.');
+}

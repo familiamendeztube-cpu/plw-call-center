@@ -194,6 +194,21 @@ const BROWSER_CALLABLE_FUNCTIONS = [
   'remarker_snapshot',
   'reserve_remarker_test',
   'tune_remarker',
+  // Outreach Manager (SECURITY DEFINER): an admin login AND the outreach-admin gateway key are
+  // required inside, so a browser calling them directly is refused: scripts/lib/outreachAdminDb.test.mjs.
+  'plw_outreach_admin_approve_lead',
+  'plw_outreach_admin_audit',
+  'plw_outreach_admin_get_review',
+  'plw_outreach_admin_lead_detail',
+  'plw_outreach_admin_list_contacts',
+  'plw_outreach_admin_list_content',
+  'plw_outreach_admin_list_leads',
+  'plw_outreach_admin_list_suppressions',
+  'plw_outreach_admin_overview',
+  'plw_outreach_admin_reconcile_import',
+  'plw_outreach_admin_record_consent',
+  'plw_outreach_admin_review_content',
+  'plw_outreach_admin_revoke_consent',
 ];
 
 const OWNER_ACTIONS = [

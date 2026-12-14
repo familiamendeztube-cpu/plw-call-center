@@ -10,6 +10,7 @@
     "preview": "vite preview",
     "test": "node --test \"scripts/**/*.test.mjs\" && vitest run",
     "typecheck": "tsc --noEmit -p tsconfig.app.json",
+    "test:concurrency": "node scripts/outreach-concurrency.mjs",
     "format": "prettier --write \"src/**/*.{ts,tsx,css}\"",
     "format:check": "prettier --check \"src/**/*.{ts,tsx,css}\""
   },

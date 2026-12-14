@@ -3,11 +3,12 @@ import { PGlite } from '@electric-sql/pglite';
 import { pgcrypto } from '@electric-sql/pglite/contrib/pgcrypto';
 
 const MIGRATIONS = new URL('../../supabase/migrations/', import.meta.url);
-const UNAVAILABLE_EXTENSIONS = /CREATE EXTENSION IF NOT EXISTS pg_(net|cron)[^;]*;/gi;
+export const UNAVAILABLE_EXTENSIONS = /CREATE EXTENSION IF NOT EXISTS pg_(net|cron)[^;]*;/gi;
 
-// Only what Supabase provides around the migrations. The tables, policies and
+// Only what Supabase provides around the migrations (also used by scripts/outreach-concurrency.mjs
+// on a real PostgreSQL). The tables, policies and
 // functions under test are the real ones.
-const SUPABASE_PLATFORM = `
+export const SUPABASE_PLATFORM = `
   CREATE ROLE anon NOLOGIN;
   CREATE ROLE authenticated NOLOGIN;
   CREATE ROLE service_role NOLOGIN BYPASSRLS;

@@ -88,3 +88,7 @@ verify_jwt = false
 [functions.elevenlabs-assign-us]
 # ONE-OFF: assigns the US number on the NEW ElevenLabs account to Anna's US agent.
 verify_jwt = false
+
+[functions.outreach-admin]
+# Admin login is verified by PostgREST and checked again in the database (is_admin + gateway key).
+verify_jwt = false

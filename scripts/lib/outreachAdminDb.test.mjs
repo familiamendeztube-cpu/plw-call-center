@@ -1,0 +1,409 @@
+// Outreach Manager database rules, on the real migrations (PGlite). PGlite has a single connection,
+// so the "repeat" tests here run one request after another; true simultaneous requests are tested
+// against a real PostgreSQL by scripts/outreach-concurrency.mjs (npm run test:concurrency).
+// Every fixture is fictional; nothing reaches Instantly or sends email.
+import { after, before, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createTestDatabase } from './testDatabase.mjs';
+import { seedOutreachFixtures, GATEWAY_KEY, ADMIN, AGENT, F } from './outreachFixtures.mjs';
+
+let db;
+
+before(async () => {
+  db = await createTestDatabase();
+  await seedOutreachFixtures(db);
+});
+
+after(async () => {
+  await db?.close();
+});
+
+// Runs `work` in a transaction that is always rolled back. `call(person, sql, params, opts)` runs one
+// statement as that person (a PostgREST-style verified JWT), with or without the gateway header.
+async function inTx(work) {
+  let result;
+  await db.transaction(async (tx) => {
+    // A savepoint per statement, so an expected error does not abort the rest of the test.
+    const guarded = async (work) => {
+      await tx.exec('RESET ROLE; SAVEPOINT step');
+      try {
+        const rows = await work();
+        await tx.exec('RESET ROLE; RELEASE SAVEPOINT step');
+        return rows;
+      } catch (error) {
+        await tx.exec('ROLLBACK TO SAVEPOINT step');
+        throw error;
+      }
+    };
+    const call = (person, sql, params = [], { gateway = GATEWAY_KEY, role } = {}) =>
+      guarded(async () => {
+        const claims = person ? { sub: person.userId, session_id: person.sessionId, role: 'authenticated' } : {};
+        await tx.query(`SELECT set_config('request.jwt.claims', $1, true)`, [JSON.stringify(claims)]);
+        const headers = gateway ? { 'x-plw-outreach-gateway': gateway } : {};
+        await tx.query(`SELECT set_config('request.headers', $1, true)`, [JSON.stringify(headers)]);
+        await tx.exec(`SET LOCAL ROLE ${role ?? (person ? 'authenticated' : 'anon')}`);
+        return (await tx.query(sql, params)).rows;
+      });
+    const asPostgres = (sql, params = []) => guarded(async () => (await tx.query(sql, params)).rows);
+    result = await work({ call, asPostgres, admin: (sql, params, opts) => call(ADMIN, sql, params, opts) });
+    await tx.rollback();
+  });
+  return result;
+}
+
+async function fails(promise, pattern) {
+  await assert.rejects(promise, pattern);
+}
+
+const approve = (leadId, contactId, notes = 'Checked website, consent form on file.') => [
+  'SELECT public.plw_outreach_admin_approve_lead($1, $2, $3) AS r',
+  [leadId, contactId, notes],
+];
+const recordConsent = (contactId, { at = '2026-12-01T15:00:00Z', channel = 'phone_call' } = {}) => [
+  'SELECT public.plw_outreach_admin_record_consent($1, $2, $3, $4, $5) AS r',
+  [contactId, channel, 'Owner agreed on the phone to receive PLW marketing emails.', 'Call recording 2026-12-01 #A17', at],
+];
+const review = (reviewId, decision, opening, { notes = 'Opening matches the business website.', checks = [true, true, true] } = {}) => [
+  'SELECT public.plw_outreach_admin_review_content($1, $2, $3, $4, $5, $6, $7) AS r',
+  [reviewId, decision, notes, opening, ...checks],
+];
+const reconcile = (reviewId, leadId, verified) => [
+  'SELECT public.plw_outreach_admin_reconcile_import($1, $2, $3, $4, $5, $6, $7) AS r',
+  [reviewId, leadId, verified.leadId, verified.campaignId, verified.email, verified.reviewId, verified.opening],
+];
+
+// --- Who may call --------------------------------------------------------------------------------
+
+test('an administrator with the gateway key can read the overview', async () => {
+  await inTx(async ({ admin }) => {
+    const [{ r }] = await admin('SELECT public.plw_outreach_admin_overview() AS r');
+    assert.equal(typeof r.businesses, 'number');
+  });
+});
+
+test('a signed-in administrator calling directly (no gateway key) is refused', async () => {
+  await inTx(async ({ admin }) => {
+    await fails(admin('SELECT public.plw_outreach_admin_overview()', [], { gateway: null }), /not_authorized/);
+    await fails(admin(...approve(F.leadReady, F.contactReady), { gateway: null }), /not_authorized/);
+  });
+});
+
+test('a wrong gateway key is refused', async () => {
+  await inTx(async ({ admin }) => {
+    await fails(admin('SELECT public.plw_outreach_admin_overview()', [], { gateway: 'x'.repeat(64) }), /not_authorized/);
+  });
+});
+
+test('nothing works until the gateway hash is configured in Vault', async () => {
+  await inTx(async ({ admin, asPostgres }) => {
+    await asPostgres(`DELETE FROM vault.secrets WHERE name = 'outreach_admin_gateway_sha256'`);
+    await fails(admin('SELECT public.plw_outreach_admin_overview()'), /outreach_gateway_not_configured/);
+  });
+});
+
+test('an agent, even with the gateway key, is refused', async () => {
+  await inTx(async ({ call }) => {
+    await fails(call(AGENT, 'SELECT public.plw_outreach_admin_overview()'), /not_authorized/);
+    await fails(call(AGENT, ...approve(F.leadReady, F.contactReady)), /not_authorized/);
+  });
+});
+
+test('a revoked or expired administrator session is refused', async () => {
+  await inTx(async ({ admin, asPostgres }) => {
+    await asPostgres(`UPDATE public.staff_profiles SET sessions_revoked_at = now() + interval '1 second' WHERE id = 'admin-1'`);
+    await fails(admin('SELECT public.plw_outreach_admin_overview()'), /not_authorized/);
+  });
+  await inTx(async ({ admin, asPostgres }) => {
+    await asPostgres(`UPDATE auth.sessions SET updated_at = now() - interval '13 hours' WHERE id = $1`, [ADMIN.sessionId]);
+    await fails(admin('SELECT public.plw_outreach_admin_overview()'), /not_authorized/);
+  });
+});
+
+test('anon and service_role cannot execute any admin wrapper; the inner functions stay postgres-only', async () => {
+  const { rows } = await db.query(`
+    SELECT p.proname,
+           has_function_privilege('anon', p.oid, 'EXECUTE') AS anon,
+           has_function_privilege('service_role', p.oid, 'EXECUTE') AS service,
+           has_function_privilege('authenticated', p.oid, 'EXECUTE') AS authenticated,
+           p.prosecdef, pg_get_userbyid(p.proowner) AS owner
+    FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname LIKE 'plw\\_outreach\\_admin\\_%'`);
+  assert.equal(rows.length, 13);
+  for (const row of rows) {
+    assert.deepEqual([row.proname, row.anon, row.service, row.authenticated, row.prosecdef, row.owner],
+      [row.proname, false, false, true, true, 'postgres']);
+  }
+  const inner = await db.query(`
+    SELECT p.proname, array_agg(r.rolname ORDER BY r.rolname) FILTER (WHERE has_function_privilege(r.oid, p.oid, 'EXECUTE')) AS can
+    FROM pg_proc p CROSS JOIN pg_roles r
+    WHERE p.pronamespace = 'email_outreach'::regnamespace
+      AND p.proname IN ('approve_lead', 'record_email_consent', 'revoke_email_consent', 'review_content')
+      AND r.rolname IN ('anon', 'authenticated', 'service_role', 'plw_n8n_outreach')
+    GROUP BY p.proname`);
+  for (const row of inner.rows) assert.equal(row.can, null, `${row.proname} must stay postgres-only`);
+  const helpers = await db.query(`
+    SELECT p.proname FROM pg_proc p WHERE p.pronamespace = 'email_outreach'::regnamespace
+      AND p.proname IN ('admin_actor', 'admin_reject', 'admin_record', 'lead_eligibility', 'review_json')
+      AND (has_function_privilege('authenticated', p.oid, 'EXECUTE') OR has_function_privilege('service_role', p.oid, 'EXECUTE'))`);
+  assert.deepEqual(helpers.rows, []);
+});
+
+test('nobody but postgres can read or change the audit table, and it is append-only', async () => {
+  const { rows } = await db.query(`
+    SELECT r.rolname FROM pg_roles r
+    WHERE r.rolname IN ('anon', 'authenticated', 'service_role')
+      AND (has_table_privilege(r.oid, 'email_outreach.admin_events', 'SELECT')
+        OR has_table_privilege(r.oid, 'email_outreach.admin_events', 'INSERT')
+        OR has_table_privilege(r.oid, 'email_outreach.admin_events', 'DELETE'))`);
+  assert.deepEqual(rows, []);
+  await inTx(async ({ admin, asPostgres }) => {
+    await admin(...approve(F.leadNoConsent, F.contactNoConsent));
+    await fails(asPostgres('DELETE FROM email_outreach.admin_events'), /append-only/);
+    await fails(asPostgres(`UPDATE email_outreach.admin_events SET outcome = 'success'`), /append-only/);
+  });
+});
+
+test('service_role still cannot delete suppressions', async () => {
+  const { rows } = await db.query(
+    `SELECT has_table_privilege('service_role', 'email_outreach.suppressions', 'DELETE') AS can`
+  );
+  assert.equal(rows[0].can, false);
+});
+
+// --- Lead approval -------------------------------------------------------------------------------
+
+test('approval with genuine recorded consent succeeds, records the reviewer and audits it', async () => {
+  await inTx(async ({ admin, asPostgres }) => {
+    const [{ r: consent }] = await admin(...recordConsent(F.contactReady));
+    assert.equal(consent.status, 'success');
+    assert.equal(consent.recorded_by, 'admin-1');
+
+    const [{ r }] = await admin(...approve(F.leadReady, F.contactReady));
+    assert.equal(r.status, 'success');
+    assert.equal(r.reviewed_by, 'admin-1');
+    assert.equal(r.sending_enabled, false);
+
+    const [lead] = await asPostgres('SELECT status, approved_for_outreach FROM email_outreach.leads WHERE id = $1', [F.leadReady]);
+    assert.deepEqual(lead, { status: 'approved', approved_for_outreach: true });
+    const approvals = await asPostgres('SELECT reviewed_by, review_notes FROM email_outreach.lead_approvals WHERE lead_id = $1', [F.leadReady]);
+    assert.deepEqual(approvals, [{ reviewed_by: 'admin-1', review_notes: 'Checked website, consent form on file.' }]);
+    const events = await asPostgres(`SELECT actor_id, action, outcome FROM email_outreach.admin_events ORDER BY id`);
+    assert.deepEqual(events, [
+      { actor_id: 'admin-1', action: 'consent.record', outcome: 'success' },
+      { actor_id: 'admin-1', action: 'lead.approve', outcome: 'success' },
+    ]);
+  });
+});
+
+test('approval without consent is refused and the refusal is audited', async () => {
+  await inTx(async ({ admin, asPostgres }) => {
+    const [{ r }] = await admin(...approve(F.leadNoConsent, F.contactNoConsent));
+    assert.deepEqual([r.status, r.code], ['rejected', 'contact_not_eligible']);
+    const [lead] = await asPostgres('SELECT approved_for_outreach FROM email_outreach.leads WHERE id = $1', [F.leadNoConsent]);
+    assert.equal(lead.approved_for_outreach, false);
+    const events = await asPostgres(`SELECT action, outcome, detail->>'code' AS code FROM email_outreach.admin_events`);
+    assert.deepEqual(events, [{ action: 'lead.approve', outcome: 'rejected', code: 'contact_not_eligible' }]);
+  });
+});
+
+test('a suppressed contact cannot be approved, even with consent evidence on file', async () => {
+  await inTx(async ({ admin, asPostgres }) => {
+    const [{ r }] = await admin(...approve(F.leadSuppressed, F.contactSuppressed));
+    assert.equal(r.status, 'rejected');
+    // has_active_email_consent already ignores suppressed addresses, so approve_lead stops there.
+    assert.equal(r.code, 'consent_required');
+    assert.deepEqual(await asPostgres('SELECT id FROM email_outreach.lead_approvals'), []);
+  });
+});
+
+test('a contact that belongs to another lead cannot be used to approve a lead', async () => {
+  await inTx(async ({ admin }) => {
+    await admin(...recordConsent(F.contactReady));
+    const [{ r }] = await admin(...approve(F.leadNoConsent, F.contactReady));
+    assert.deepEqual([r.status, r.code], ['rejected', 'contact_not_found']);
+  });
+});
+
+test('non-primary contacts, low scores, missing notes and the internal test lead are refused', async () => {
+  await inTx(async ({ admin }) => {
+    await admin(...recordConsent(F.contactNotPrimary));
+    assert.equal((await admin(...approve(F.leadNotPrimary, F.contactNotPrimary)))[0].r.code, 'contact_not_eligible');
+    await admin(...recordConsent(F.contactLowScore));
+    assert.equal((await admin(...approve(F.leadLowScore, F.contactLowScore)))[0].r.code, 'lead_not_eligible');
+    assert.equal((await admin(...approve(F.leadReady, F.contactReady, '  ')))[0].r.code, 'notes_required');
+    assert.equal((await admin(...approve(F.leadTest, F.contactTest)))[0].r.code, 'lead_not_eligible');
+  });
+});
+
+test('a repeated approval of the same lead is refused as already approved (one approval row)', async () => {
+  await inTx(async ({ admin, asPostgres }) => {
+    await admin(...recordConsent(F.contactReady));
+    assert.equal((await admin(...approve(F.leadReady, F.contactReady)))[0].r.status, 'success');
+    const [{ r }] = await admin(...approve(F.leadReady, F.contactReady));
+    assert.deepEqual([r.status, r.code], ['rejected', 'already_approved']);
+    assert.equal((await asPostgres('SELECT id FROM email_outreach.lead_approvals')).length, 1);
+  });
+});
+
+test('the reviewer is always the signed-in administrator: there is no reviewer parameter', async () => {
+  const { rows } = await db.query(`
+    SELECT p.proname, pg_get_function_identity_arguments(p.oid) AS args FROM pg_proc p
+    WHERE p.pronamespace = 'public'::regnamespace AND p.proname LIKE 'plw\\_outreach\\_admin\\_%'`);
+  for (const row of rows) assert.doesNotMatch(row.args, /reviewer|recorded_by|actor|session/i, row.proname);
+});
+
+// --- Consent --------------------------------------------------------------------------------------
+
+test('consent cannot be dated in the future or recorded twice while active', async () => {
+  await inTx(async ({ admin }) => {
+    const future = new Date(Date.now() + 86_400_000).toISOString();
+    assert.equal((await admin(...recordConsent(F.contactReady, { at: future })))[0].r.code, 'invalid_consent_date');
+    assert.equal((await admin(...recordConsent(F.contactReady, { channel: 'scraped_website' })))[0].r.code, 'invalid_request');
+    assert.equal((await admin(...recordConsent(F.contactReady)))[0].r.status, 'success');
+    assert.equal((await admin(...recordConsent(F.contactReady)))[0].r.code, 'already_active');
+  });
+});
+
+test('revocation needs a reason, opts out, suppresses and blocks a later approval', async () => {
+  await inTx(async ({ admin, asPostgres }) => {
+    await admin(...recordConsent(F.contactReady));
+    const noReason = await admin('SELECT public.plw_outreach_admin_revoke_consent($1, $2) AS r', [F.contactReady, ' ']);
+    assert.equal(noReason[0].r.code, 'reason_required');
+
+    const [{ r }] = await admin('SELECT public.plw_outreach_admin_revoke_consent($1, $2) AS r', [F.contactReady, 'Asked by phone to stop.']);
+    assert.deepEqual([r.status, r.suppression_recorded, r.instantly_sync, r.evidence_revoked], ['success', true, 'scheduled', 1]);
+
+    const [contact] = await asPostgres('SELECT email, consent_status FROM email_outreach.contacts WHERE id = $1', [F.contactReady]);
+    assert.equal(contact.consent_status, 'opted_out');
+    const [suppression] = await asPostgres('SELECT reason, source FROM email_outreach.suppressions WHERE email = $1', [contact.email]);
+    assert.deepEqual(suppression, { reason: 'Asked by phone to stop.', source: 'manual_revocation:admin-1' });
+    const evidence = await asPostgres('SELECT revoked_at IS NOT NULL AS revoked FROM email_outreach.consent_evidence WHERE contact_id = $1', [F.contactReady]);
+    assert.deepEqual(evidence, [{ revoked: true }]);
+
+    assert.equal((await admin(...approve(F.leadReady, F.contactReady)))[0].r.status, 'rejected');
+    assert.equal((await admin(...recordConsent(F.contactReady)))[0].r.code, 'contact_suppressed');
+    const again = await admin('SELECT public.plw_outreach_admin_revoke_consent($1, $2) AS r', [F.contactReady, 'Asked by phone to stop.']);
+    assert.equal(again[0].r.code, 'already_revoked');
+  });
+});
+
+// --- AI content review --------------------------------------------------------------------------
+
+test('an opening is approved only by an administrator with notes, the three checks and the exact text', async () => {
+  await inTx(async ({ admin, asPostgres }) => {
+    await admin(...recordConsent(F.contactReady));
+    await admin(...approve(F.leadReady, F.contactReady));
+    const reviewId = await F.addReview(asPostgres, F.contactReady, F.READY_OPENING);
+
+    assert.equal((await admin(...review(reviewId, 'approved', F.READY_OPENING, { checks: [true, false, true] })))[0].r.code, 'attestation_required');
+    assert.equal((await admin(...review(reviewId, 'approved', F.READY_OPENING, { notes: '' })))[0].r.code, 'notes_required');
+    assert.equal((await admin(...review(reviewId, 'approved', `${F.READY_OPENING} `)))[0].r.code, 'content_changed');
+
+    const [{ r }] = await admin(...review(reviewId, 'approved', F.READY_OPENING));
+    assert.deepEqual([r.status, r.reviewed_by, r.sending_enabled], ['success', 'admin-1', false]);
+    assert.equal((await admin(...review(reviewId, 'rejected', F.READY_OPENING)))[0].r.code, 'already_processed');
+  });
+});
+
+test('openings over 25 words or that repeat the PLW pitch cannot be approved, but can be rejected', async () => {
+  await inTx(async ({ admin, asPostgres }) => {
+    const long = Array.from({ length: 30 }, (_, i) => `word${i}`).join(' ');
+    const longId = await F.addReview(asPostgres, F.contactNoConsent, long);
+    assert.equal((await admin(...review(longId, 'approved', long)))[0].r.code, 'too_many_words');
+
+    const pitch = 'Professional Latino Workers can staff your roofing crew this winter.';
+    const pitchId = await F.addReview(asPostgres, F.contactNotPrimary, pitch);
+    assert.equal((await admin(...review(pitchId, 'approved', pitch)))[0].r.code, 'repeated_pitch');
+    assert.equal((await admin(...review(pitchId, 'rejected', pitch, { notes: 'Repeats our pitch.' })))[0].r.status, 'success');
+  });
+});
+
+// --- Import reconciliation --------------------------------------------------------------------------
+
+test('only an import_failed review whose every verified field matches can be reconciled', async () => {
+  await inTx(async ({ admin, asPostgres }) => {
+    const failed = await F.addImportedState(asPostgres, 'import_failed');
+    const good = { leadId: F.INSTANTLY_LEAD, campaignId: F.CAMPAIGN, email: failed.email, reviewId: failed.id, opening: failed.opening };
+
+    for (const [field, change] of [
+      ['lead_id', { leadId: F.OTHER_INSTANTLY_LEAD }],
+      ['campaign', { campaignId: F.OTHER_UUID }],
+      ['email', { email: 'someone@else.test' }],
+      ['plw_review_id', { reviewId: F.OTHER_UUID }],
+      ['personalized_opening', { opening: `${failed.opening}!` }],
+    ]) {
+      const [{ r }] = await admin(...reconcile(failed.id, F.INSTANTLY_LEAD, { ...good, ...change }));
+      assert.equal(r.code, 'verification_mismatch', field);
+    }
+    const mismatch = await asPostgres(`SELECT detail->'mismatched' AS m FROM email_outreach.admin_events WHERE detail->>'code' = 'verification_mismatch' ORDER BY id`);
+    assert.deepEqual(mismatch.map((row) => row.m), [['lead_id'], ['campaign'], ['email'], ['plw_review_id'], ['personalized_opening']]);
+
+    const [{ r }] = await admin(...reconcile(failed.id, F.INSTANTLY_LEAD, good));
+    assert.deepEqual([r.status, r.import_status], ['success', 'imported']);
+    const [row] = await asPostgres('SELECT import_status, instantly_lead_id, import_error, imported_at IS NOT NULL AS has_time FROM email_outreach.content_reviews WHERE id = $1', [failed.id]);
+    assert.deepEqual(row, { import_status: 'imported', instantly_lead_id: F.INSTANTLY_LEAD, import_error: null, has_time: true });
+    const [event] = await asPostgres(`SELECT detail FROM email_outreach.admin_events WHERE action = 'import.reconcile' AND outcome = 'success'`);
+    assert.equal(event.detail.previous_import_error, 'Instantly timeout after lead create');
+    assert.equal(event.detail.previous_import_status, 'import_failed');
+
+    const [{ r: twice }] = await admin(...reconcile(failed.id, F.INSTANTLY_LEAD, good));
+    assert.equal(twice.code, 'not_reconcilable');
+  });
+});
+
+test('reconciliation refuses reserved, imported or duplicate-lead cases', async () => {
+  await inTx(async ({ admin, asPostgres }) => {
+    const stale = await F.addImportedState(asPostgres, 'importing', { reservedMinutesAgo: 30 });
+    const v = { leadId: F.INSTANTLY_LEAD, campaignId: F.CAMPAIGN, email: stale.email, reviewId: stale.id, opening: stale.opening };
+    assert.equal((await admin(...reconcile(stale.id, F.INSTANTLY_LEAD, v)))[0].r.code, 'not_reconcilable');
+
+    const failed = await F.addImportedState(asPostgres, 'import_failed', { variant: 2 });
+    await F.addImportedState(asPostgres, 'imported', { variant: 3, instantlyLeadId: F.OTHER_INSTANTLY_LEAD });
+    const dup = { leadId: F.OTHER_INSTANTLY_LEAD, campaignId: F.CAMPAIGN, email: failed.email, reviewId: failed.id, opening: failed.opening };
+    assert.equal((await admin(...reconcile(failed.id, F.OTHER_INSTANTLY_LEAD, dup)))[0].r.code, 'duplicate_instantly_lead');
+    assert.equal((await admin(...reconcile(failed.id, 'not-a-uuid', dup)))[0].r.code, 'invalid_request');
+  });
+});
+
+// --- Internal test records -----------------------------------------------------------------------
+
+test('internal test records are left out of counts and queues but stay in suppressions and audit', async () => {
+  await inTx(async ({ admin }) => {
+    const [{ r: overview }] = await admin('SELECT public.plw_outreach_admin_overview() AS r');
+    assert.equal(overview.suppressed, 1, 'only the real (fictional) production suppression counts');
+    assert.deepEqual(overview.excluded_internal_test, { leads: 1, suppressions: 3 });
+    assert.equal(overview.businesses, F.PRODUCTION_LEADS);
+
+    const [{ r: leads }] = await admin('SELECT public.plw_outreach_admin_list_leads(NULL, NULL, NULL, NULL, 100, 0) AS r');
+    assert.ok(!leads.rows.some((row) => row.id === F.leadTest));
+    const [{ r: contacts }] = await admin('SELECT public.plw_outreach_admin_list_contacts(NULL, NULL, 100, 0) AS r');
+    assert.ok(!contacts.rows.some((row) => row.email.endsWith('@plw-fixture.invalid') || row.id === F.contactTest));
+
+    const [{ r: suppressions }] = await admin('SELECT public.plw_outreach_admin_list_suppressions(NULL, 100, 0) AS r');
+    const tests = suppressions.rows.filter((row) => row.is_internal_test).map((row) => row.email).sort();
+    assert.deepEqual(tests, ['recipient@plw-internal-test.test', 'sync@plw-fixture.invalid', 'webhook@plw-fixture.invalid']);
+
+    const [{ r: audit }] = await admin(`SELECT public.plw_outreach_admin_audit('suppression', 100) AS r`);
+    assert.equal(audit.filter((row) => row.is_internal_test).length, 3);
+  });
+});
+
+test('list filters are validated and search cannot use LIKE wildcards', async () => {
+  await inTx(async ({ admin }) => {
+    await fails(admin('SELECT public.plw_outreach_admin_list_leads(NULL, NULL, NULL, NULL, 101, 0)'), /invalid_request/);
+    await fails(admin(`SELECT public.plw_outreach_admin_list_leads(NULL, NULL, 'maybe', NULL, 10, 0)`), /invalid_request/);
+    const [{ r }] = await admin(`SELECT public.plw_outreach_admin_list_leads('%', NULL, NULL, NULL, 10, 0) AS r`);
+    assert.equal(r.total, 0);
+  });
+});
+
+test('lead detail shows the nine conditions the database will enforce', async () => {
+  await inTx(async ({ admin }) => {
+    const [{ r: before }] = await admin('SELECT public.plw_outreach_admin_lead_detail($1) AS r', [F.leadReady]);
+    const failing = before.eligibility.conditions.filter((c) => !c.ok).map((c) => c.key);
+    assert.deepEqual(failing, ['active_consent']);
+    assert.equal(before.eligibility.conditions.length, 9);
+    await admin(...recordConsent(F.contactReady));
+    const [{ r: after }] = await admin('SELECT public.plw_outreach_admin_lead_detail($1) AS r', [F.leadReady]);
+    assert.ok(after.eligibility.conditions.every((c) => c.ok));
+  });
+});

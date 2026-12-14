@@ -29,6 +29,7 @@ const ADMIN_PATHS = [
   '/admin/seguimientos',
   '/admin/integraciones',
   '/admin/configuracion',
+  '/admin/outreach',
 ];
 
 function agentSession({ id, displayName }: Agent): Session {

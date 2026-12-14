@@ -23,6 +23,7 @@ import { AdminAuditPage } from '@/features/admin/pages/AdminAuditPage';
 import { AdminAiCallsPage } from '@/features/ai-calls/pages/AdminAiCallsPage';
 import { AdminAiOutboundPage } from '@/features/ai-outbound/pages/AdminAiOutboundPage';
 import { HotelDemoPage } from '@/features/hotel-demo/pages/HotelDemoPage';
+import { OutreachManagerPage } from '@/features/outreach/pages/OutreachManagerPage';
 
 export function AppRoutes() {
   return (
@@ -71,6 +72,7 @@ export function AppRoutes() {
         <Route path="/admin/seguimientos" element={<AdminFollowupsPage />} />
         <Route path="/admin/material-comercial" element={<MaterialsPage />} />
         <Route path="/admin/integraciones" element={<AdminIntegrationsPage />} />
+        <Route path="/admin/outreach" element={<OutreachManagerPage />} />
         <Route path="/admin/registro" element={<AdminAuditPage />} />
         <Route path="/admin/configuracion" element={<AdminSettingsPage />} />
       </Route>
