@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 
@@ -53,7 +54,9 @@ export function Dialog({
     return null;
   }
 
-  return (
+  // On body, not in place: a glass panel (backdrop-filter) becomes the frame of any fixed
+  // element inside it, which squeezed the dialog into that panel and clipped it.
+  return createPortal(
     <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4">
       <button
         type="button"
@@ -87,6 +90,7 @@ export function Dialog({
           </footer>
         ) : null}
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

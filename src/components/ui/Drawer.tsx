@@ -1,4 +1,5 @@
 import { useEffect, useRef, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { cx } from '@/components/ui/cx';
@@ -41,7 +42,9 @@ export function Drawer({
     return null;
   }
 
-  return (
+  // On body, not in place: a glass panel (backdrop-filter) becomes the frame of any fixed
+  // element inside it, which squeezed the drawer into that panel and clipped it.
+  return createPortal(
     <div className="fixed inset-0 z-50">
       <button
         type="button"
@@ -69,6 +72,7 @@ export function Drawer({
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>
       </aside>
-    </div>
+    </div>,
+    document.body
   );
 }

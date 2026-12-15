@@ -56,7 +56,7 @@ export function OutreachManagerPage() {
   const tab: TabId = TABS.some((item) => item.id === requested) ? (requested as TabId) : 'overview';
 
   return (
-    <div className="flex flex-col gap-6" lang="en">
+    <div className="flex flex-col gap-6 p-4 sm:p-6 lg:p-8" lang="en">
       <PageHeader
         title="Outreach Manager"
         description="Email outreach review: approve leads, record consent, review AI openings and check imports. Nothing here sends email or launches a campaign."

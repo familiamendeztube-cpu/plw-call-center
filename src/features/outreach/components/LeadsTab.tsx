@@ -3,7 +3,7 @@ import { Check, X } from 'lucide-react';
 import { useAsync } from '@/app/useAsync';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
-import { Drawer } from '@/components/ui/Drawer';
+import { Dialog } from '@/components/ui/Dialog';
 import { Panel } from '@/components/ui/Panel';
 import { TextField } from '@/components/ui/TextField';
 import {
@@ -165,7 +165,7 @@ export function LeadsTab() {
           </>
         )}
       </Loaded>
-      <LeadDrawer leadId={openLead} onClose={() => setOpenLead(null)} onChanged={reload} />
+      <LeadDialog leadId={openLead} onClose={() => setOpenLead(null)} onChanged={reload} />
     </Panel>
   );
 }
@@ -200,7 +200,7 @@ export function Select({
   );
 }
 
-function LeadDrawer({
+function LeadDialog({
   leadId,
   onClose,
   onChanged,
@@ -225,17 +225,15 @@ function LeadDrawer({
       ? { status: 'ready' as const, data: last.current }
       : state;
   return (
-    <Drawer open={leadId !== null} title="Lead" side="right" wide onClose={onClose}>
-      <div className="p-4">
-        <Loaded state={shown}>
-          {(detail) =>
-            detail ? (
-              <LeadDetailView key={detail.lead.id} detail={detail} onChanged={refresh} />
-            ) : null
-          }
-        </Loaded>
-      </div>
-    </Drawer>
+    <Dialog open={leadId !== null} title="Lead" widthClass="max-w-3xl" onClose={onClose}>
+      <Loaded state={shown}>
+        {(detail) =>
+          detail ? (
+            <LeadDetailView key={detail.lead.id} detail={detail} onChanged={refresh} />
+          ) : null
+        }
+      </Loaded>
+    </Dialog>
   );
 }
 
