@@ -1,0 +1,205 @@
+// The n8n Code nodes in n8n/ (what is pasted into Workflows 01, 02 and 03), run as n8n runs them and wired
+// to the real plw-outreach-api handlers and database functions (PGlite, as service_role). Outscraper, Claude
+// and Instantly are replaced by fictional answers; nothing leaves this machine.
+import { after, before, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { handleApiRequest } from '../../supabase/functions/plw-outreach-api/handlers.js';
+import { createTestDatabase } from './testDatabase.mjs';
+import { seedOutreachFixtures, inTransaction, F } from './outreachFixtures.mjs';
+
+const AsyncFunction = (async () => {}).constructor;
+const source = (file) => readFileSync(new URL(`../../n8n/${file}`, import.meta.url), 'utf8');
+
+/** One Code node: `input` are the incoming items, `nodes` the items other nodes produced ($('Name')). */
+function codeNode(file) {
+  const run = new AsyncFunction('$input', '$', source(file));
+  return (input, nodes = {}) =>
+    run({ all: () => input, first: () => input[0] }, (name) => {
+      if (!nodes[name]) throw new Error(`${file} read node "${name}", which the test did not provide`);
+      return { all: () => nodes[name], first: () => nodes[name][0], itemMatching: (i) => nodes[name][i] };
+    });
+}
+const items = (list) => list.map((json) => ({ json }));
+const jsonOf = (list) => list.map((item) => item.json);
+
+let db;
+before(async () => {
+  db = await createTestDatabase();
+  await seedOutreachFixtures(db);
+});
+after(async () => {
+  await db?.close();
+});
+
+/** The n8n HTTP Request nodes: the real API handlers on the real database functions. */
+function http(service) {
+  const rpc = async (name, args) => {
+    const entries = Object.entries(args);
+    const isJson = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+    const sql = `SELECT public.${name}(${entries.map(([k, v], i) => `${k} => $${i + 1}${isJson(v) ? '::jsonb' : ''}`).join(', ')}) AS r`;
+    try {
+      const [{ r }] = await service(sql, entries.map(([, v]) => (isJson(v) ? JSON.stringify(v) : v)));
+      return { ok: true, data: r };
+    } catch {
+      return { ok: false };
+    }
+  };
+  const send = async (method, route, body) => {
+    const answer = await handleApiRequest({
+      method, pathname: `/functions/v1/plw-outreach-api${route}`, contentType: 'application/json', contentLength: null,
+      readBody: async () => JSON.stringify(body ?? {}), rpc,
+    });
+    assert.equal(answer.status, 200, `${method} ${route}: ${JSON.stringify(answer.body)}`);
+    return answer.body;
+  };
+  return { get: (route) => send('GET', route), post: (route, body) => send('POST', route, body) };
+}
+
+// Fictional Outscraper answers for four Tampa roofers.
+const BUSINESSES = [
+  { key: 'a', country_code: 'US', source: 'https://fixture-wf01-a.test/contact' },
+  { key: 'b', country_code: undefined, source: 'https://fixture-wf01-b.test/contact' },
+  { key: 'c', country_code: 'US', source: undefined },
+  { key: 'd', country_code: 'US', source: 'https://www.fixture-wf01-d.test/about' },
+];
+const domainOf = (key) => `fixture-wf01-${key}.test`;
+
+/** Workflow 01 from the Outscraper answers to POST /leads, with the real Code nodes. */
+async function runWorkflow01(n8n) {
+  const maps = items([{ data: [BUSINESSES.map((b, i) => ({
+    place_id: `fixture-wf01-place-${b.key}`, name: `Fixture WF01 ${b.key.toUpperCase()} Roofing`, business_status: 'OPERATIONAL',
+    category: 'Roofing contractor', website: `https://www.${domainOf(b.key)}/`, phone: `(813) 555-01${30 + i}`,
+    city: 'Tampa', state: 'FL', country_code: b.country_code, rating: 4.7, reviews: 52,
+  }))] }]);
+  const normalized = await codeNode('01-normalize-businesses.js')(maps);
+  const contacts = items([{ data: [BUSINESSES.map((b) => ({
+    query: domainOf(b.key),
+    emails: [{ value: `Owner@${domainOf(b.key)}`, full_name: 'Fixture Owner', title: 'Owner', ...(b.source ? { source: b.source } : {}) }],
+  }))] }]);
+  const verified = items([{ data: [BUSINESSES.map((b) => ({ query: `owner@${domainOf(b.key)}`, status: 'RECEIVING', status_details: 'SMTP Validated' }))] }]);
+  const merged = await codeNode('01-merge-lead-data.js')(verified, { 'Normalize Businesses': normalized, 'Fetch Business Contacts': contacts });
+  const claude = items(BUSINESSES.map((b) => ({ content: [{ type: 'text', text: JSON.stringify({
+    lead_score: 82, selected_email: `owner@${domainOf(b.key)}`, recommended_language: 'English', personalized_pitch: 'Fictional pitch.',
+  }) }] })));
+  const qualified = await codeNode('01-validate-ai-qualification.js')(claude, { 'Merge Lead Data': merged });
+  const stored = [];
+  for (const lead of jsonOf(qualified)) stored.push(await n8n.post('/leads', lead));
+  return { normalized: jsonOf(normalized), merged: jsonOf(merged), qualified: jsonOf(qualified), stored };
+}
+
+const eligibilityOf = async (asPostgres, key) =>
+  (await asPostgres(`SELECT email_outreach.email_eligibility(c.id) AS e FROM email_outreach.contacts c WHERE c.email = $1`,
+    [`owner@${domainOf(key)}`]))[0].e;
+
+test('workflow 01: an unknown country or source stays unknown, and only the fully known lead becomes email-eligible', async () => {
+  await inTransaction(db, async ({ service, asPostgres }) => {
+    const n8n = http(service);
+    const run = await runWorkflow01(n8n);
+    assert.deepEqual(run.normalized.map((b) => b.country), ['US', null, 'US', 'US'], 'no default to US');
+    assert.deepEqual(run.merged.map((b) => b.contacts[0].source),
+      ['https://fixture-wf01-a.test/contact', 'https://fixture-wf01-b.test/contact', null, 'https://www.fixture-wf01-d.test/about']);
+    assert.deepEqual(run.qualified.map((b) => b.status), Array(4).fill('pending_review'));
+    assert.deepEqual(run.stored.map((s) => [s.status, s.auto_qualified]), Array(4).fill(['success', true]),
+      'business qualification does not depend on email policy');
+
+    await F.verifyPolicies(asPostgres);
+    const decided = {};
+    for (const { key } of BUSINESSES) {
+      const e = await eligibilityOf(asPostgres, key);
+      decided[key] = [e.eligible, e.basis, e.contact_source_class];
+    }
+    assert.deepEqual(decided, {
+      a: [true, 'b2b_policy', 'business_website'],
+      b: [false, null, 'business_website'],
+      c: [false, null, 'unknown'],
+      d: [true, 'b2b_policy', 'business_website'],
+    });
+  });
+});
+
+test('workflows 02 and 03: clean openings are approved, flagged ones wait, and only a batch lets an import through', async () => {
+  await inTransaction(db, async ({ service, admin, asPostgres }) => {
+    const n8n = http(service);
+    await F.verifyPolicies(asPostgres);
+    await runWorkflow01(n8n);
+
+    // Workflow 02: the openings Claude wrote (fictional) for the eligible leads.
+    const approvedLeads = await n8n.get('/leads/approved');
+    assert.deepEqual(approvedLeads.leads.map((l) => l.domain).sort(), [domainOf('a'), domainOf('d')]);
+    const generated = approvedLeads.leads.map((l) => ({
+      contact_id: l.contact_id,
+      personalizedOpening: l.domain === domainOf('a') ? F.READY_OPENING : 'Saw your crew lists 24/7 emergency roof repair on the site.',
+      evidence_used: ['Website lists 24/7 emergency roof repair'],
+      validation_warnings: l.domain === domainOf('d') ? ['Could not confirm the service area.'] : [],
+    }));
+    const payloads = await codeNode('02-build-review-payload.js')(items(generated));
+    assert.deepEqual(jsonOf(payloads).map((p) => p.requires_manual_review), generated.map((g) => g.validation_warnings.length > 0));
+    const answers = [];
+    for (const payload of jsonOf(payloads)) answers.push(await n8n.post('/content/reviews', payload));
+    const routed = jsonOf(await codeNode('02-route-review-answer.js')(items(answers)));
+    const byContact = Object.fromEntries(routed.map((r) => [r.contact_id, r]));
+    const [a, d] = [domainOf('a'), domainOf('d')].map((domain) => approvedLeads.leads.find((l) => l.domain === domain));
+    assert.deepEqual([byContact[a.contact_id].auto_approved, byContact[a.contact_id].needs_person], [true, false]);
+    assert.deepEqual([byContact[d.contact_id].needs_person, byContact[d.contact_id].reasons], [true, ['has_warnings']]);
+    const again = jsonOf(await codeNode('02-route-review-answer.js')(items([await n8n.post('/content/reviews', jsonOf(payloads)[0])])));
+    assert.equal(again[0].summary, 'Contact already has an opening.');
+
+    // Workflow 03 without a batch: nothing is authorized.
+    const authorize = codeNode('03-authorize-batch-import.js');
+    assert.deepEqual(await authorize(items([await n8n.get('/content/approved')])), []);
+
+    // An administrator authorizes the approved opening; Workflow 03 imports exactly it.
+    const reviewA = byContact[a.contact_id].review_id;
+    const [{ r: batch }] = await admin('SELECT public.plw_outreach_admin_create_import_batch($1, 4, $2) AS r', [[reviewA], 'First batch.']);
+    const authorized = jsonOf(await authorize(items([await n8n.get('/content/approved')])));
+    assert.deepEqual(authorized, [{ review_id: reviewA, batch_id: batch.batch_id }]);
+    const reserved = await n8n.post('/import/reserve', { review_id: authorized[0].review_id });
+    const validated = await n8n.post('/import/validate', { review_id: reviewA, reservation_id: reserved.reservation_id });
+    const [checked] = jsonOf(await codeNode('03-confirm-final-check.js')(items([validated])));
+    assert.deepEqual([checked.proceed, checked.batch_id, checked.personalizedOpening], [true, batch.batch_id, F.READY_OPENING]);
+    const imported = await n8n.post('/import/result', { review_id: reviewA, reservation_id: reserved.reservation_id,
+      outcome: 'imported', instantly_lead_id: F.INSTANTLY_LEAD, error: null });
+    assert.equal(imported.status, 'success');
+
+    // The flagged opening, approved by a person, goes into a new batch; revoking it mid-import stops it.
+    await admin('SELECT public.plw_outreach_admin_review_content($1, $2, $3, $4, true, true, true)',
+      [byContact[d.contact_id].review_id, 'approved', 'Service area is on the website.', generated[approvedLeads.leads.indexOf(d)].personalizedOpening]);
+    await admin('SELECT public.plw_outreach_admin_revoke_import_batch($1, $2)', [batch.batch_id, 'Done; closing the batch.']);
+    const [{ r: second }] = await admin('SELECT public.plw_outreach_admin_create_import_batch($1, 2, $2) AS r', [[byContact[d.contact_id].review_id], 'Second batch.']);
+    const [next] = jsonOf(await authorize(items([await n8n.get('/content/approved')])));
+    const reservedD = await n8n.post('/import/reserve', { review_id: next.review_id });
+    await admin('SELECT public.plw_outreach_admin_revoke_import_batch($1, $2)', [second.batch_id, 'Owner paused imports.']);
+    const blocked = await n8n.post('/import/validate', { review_id: next.review_id, reservation_id: reservedD.reservation_id });
+    const [stop] = jsonOf(await codeNode('03-confirm-final-check.js')(items([blocked])));
+    assert.equal(stop.proceed, false);
+    const recorded = await n8n.post('/import/result', stop.result);
+    assert.deepEqual([recorded.status, recorded.reconciliation_required], ['success', true]);
+  });
+});
+
+test('workflow 03 run against the old API (v13) imports nothing: its answers carry no batch', async () => {
+  const v13 = {
+    status: 'success', sending_enabled: false, total_leads: 1,
+    leads: [{ review_id: '11111111-1111-4111-8111-111111111111', campaign_id: F.CAMPAIGN, review_status: 'approved',
+      import_status: 'not_imported', approved_for_outreach: true, consent_status: 'opted_in', consent_evidence_valid: true,
+      verification_status: 'RECEIVING', sending_enabled: false }],
+  };
+  assert.deepEqual(await codeNode('03-authorize-batch-import.js')(items([v13])), []);
+  const [old] = jsonOf(await codeNode('03-confirm-final-check.js')(items([{ status: 'validated', review_id: v13.leads[0].review_id,
+    reservation_id: '22222222-2222-4222-8222-222222222222', final_eligibility_validated: true, reservation_validated: true,
+    ready_for_import: false, sending_enabled: false }])));
+  assert.equal(old.proceed, false, 'a validation without a batch never reaches Instantly');
+});
+
+test('the workflow code holds no review IDs, enables nothing and reads no other node it does not name', () => {
+  const uuid = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
+  for (const file of ['02-route-review-answer.js', '03-authorize-batch-import.js', '03-confirm-final-check.js']) {
+    assert.deepEqual(source(file).match(uuid), null, `${file} has no hard-coded IDs`);
+  }
+  assert.deepEqual(source('02-build-review-payload.js').match(uuid), [F.CAMPAIGN], 'only the campaign ID');
+  for (const file of ['02-build-review-payload.js', '02-route-review-answer.js', '03-authorize-batch-import.js', '03-confirm-final-check.js']) {
+    assert.doesNotMatch(source(file), /sending_enabled:\s*true|activate|resume|launch/i, file);
+    assert.doesNotMatch(source(file), /\$\(['"]/, `${file} depends only on its own input`);
+  }
+});

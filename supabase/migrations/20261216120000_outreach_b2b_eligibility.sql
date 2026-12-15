@@ -86,7 +86,9 @@ INSERT INTO email_outreach.policy_checks (key, label) VALUES
   ('requirement:unsubscribe_tested', 'Unsubscribe tested end to end: Instantly link, Workflow 04, suppression list and Instantly blocklist'),
   ('requirement:reply_optout_tested', 'A reply asking to stop was tested end to end and the address was suppressed'),
   ('lead_source:outscraper', 'Business listings from Outscraper (Google Maps data) may be used for B2B email outreach'),
-  ('contact_source:business_website', 'Addresses published on the business''s own website may be used for B2B email outreach');
+  ('contact_source:business_website', 'Addresses published on the business''s own website may be used for B2B email outreach'),
+  -- Left unverified on purpose: Meta's terms (Automated Data Collection Terms, Oct 7 2024) forbid automated collection without its written permission.
+  ('contact_source:fb', 'Addresses collected from Facebook pages: Meta forbids automated collection without its written permission. Verify only with that permission on file');
 
 CREATE FUNCTION email_outreach.required_policy_keys()
 RETURNS text[]

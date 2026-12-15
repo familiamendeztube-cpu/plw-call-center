@@ -44,48 +44,38 @@ every request and answer. Routes, auth and limits are unchanged.
 
 ## n8n changes
 
-I had only a Dec 9 export of Workflow 01, and no exports of 02, 03 or 06, so nothing in n8n has been changed. Make these
-edits in n8n after the database and function are deployed, with Workflow 03 and the campaign still paused.
+Nothing in n8n has been changed. Each file in [`n8n/`](../n8n/) is the body of one Code node, ready to paste. They are
+tested end to end against the real API handlers and database in `scripts/lib/outreachWorkflows.test.mjs`. Make these
+edits after the database and function are deployed, with Workflow 03 and the campaign still paused.
 
-**Workflow 01 (Lead Generation)**
-- *Normalize Businesses*: `country: b.country_code || null` (was `|| 'US'`; an unknown country is not the US).
-- *Merge Lead Data*: `source: c.source || null` (was `|| "outscraper"`). The database treats both as `unknown`, but `null`
-  is honest.
-- The store answer now has `auto_qualified`; log it if useful. No other change.
+**Workflow 01 (Lead Generation)**: import `PLW - 01 - Lead Generation (B2B).json` from Downloads (made from the Dec 9
+export, saved inactive; not in the repo because it holds credential references), or paste the two changed nodes:
+- *Normalize Businesses* ← `n8n/01-normalize-businesses.js`: `country: b.country_code || null` (was `|| 'US'`; an
+  unknown country is not the US).
+- *Merge Lead Data* ← `n8n/01-merge-lead-data.js`: `source: c.source || null` (was `|| "outscraper"`). The database
+  treats a missing source as `unknown`, which can never be allowed.
+- `n8n/01-validate-ai-qualification.js` is unchanged; it is there so the tests run the whole chain. The store answer
+  now has `auto_qualified`; log it if useful.
 
 **Workflow 02 (Content)**
 - Remove any filter that requires `consent_status === 'opted_in'`. `/leads/approved` returns only eligible contacts.
-- In the payload for `POST /content/reviews`, send `requires_manual_review: warnings.length > 0` (a boolean). Keep
-  `test_mode: false`, `content_validated: true`, `content_approved: false`, `sending_enabled: false`,
-  `ready_for_import: false`.
-- Handle the answer: `review_status: 'approved'` needs nothing; `pending_review` means a person reviews it in
-  **AI content**. List `validation_failures` in any notification.
+- Before `POST /content/reviews`: `n8n/02-build-review-payload.js` (or, if your node already builds the body, change only
+  `requires_manual_review` to the boolean line in that file: any warning sends the opening to a person).
+- After it: `n8n/02-route-review-answer.js`. Send the items with `needs_person: true` to your notification; a person
+  reviews them in **AI content**.
 
-**Workflow 03 (Import)**: replace the *Authorize Production Import* node (the hard-coded review ID) with a Code node:
-
-```js
-// Authorize Batch Import: only openings the database says are in an active, administrator-created batch.
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const BASES = ['documented_consent', 'b2b_policy'];
-return $input.all().filter(({ json: l }) =>
-  l.batch_authorized === true && UUID.test(l.batch_id ?? '') && l.email_eligible === true &&
-  BASES.includes(l.eligibility_basis) && l.sending_enabled === false
-);
-```
-
-After `POST /import/validate` and before the Instantly call, check the final answer:
-
-```js
-// Confirm Final Check: stop unless the database validated this reservation inside an active batch.
-const v = $input.first().json;
-const reserved = $('Reserve Import').first().json; // use the name of your reserve node
-if (v.status !== 'validated' || v.final_eligibility_validated !== true || v.batch_authorized !== true ||
-    v.batch_id !== reserved.batch_id || v.reservation_id !== reserved.reservation_id) return [];
-return [{ json: v }];
-```
+**Workflow 03 (Import)**
+1. Replace *Authorize Production Import* (the hard-coded review ID) with `n8n/03-authorize-batch-import.js`. It passes
+   only openings the database lists in an active, administrator-created batch, at most 5 per run.
+2. The reserve node must POST exactly `{ "review_id": "{{ $json.review_id }}" }` to `/import/reserve`.
+3. After `POST /import/validate`, add `n8n/03-confirm-final-check.js`, then an IF node on `{{ $json.proceed }}`:
+   - true: create the Instantly lead, then `POST /import/result` with the outcome;
+   - false: `POST {{ $json.result }}` to `/import/result` as is. It records `import_failed` with the reason, and
+     nothing goes to Instantly.
 
 Keep the lead payload fields `plw_review_id` and `personalizedOpening` (reconciliation checks them), keep posting
-`/import/result` for every outcome, and never call a campaign activate or resume endpoint.
+`/import/result` for every outcome, and never call a campaign activate or resume endpoint. Run against the current
+(v13) API, the new nodes import nothing, because its answers carry no batch (tested).
 
 **Workflow 04 (Unsubscribe sync)**: no change.
 
@@ -129,6 +119,8 @@ unverified, so nothing is eligible.
 
 ## Before enabling production (owner checklist)
 
+Status of each item, with the provider terms and the gaps found on 2026-12-15: [OUTREACH-PRODUCTION-READINESS.md](OUTREACH-PRODUCTION-READINESS.md).
+
 Each line is a **Compliance** requirement. Verify it only with evidence:
 
 1. **Instantly**: acceptable use and cold-email terms allow US B2B outreach from this account; sending limits stay
@@ -160,5 +152,7 @@ ask the owner before resuming anything.
 - `scripts/lib/outreachEligibilityDb.test.mjs`: eligibility, sources, suppression, qualification, content rules, batches,
   revocation, phone, policy decisions and privileges (PGlite).
 - `scripts/lib/outreachApiIntegration.test.mjs`: the API handlers against the real database functions, Workflows 01→04.
+- `scripts/lib/outreachWorkflows.test.mjs`: the `n8n/` Code nodes run as n8n runs them, wired to the same handlers and
+  database: Workflow 01 fail-closed fields, 02 auto-approval and review routing, 03 batch-only import and revocation.
 - `scripts/lib/outreachRollback.test.mjs`: both rollbacks restore the previous state and keep every record.
 - `scripts/outreach-concurrency.mjs`: real PostgreSQL races, including batch creation and revocation against reservations.

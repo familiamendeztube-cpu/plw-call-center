@@ -530,6 +530,7 @@ test('the policy list shows every requirement and the sources actually seen', as
     assert.equal(r.ready, false);
     for (const key of F.REQUIREMENTS) assert.deepEqual([byKey[key].required, byKey[key].status], [true, 'unverified'], key);
     assert.deepEqual([byKey['contact_source:fb'].records, byKey['contact_source:fb'].decidable], [1, true]);
+    assert.deepEqual([byKey['contact_source:fb'].status, /Meta forbids automated collection/.test(byKey['contact_source:fb'].label)], ['unverified', true]);
     assert.deepEqual([byKey['contact_source:unknown'].records, byKey['contact_source:unknown'].decidable], [1, false]);
     assert.equal(byKey['lead_source:outscraper'].records, 7);
     assert.equal(byKey['lead_source:manual_e2e_test'], undefined, 'internal test sources are not offered');
