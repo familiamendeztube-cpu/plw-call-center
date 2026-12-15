@@ -16,7 +16,7 @@ import {
   SafeLink,
   TextArea,
 } from '@/features/outreach/components/shared';
-import { fmt, useWrite } from '@/features/outreach/outreachHelpers';
+import { fmt, useWrite, words } from '@/features/outreach/outreachHelpers';
 import {
   outreachAdmin,
   type LeadContact,
@@ -65,7 +65,7 @@ export function LeadsTab() {
           value={search}
           maxLength={100}
           onChange={(event) => filter(setSearch)(event.target.value)}
-          className="min-w-[16rem] flex-1"
+          className="min-w-[min(100%,16rem)] flex-1"
         />
         <Select
           label="Status"
@@ -89,19 +89,22 @@ export function LeadsTab() {
       <Loaded state={state}>
         {(data) => (
           <>
+            {/* Same table treatment as Prospectos: a narrow screen scrolls it sideways. */}
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="text-xs uppercase text-neutral-500">
+              <table className="w-full min-w-[56rem] text-left text-sm">
+                <caption className="sr-only">Outreach leads</caption>
+                <thead className="bg-plw-ivory text-xs uppercase tracking-wide text-neutral-600">
                   <tr>
-                    <th className="px-4 py-2">Business</th>
-                    <th className="px-4 py-2">Location</th>
-                    <th className="px-4 py-2">Score</th>
-                    <th className="px-4 py-2">Status</th>
-                    <th className="px-4 py-2">Primary contact</th>
-                    <th className="px-4 py-2">Consent</th>
+                    {['Business', 'Location', 'Score', 'Status', 'Primary contact', 'Consent'].map(
+                      (heading) => (
+                        <th key={heading} scope="col" className="px-4 py-3 font-semibold">
+                          {heading}
+                        </th>
+                      )
+                    )}
                   </tr>
                 </thead>
-                <tbody>
+                <tbody className="divide-y divide-neutral-200">
                   {data.rows.length === 0 ? (
                     <tr>
                       <td colSpan={6} className="px-4 py-8 text-center text-neutral-500">
@@ -110,11 +113,11 @@ export function LeadsTab() {
                     </tr>
                   ) : null}
                   {data.rows.map((lead) => (
-                    <tr key={lead.id} className="border-t border-neutral-200">
-                      <td className="px-4 py-2">
+                    <tr key={lead.id}>
+                      <td className="px-4 py-3">
                         <button
                           type="button"
-                          className="text-left font-medium text-plw-navy underline"
+                          className="text-left font-semibold text-plw-navy underline-offset-2 hover:underline"
                           onClick={() => setOpenLead(lead.id)}
                         >
                           {lead.business_name ?? '(no name)'}
@@ -123,19 +126,21 @@ export function LeadsTab() {
                           {lead.business_category ?? ''}
                         </div>
                       </td>
-                      <td className="px-4 py-2">
+                      <td className="whitespace-nowrap px-4 py-3 text-neutral-700">
                         {[lead.city, lead.state].filter(Boolean).join(', ') || '—'}
                       </td>
-                      <td className="px-4 py-2">{lead.lead_score ?? '—'}</td>
-                      <td className="px-4 py-2">
+                      <td className="px-4 py-3 tabular-nums">{lead.lead_score ?? '—'}</td>
+                      <td className="px-4 py-3">
                         <Badge tone={lead.approved_for_outreach ? 'success' : 'neutral'}>
-                          {lead.approved_for_outreach ? 'approved' : lead.status}
+                          {lead.approved_for_outreach ? 'approved' : words(lead.status)}
                         </Badge>
                       </td>
-                      <td className="px-4 py-2">
+                      <td className="px-4 py-3">
                         {lead.primary_contact ? (
                           <>
-                            <div>{lead.primary_contact.email}</div>
+                            <div className="[overflow-wrap:anywhere]">
+                              {lead.primary_contact.email}
+                            </div>
                             <div className="text-xs text-neutral-500">
                               {lead.primary_contact.verification_status ?? 'unverified'}
                             </div>
@@ -144,15 +149,17 @@ export function LeadsTab() {
                           '—'
                         )}
                         {lead.primary_count > 1 ? (
-                          <Badge tone="warning">{lead.primary_count} primaries</Badge>
+                          <Badge tone="warning" className="mt-1">
+                            {lead.primary_count} primaries
+                          </Badge>
                         ) : null}
                       </td>
-                      <td className="px-4 py-2">
+                      <td className="px-4 py-3">
                         {lead.primary_contact?.active_consent ? (
                           <Badge tone="success">active</Badge>
                         ) : (
                           <Badge tone="neutral">
-                            {lead.primary_contact?.consent_status ?? 'none'}
+                            {words(lead.primary_contact?.consent_status ?? 'none')}
                           </Badge>
                         )}
                       </td>
@@ -261,9 +268,11 @@ function LeadDetailView({ detail, onChanged }: { detail: LeadDetail; onChanged: 
       <section>
         <h3 className="text-lg font-semibold text-plw-ink">{lead.business_name ?? '(no name)'}</h3>
         {lead.is_internal_test ? (
-          <Badge tone="warning">Internal test record — excluded from queues</Badge>
+          <Badge tone="warning" className="mt-2">
+            Internal test record — excluded from queues
+          </Badge>
         ) : null}
-        <dl className="mt-3 grid grid-cols-[10rem_1fr] gap-x-4 gap-y-1">
+        <dl className="mt-3 grid grid-cols-[7rem_minmax(0,1fr)] gap-x-4 gap-y-1 [overflow-wrap:anywhere] sm:grid-cols-[10rem_minmax(0,1fr)]">
           {(
             [
               ['Category', lead.business_category],
@@ -276,7 +285,7 @@ function LeadDetailView({ detail, onChanged }: { detail: LeadDetail; onChanged: 
                   ? null
                   : `${String(lead.rating)} (${String(lead.review_count ?? 0)} reviews)`,
               ],
-              ['Status', lead.approved_for_outreach ? 'approved for outreach' : lead.status],
+              ['Status', lead.approved_for_outreach ? 'approved for outreach' : words(lead.status)],
               ['Source', lead.source],
             ] as [string, unknown][]
           ).map(([label, value]) => (
@@ -338,26 +347,32 @@ function LeadDetailView({ detail, onChanged }: { detail: LeadDetail; onChanged: 
           {contacts.map((contact) => (
             <li key={contact.id} className="rounded-lg border border-neutral-200 p-3">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-medium">{contact.email}</span>
+                <span className="font-medium [overflow-wrap:anywhere]">{contact.email}</span>
                 {contact.is_primary ? <Badge tone="navy">primary</Badge> : null}
                 {contact.active_consent ? (
                   <Badge tone="success">active consent</Badge>
                 ) : (
-                  <Badge>{contact.consent_status}</Badge>
+                  <Badge>{words(contact.consent_status)}</Badge>
                 )}
                 {contact.suppressed ? <Badge tone="danger">suppressed</Badge> : null}
                 {contact.is_internal_test ? <Badge tone="warning">test</Badge> : null}
               </div>
               <div className="mt-1 text-neutral-500">
-                {[contact.full_name, contact.job_title].filter(Boolean).join(' · ') || '—'} ·{' '}
-                {contact.verification_status ?? 'unverified'}{' '}
-                {contact.verification_details ? `(${contact.verification_details})` : ''}
+                {[
+                  contact.full_name,
+                  contact.job_title,
+                  `${contact.verification_status ?? 'unverified'}${
+                    contact.verification_details ? ` (${contact.verification_details})` : ''
+                  }`,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
               </div>
               {contact.evidence.length ? (
                 <ul className="mt-2 flex flex-col gap-1 text-xs text-neutral-600">
                   {contact.evidence.map((evidence) => (
                     <li key={evidence.id}>
-                      {evidence.consent_channel} · given {fmt(evidence.consent_given_at)} · recorded
+                      {words(evidence.consent_channel)} · given {fmt(evidence.consent_given_at)} · recorded
                       by {evidence.recorded_by ?? '—'} · ref “{evidence.evidence_reference}”
                       {evidence.revoked_at
                         ? ` · revoked ${fmt(evidence.revoked_at)}: ${evidence.revocation_reason ?? ''}`
@@ -373,7 +388,12 @@ function LeadDetailView({ detail, onChanged }: { detail: LeadDetail; onChanged: 
                   </Button>
                 ) : null}
                 {contact.consent_status !== 'opted_out' || !contact.suppressed ? (
-                  <Button size="sm" variant="ghost" onClick={() => setRevokeFor(contact)}>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="first:-ml-3"
+                    onClick={() => setRevokeFor(contact)}
+                  >
                     Revoke consent
                   </Button>
                 ) : null}
@@ -385,7 +405,7 @@ function LeadDetailView({ detail, onChanged }: { detail: LeadDetail; onChanged: 
 
       <section>
         <h4 className="font-semibold text-plw-ink">Approval history</h4>
-        {approvals.length === 0 ? <p className="text-neutral-500">No approvals yet.</p> : null}
+        {approvals.length === 0 ? <p className="mt-1 text-neutral-500">No approvals yet.</p> : null}
         <ul className="mt-2 flex flex-col gap-1">
           {approvals.map((approval) => (
             <li key={approval.id}>
@@ -397,11 +417,12 @@ function LeadDetailView({ detail, onChanged }: { detail: LeadDetail; onChanged: 
 
       <section>
         <h4 className="font-semibold text-plw-ink">AI openings</h4>
-        {content.length === 0 ? <p className="text-neutral-500">None generated yet.</p> : null}
+        {content.length === 0 ? <p className="mt-1 text-neutral-500">None generated yet.</p> : null}
         <ul className="mt-2 flex flex-col gap-1">
           {content.map((row) => (
             <li key={row.id}>
-              <Badge>{row.review_status}</Badge> <Badge>{row.import_status}</Badge>{' '}
+              <Badge>{words(row.review_status)}</Badge>{' '}
+              <Badge>{words(row.import_status)}</Badge>{' '}
               {row.personalized_opening}
             </li>
           ))}

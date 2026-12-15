@@ -79,7 +79,14 @@ export function Dialog({
             </h2>
             {description ? <p className="mt-1 text-sm text-neutral-500">{description}</p> : null}
           </div>
-          <Button variant="ghost" size="sm" onClick={onClose} aria-label="Cerrar diálogo">
+          {/* Pulled up and out so the X lines up with the title, not below it. */}
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={onClose}
+            aria-label="Cerrar diálogo"
+            className="-mr-2 -mt-1 shrink-0"
+          >
             <X size={18} aria-hidden="true" />
           </Button>
         </header>

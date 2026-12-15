@@ -9,6 +9,11 @@ const DATE_TIME = new Intl.DateTimeFormat('en-US', {
 export const fmt = (iso: string | null | undefined) =>
   iso ? DATE_TIME.format(new Date(iso)) : '—';
 
+/** Status codes read as words: pending_review → pending review. Never for emails or names. */
+export const words = (code: string) => code.replace(/_/g, ' ');
+
+export const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`;
+
 /**
  * One write at a time: the button stays disabled while it runs, the server's message is shown on
  * refusal, and the screen is reloaded either way so it never shows a stale state.

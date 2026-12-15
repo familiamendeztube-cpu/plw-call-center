@@ -3,7 +3,6 @@ import { useAsync } from '@/app/useAsync';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Dialog } from '@/components/ui/Dialog';
-import { Drawer } from '@/components/ui/Drawer';
 import { Panel } from '@/components/ui/Panel';
 import { TextField } from '@/components/ui/TextField';
 import { Select } from '@/features/outreach/components/LeadsTab';
@@ -15,7 +14,7 @@ import {
   SafeLink,
   TextArea,
 } from '@/features/outreach/components/shared';
-import { fmt, useWrite } from '@/features/outreach/outreachHelpers';
+import { fmt, useWrite, words } from '@/features/outreach/outreachHelpers';
 import {
   outreachAdmin,
   type ContentPreview,
@@ -61,19 +60,25 @@ export function ContentTab() {
               {data.rows.map((review) => (
                 <li
                   key={review.id}
-                  className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm"
+                  className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3 text-sm"
                 >
-                  <div className="min-w-0 flex-1">
+                  <div className="min-w-[min(100%,16rem)] flex-1">
                     <div className="font-medium text-plw-ink">{review.business_name ?? '—'}</div>
-                    <div className="truncate text-neutral-600">{review.personalized_opening}</div>
+                    <div className="line-clamp-2 text-neutral-600 sm:line-clamp-1">
+                      {review.personalized_opening}
+                    </div>
                   </div>
-                  <Badge tone={review.recounted_words > MAX_OPENING_WORDS ? 'danger' : 'neutral'}>
-                    {review.recounted_words} words
-                  </Badge>
-                  <Badge>{review.review_status.replace(/_/g, ' ')}</Badge>
-                  <Button size="sm" variant="secondary" onClick={() => setOpen(review)}>
-                    Review
-                  </Button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge
+                      tone={review.recounted_words > MAX_OPENING_WORDS ? 'danger' : 'neutral'}
+                    >
+                      {review.recounted_words} words
+                    </Badge>
+                    <Badge>{words(review.review_status)}</Badge>
+                    <Button size="sm" variant="secondary" onClick={() => setOpen(review)}>
+                      Review
+                    </Button>
+                  </div>
                 </li>
               ))}
             </ul>
@@ -81,11 +86,10 @@ export function ContentTab() {
           </>
         )}
       </Loaded>
-      <Drawer
+      <Dialog
         open={open !== null}
         title="AI opening review"
-        side="right"
-        wide
+        widthClass="max-w-3xl"
         onClose={() => setOpen(null)}
       >
         {open ? (
@@ -99,7 +103,7 @@ export function ContentTab() {
             onSettled={reload}
           />
         ) : null}
-      </Drawer>
+      </Dialog>
     </Panel>
   );
 }
@@ -148,11 +152,15 @@ function ReviewPanel({
   };
 
   return (
-    <div className="flex flex-col gap-6 p-4 text-sm">
+    <div className="flex flex-col gap-6 text-sm">
       <section>
         <h3 className="text-lg font-semibold text-plw-ink">{review.business_name ?? '—'}</h3>
-        {review.is_internal_test ? <Badge tone="warning">Internal test record</Badge> : null}
-        <p className="mt-1 text-neutral-600">
+        {review.is_internal_test ? (
+          <Badge tone="warning" className="mt-2">
+            Internal test record
+          </Badge>
+        ) : null}
+        <p className="mt-1 text-neutral-600 [overflow-wrap:anywhere]">
           {[review.contact_name, review.job_title, review.email].filter(Boolean).join(' · ')}
         </p>
         <p className="text-neutral-600">
@@ -224,6 +232,7 @@ function ReviewPanel({
             <label key={key} className="flex items-start gap-2">
               <input
                 type="checkbox"
+                className="mt-0.5 h-4 w-4 shrink-0"
                 checked={checks[key]}
                 onChange={(event) =>
                   setChecks((current) => ({ ...current, [key]: event.target.checked }))
@@ -362,32 +371,43 @@ export function ImportsTab() {
 
   return (
     <Panel className="overflow-hidden">
-      <div
-        role="tablist"
-        aria-label="Import status"
-        className="flex flex-wrap gap-2 border-b border-neutral-200 p-4"
-      >
-        {IMPORT_VIEWS.map((option) => (
-          <Button
-            key={option.value}
-            role="tab"
-            aria-selected={view === option.value}
-            size="sm"
-            variant={view === option.value ? 'primary' : 'secondary'}
-            onClick={() => {
-              setView(option.value);
-              setPage(1);
-            }}
-          >
-            {option.label}
-            {counts ? ` (${counts[option.value]})` : ''}
-          </Button>
-        ))}
+      <div className="border-b border-neutral-200 p-4">
+        {/* A segmented filter, so it does not read as a second row of page tabs. */}
+        <div
+          role="tablist"
+          aria-label="Import status"
+          className="flex w-fit max-w-full flex-wrap gap-1 rounded-lg bg-neutral-100 p-1"
+        >
+          {IMPORT_VIEWS.map((option) => (
+            <button
+              key={option.value}
+              type="button"
+              role="tab"
+              aria-selected={view === option.value}
+              onClick={() => {
+                setView(option.value);
+                setPage(1);
+              }}
+              className={`whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
+                view === option.value
+                  ? 'bg-white text-plw-ink shadow-sm'
+                  : 'text-neutral-500 hover:text-plw-ink'
+              }`}
+            >
+              {option.label}
+              {counts ? (
+                <span className="ml-1.5 tabular-nums text-neutral-500">
+                  ({counts[option.value]})
+                </span>
+              ) : null}
+            </button>
+          ))}
+        </div>
+        <p className="mt-3 text-xs text-neutral-500">
+          Imports are done by Workflow 03 into the paused campaign. This screen never retries,
+          imports or launches anything.
+        </p>
       </div>
-      <p className="px-4 pt-3 text-xs text-neutral-500">
-        Imports are done by Workflow 03 into the paused campaign. This screen never retries, imports
-        or launches anything.
-      </p>
       <Loaded state={state}>
         {(data) => (
           <>
@@ -398,52 +418,65 @@ export function ImportsTab() {
               {data.rows.map((review) => {
                 const canRecover = recoveryEligible(review);
                 return (
-                  <li key={review.id} className="flex flex-col gap-1 px-4 py-3 text-sm">
-                    <div className="flex flex-wrap items-center gap-2">
+                  <li key={review.id} className="flex flex-col gap-3 px-4 py-4 text-sm">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                       <span className="font-medium text-plw-ink">
                         {review.business_name ?? '—'}
                       </span>
-                      <span className="text-neutral-500">{review.email}</span>
+                      <span className="text-neutral-500 [overflow-wrap:anywhere]">
+                        {review.email}
+                      </span>
                       <Badge tone={review.import_status === 'import_failed' ? 'danger' : 'neutral'}>
-                        {review.import_status.replace(/_/g, ' ')}
+                        {words(review.import_status)}
                       </Badge>
                     </div>
-                    <div className="text-neutral-600">
-                      Review ID: <code>{review.id}</code>
-                    </div>
-                    <div className="text-neutral-600">
-                      Reservation ID: <code>{review.import_reservation_id ?? '—'}</code>
-                    </div>
-                    <div className="text-neutral-600">
-                      Reserved {fmt(review.import_reserved_at)} · Age{' '}
-                      {reservationAge(review.import_reserved_at)}
-                      {' · '}Imported {fmt(review.imported_at)}
-                      {review.instantly_lead_id
-                        ? ` · Instantly lead ${review.instantly_lead_id}`
-                        : ''}
-                    </div>
+                    <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-neutral-600">
+                      <dt className="text-neutral-500">Review ID</dt>
+                      <dd className="break-all font-mono text-xs leading-5">{review.id}</dd>
+                      <dt className="text-neutral-500">Reservation ID</dt>
+                      <dd className="break-all font-mono text-xs leading-5">
+                        {review.import_reservation_id ?? '—'}
+                      </dd>
+                      <dt className="text-neutral-500">Reserved</dt>
+                      <dd>
+                        {fmt(review.import_reserved_at)} · age{' '}
+                        {reservationAge(review.import_reserved_at)}
+                      </dd>
+                      <dt className="text-neutral-500">Imported</dt>
+                      <dd>{fmt(review.imported_at)}</dd>
+                      {review.instantly_lead_id ? (
+                        <>
+                          <dt className="text-neutral-500">Instantly lead</dt>
+                          <dd className="break-all font-mono text-xs leading-5">
+                            {review.instantly_lead_id}
+                          </dd>
+                        </>
+                      ) : null}
+                    </dl>
                     {review.import_error ? (
-                      <div className="text-danger-700">Error: {review.import_error}</div>
+                      <p className="text-danger-700 [overflow-wrap:anywhere]">
+                        Error: {review.import_error}
+                      </p>
                     ) : null}
-                    {review.reconcilable ? (
-                      <div>
-                        <Button size="sm" variant="secondary" onClick={() => setReconcile(review)}>
-                          Reconcile with Instantly…
-                        </Button>
-                      </div>
-                    ) : null}
-                    <div className="text-neutral-600">
+                    <p className="text-neutral-600">
                       {canRecover
                         ? 'Recovery eligible. Check the original n8n execution before proceeding.'
                         : review.reconcilable
                           ? 'Eligible for verification against Instantly.'
                           : 'No recovery action available.'}
-                    </div>
-                    {canRecover ? (
-                      <div>
-                        <Button size="sm" variant="secondary" onClick={() => setRecover(review)}>
-                          Mark for Reconciliation
-                        </Button>
+                    </p>
+                    {review.reconcilable || canRecover ? (
+                      <div className="flex flex-wrap gap-2">
+                        {review.reconcilable ? (
+                          <Button size="sm" variant="secondary" onClick={() => setReconcile(review)}>
+                            Reconcile with Instantly…
+                          </Button>
+                        ) : null}
+                        {canRecover ? (
+                          <Button size="sm" variant="secondary" onClick={() => setRecover(review)}>
+                            Mark for Reconciliation
+                          </Button>
+                        ) : null}
                       </div>
                     ) : null}
                   </li>
@@ -545,19 +578,16 @@ function RecoveryDialog({
           value={executionId}
           onChange={(event) => setExecutionId(event.target.value)}
         />
-        <label className="flex flex-col gap-1">
-          Recovery reason
-          <textarea
-            className="rounded border border-neutral-300 p-2"
-            rows={3}
-            maxLength={1000}
-            value={reason}
-            onChange={(event) => setReason(event.target.value)}
-          />
-        </label>
+        <TextArea
+          label="Recovery reason"
+          maxLength={1000}
+          value={reason}
+          onChange={(event) => setReason(event.target.value)}
+        />
         <label className="flex items-start gap-2">
           <input
             type="checkbox"
+            className="mt-0.5 h-4 w-4 shrink-0"
             checked={executionStopped}
             onChange={(event) => setExecutionStopped(event.target.checked)}
           />
