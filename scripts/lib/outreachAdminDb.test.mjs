@@ -4,6 +4,7 @@
 // Every fixture is fictional; nothing reaches Instantly or sends email.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { createTestDatabase } from './testDatabase.mjs';
 import { seedOutreachFixtures, GATEWAY_KEY, ADMIN, AGENT, F } from './outreachFixtures.mjs';
 
@@ -35,12 +36,13 @@ async function inTx(work) {
         throw error;
       }
     };
-    const call = (person, sql, params = [], { gateway = GATEWAY_KEY, role } = {}) =>
+    // `headers` (optional) is the raw request.headers text, to test malformed or missing values.
+    const call = (person, sql, params = [], { gateway = GATEWAY_KEY, role, headers } = {}) =>
       guarded(async () => {
         const claims = person ? { sub: person.userId, session_id: person.sessionId, role: 'authenticated' } : {};
         await tx.query(`SELECT set_config('request.jwt.claims', $1, true)`, [JSON.stringify(claims)]);
-        const headers = gateway ? { 'x-plw-outreach-gateway': gateway } : {};
-        await tx.query(`SELECT set_config('request.headers', $1, true)`, [JSON.stringify(headers)]);
+        const raw = headers ?? JSON.stringify(gateway ? { 'x-plw-outreach-gateway': gateway } : {});
+        await tx.query(`SELECT set_config('request.headers', $1, true)`, [raw]);
         await tx.exec(`SET LOCAL ROLE ${role ?? (person ? 'authenticated' : 'anon')}`);
         return (await tx.query(sql, params)).rows;
       });
@@ -92,6 +94,116 @@ test('a wrong gateway key is refused', async () => {
   await inTx(async ({ admin }) => {
     await fails(admin('SELECT public.plw_outreach_admin_overview()', [], { gateway: 'x'.repeat(64) }), /not_authorized/);
   });
+});
+
+// Every wrapper with arguments it would accept, so a refusal can only come from the gateway or login check.
+const EVERY_WRAPPER = [
+  ['SELECT public.plw_outreach_admin_overview()', []],
+  ['SELECT public.plw_outreach_admin_list_leads()', []],
+  ['SELECT public.plw_outreach_admin_lead_detail($1)', [F.leadReady]],
+  ['SELECT public.plw_outreach_admin_list_contacts()', []],
+  ['SELECT public.plw_outreach_admin_list_content()', []],
+  ['SELECT public.plw_outreach_admin_get_review($1)', [F.OTHER_UUID]],
+  ['SELECT public.plw_outreach_admin_list_suppressions()', []],
+  ['SELECT public.plw_outreach_admin_audit()', []],
+  approve(F.leadReady, F.contactReady),
+  recordConsent(F.contactNoConsent),
+  ['SELECT public.plw_outreach_admin_revoke_consent($1, $2)', [F.contactReady, 'Asked us to stop emailing.']],
+  review(F.OTHER_UUID, 'approved', F.READY_OPENING),
+  reconcile(F.OTHER_UUID, F.INSTANTLY_LEAD, {
+    leadId: F.INSTANTLY_LEAD, campaignId: F.CAMPAIGN, email: 'owner@fixture-roofing.test', reviewId: F.OTHER_UUID, opening: 'x',
+  }),
+];
+const gatewayHeader = (value) => JSON.stringify({ 'x-plw-outreach-gateway': value });
+const BAD_GATEWAY = {
+  'request.headers not set': '',
+  'no gateway header': '{}',
+  'empty key': gatewayHeader(''),
+  'blank key': gatewayHeader('    '),
+  'null key': gatewayHeader(null),
+  'numeric key': gatewayHeader(12345),
+  'wrong key of the same length': gatewayHeader(`g${GATEWAY_KEY.slice(1)}`),
+  'key in upper case': gatewayHeader(GATEWAY_KEY.toUpperCase()),
+  'key with a trailing space': gatewayHeader(`${GATEWAY_KEY} `),
+  'key missing its last character': gatewayHeader(GATEWAY_KEY.slice(0, -1)),
+  'key sent twice': gatewayHeader(GATEWAY_KEY.repeat(2)),
+  'key over 256 characters': gatewayHeader(GATEWAY_KEY.padEnd(300, 'f')),
+  'the stored hash sent as the key': gatewayHeader(createHash('sha256').update(GATEWAY_KEY).digest('hex')),
+  'header name in another case': JSON.stringify({ 'X-PLW-Outreach-Gateway': GATEWAY_KEY }),
+  'key under another header name': JSON.stringify({ 'x-plw-outreach-key': GATEWAY_KEY }),
+  'headers as an array': JSON.stringify([GATEWAY_KEY]),
+  'malformed headers JSON': '{"x-plw-outreach-gateway":',
+};
+const sideEffects = (asPostgres) =>
+  asPostgres(`SELECT (SELECT count(*) FROM email_outreach.admin_events) AS events,
+    (SELECT count(*) FROM email_outreach.lead_approvals) AS approvals,
+    (SELECT count(*) FROM email_outreach.consent_evidence) AS evidence,
+    (SELECT count(*) FROM email_outreach.suppressions) AS suppressions,
+    (SELECT string_agg(id || status || approved_for_outreach, ',' ORDER BY id) FROM email_outreach.leads) AS leads,
+    (SELECT string_agg(id || consent_status, ',' ORDER BY id) FROM email_outreach.contacts) AS contacts`);
+
+test('every wrapper fails closed for a missing, empty, malformed or wrong gateway key, and writes nothing', async () => {
+  const { rows } = await db.query(`SELECT proname FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname LIKE 'plw\\_outreach\\_admin\\_%'`);
+  const covered = EVERY_WRAPPER.map(([sql]) => sql.match(/plw_outreach_admin_\w+/)[0]).sort();
+  assert.deepEqual(covered, rows.map((r) => r.proname).sort(), 'the matrix covers all 13 wrappers');
+
+  await inTx(async ({ admin, call, asPostgres }) => {
+    const before = await sideEffects(asPostgres);
+    // The guard runs before anything else in every wrapper, so each refusal must be not_authorized
+    // (or, for unparseable headers, the JSON cast error inside the guard), never a business answer.
+    await admin(...EVERY_WRAPPER[0]);
+    for (const [label, headers] of Object.entries(BAD_GATEWAY)) {
+      for (const [sql, params] of EVERY_WRAPPER) {
+        await assert.rejects(admin(sql, params, { headers }), /not_authorized|invalid input syntax for type json/, `${label}: ${sql}`);
+      }
+    }
+    for (const [sql, params] of EVERY_WRAPPER) {
+      await assert.rejects(call(null, sql, params), /permission denied/, `anon with the right key: ${sql}`);
+      await assert.rejects(call(AGENT, sql, params), /not_authorized/, `agent with the right key: ${sql}`);
+    }
+    assert.deepEqual(await sideEffects(asPostgres), before);
+  });
+});
+
+test('a missing or malformed gateway hash in Vault refuses even the right key', async () => {
+  const right = createHash('sha256').update(GATEWAY_KEY).digest('hex');
+  for (const stored of [null, '', '   ', 'not-a-hash', right.slice(0, 63), right.toUpperCase(), `${right} `]) {
+    await inTx(async ({ admin, asPostgres }) => {
+      await asPostgres(`DELETE FROM vault.secrets WHERE name = 'outreach_admin_gateway_sha256'`);
+      if (stored !== null) await asPostgres(`SELECT vault.create_secret($1, 'outreach_admin_gateway_sha256', '')`, [stored]);
+      for (const [sql, params] of EVERY_WRAPPER) {
+        await assert.rejects(admin(sql, params), /outreach_gateway_not_configured/, `${JSON.stringify(stored)}: ${sql}`);
+      }
+    });
+  }
+});
+
+test('every way an administrator session ends is refused', async () => {
+  const ended = {
+    'signed out (session deleted)': [`DELETE FROM auth.sessions WHERE id = $1`, [ADMIN.sessionId]],
+    'past its hard expiry': [`UPDATE auth.sessions SET not_after = now() - interval '1 minute' WHERE id = $1`, [ADMIN.sessionId]],
+    'idle over 12 hours': [`UPDATE auth.sessions SET updated_at = now() - interval '12 hours 1 minute' WHERE id = $1`, [ADMIN.sessionId]],
+    'all sessions revoked': [`UPDATE public.staff_profiles SET sessions_revoked_at = now() + interval '1 second' WHERE id = 'admin-1'`, []],
+    'staff profile disabled': [`UPDATE public.staff_profiles SET is_enabled = false WHERE id = 'admin-1'`, []],
+    'login unlinked from the profile': [`UPDATE public.staff_profiles SET auth_user_id = NULL WHERE id = 'admin-1'`, []],
+  };
+  for (const [label, [sql, params]] of Object.entries(ended)) {
+    await inTx(async ({ admin, asPostgres }) => {
+      await asPostgres(sql, params);
+      await assert.rejects(admin('SELECT public.plw_outreach_admin_overview()'), /not_authorized/, label);
+    });
+  }
+  const forged = {
+    'no session_id claim': { userId: ADMIN.userId },
+    "another user's session": { userId: ADMIN.userId, sessionId: AGENT.sessionId },
+    'an unknown session': { userId: ADMIN.userId, sessionId: F.OTHER_UUID },
+    'an unknown user': { userId: F.OTHER_UUID, sessionId: ADMIN.sessionId },
+  };
+  for (const [label, person] of Object.entries(forged)) {
+    await inTx(async ({ call }) => {
+      await assert.rejects(call(person, 'SELECT public.plw_outreach_admin_overview()'), /not_authorized/, label);
+    });
+  }
 });
 
 test('nothing works until the gateway hash is configured in Vault', async () => {

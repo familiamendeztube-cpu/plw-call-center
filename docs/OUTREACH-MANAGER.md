@@ -114,10 +114,11 @@ screen shows no sync status.
 
 | Command | What it covers |
 |---|---|
-| `node --test --test-concurrency=1 scripts/lib/outreachAdminDb.test.mjs` | Database rules on PGlite (25 tests). PGlite has one connection, so its repeat-submission tests run **one after another**. They are not concurrency tests. |
-| `node --test scripts/lib/outreachAdminHandlers.test.mjs` | Edge function with a fake PostgREST and a fake Instantly (18 tests). Covers validation, status mapping, every Instantly mismatch, GET-only requests, inert previews, sanitized logs, and a check that no secret name appears in `src/`. |
-| `npx vitest run src/features/outreach` | The screen (10 tests). Covers the gating, the confirmations, the 15-minute note, the inert preview and safe links. |
+| `node --test --test-concurrency=1 scripts/lib/outreachAdminDb.test.mjs` | Database rules on PGlite (28 tests), including a fail-closed matrix: all 13 wrappers against 17 missing, empty, malformed or wrong gateway keys, 7 broken Vault hashes, and 10 ended or forged admin sessions, with nothing written. PGlite has one connection, so its repeat-submission tests run **one after another**. They are not concurrency tests. |
+| `node --test scripts/lib/outreachAdminHandlers.test.mjs` | Edge function with a fake PostgREST and a fake Instantly (19 tests), plus a self-check of the live smoke test. Covers validation, status mapping, every Instantly mismatch, GET-only requests, inert previews, sanitized logs, and a check that no secret name appears in `src/`. |
+| `npx vitest run src/features/outreach` | The screen (11 tests). Covers the gating, a consent form that always opens empty, the confirmations, the 15-minute note, the inert preview and safe links. |
 | `npm run test:concurrency` | **Real concurrency** on PostgreSQL 17 in a throwaway Docker container. See below. |
+| `node --test scripts/lib/outreachRollback.test.mjs` | The rollback removes only the additions, keeps every record, and the optional second step returns the schema exactly to the baseline. |
 | `node scripts/outreach-drift-check.mjs --through baseline` | Read-only comparison of the live schema with the repo. Use `--through admin` after deploy. |
 
 **Concurrency test.** It needs Docker Desktop running and the official `postgres:17-alpine` image. The container is capped at
@@ -136,49 +137,103 @@ not running, the script says so and exits 1: concurrency is then **not** tested.
 
 ## Deploy (only with explicit approval; not done)
 
-Never use `supabase db push`. Remote migration history is missing the outreach schema and six local-only migrations, one
-of which, `20261203210000`, must never be pushed.
+Run everything from the repo root, on the reviewed commit of `feat/outreach-manager`. Every step changes only what it names.
+**Never** use `supabase db push`, and **never run** the baseline migration on live. Remote migration history is missing
+the outreach schema and six local-only migrations, one of which, `20261203210000`, must never be pushed.
 
-1. Run `node scripts/outreach-drift-check.mjs --through baseline`. It must report no drift.
-2. Record the mirror without running it:
-   ```
-   npx supabase migration repair --status applied 20261214120000
-   ```
-3. Apply the admin migration, then record it:
-   ```
-   npx supabase db query --linked -f supabase/migrations/20261214120100_outreach_manager_admin.sql
-   npx supabase migration repair --status applied 20261214120100
-   ```
-4. Run `node scripts/outreach-drift-check.mjs --through admin`. It must report no drift.
-5. Create the gateway key. Do this on your own machine; never paste the key into chat, code or a log.
-   ```
-   node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"            # the key
-   node -e "console.log(require('crypto').createHash('sha256').update(process.argv[1]).digest('hex'))" "<key>"   # its hash
-   npx supabase secrets set OUTREACH_ADMIN_GATEWAY_KEY=<key>
-   ```
-   Then run this in the SQL editor:
-   ```sql
-   SELECT vault.create_secret('<hash>', 'outreach_admin_gateway_sha256', 'Outreach Manager gateway key (SHA-256)');
-   ```
-6. Optional: create an Instantly API key with only the **campaigns:read** and **leads:read** scopes, then run
-   `npx supabase secrets set INSTANTLY_READ_API_KEY=<key>`. Without this key, previews show no template and reconciliation is
-   refused with "Nothing was changed".
-7. Deploy the function with `npx supabase functions deploy outreach-admin`. Its `verify_jwt = false` setting is in
-   `supabase/config.toml`; PostgREST and the database check the login instead.
-8. Publish the site through Bolt.
-9. Smoke test. The Overview should load for the admin. An agent login, and a direct `rpc('plw_outreach_admin_overview')`
-   from the browser console, should both get 403.
+| # | Step | Command | Changes |
+|---|---|---|---|
+| 1 | Check that live still matches the mirror. It must report "No drift". | `node scripts/outreach-drift-check.mjs --through baseline` | nothing (read-only) |
+| 2 | Record the mirror in history without running it. | `npx supabase migration repair --linked --status applied 20261214120000` | one history row |
+| 3 | Apply the admin migration in one transaction. | see below | outreach objects only |
+| 4 | Record it in history. | `npx supabase migration repair --linked --status applied 20261214120100` | one history row |
+| 5 | Check the result. It must report "No drift". | `node scripts/outreach-drift-check.mjs --through admin` | nothing (read-only) |
+| 6 | Create the gateway key. The key is never printed. | `node scripts/outreach-gateway-key.mjs`, then the two commands it prints (`secrets set --env-file …` and `db query --linked -f …/vault.sql`). Delete the folder afterwards. | one function secret, one Vault row |
+| 7 | Optional: Instantly read-only key. In Instantly, create a key with only **campaigns:read** and **leads:read**, put it in a temporary env file as `INSTANTLY_READ_API_KEY=…`, then delete the file. | `npx supabase secrets set --env-file <file>` | one function secret |
+| 8 | Deploy the function. `verify_jwt = false` comes from `supabase/config.toml`. | `npx supabase functions deploy outreach-admin` | one function |
+| 9 | Live smoke test (read-only, see below). | `node scripts/outreach-smoke-test.mjs` | nothing |
+| 10 | Screen: merge to `main` and publish through Bolt. This needs separate approval. | — | the web app |
 
-### Rotating the keys
+Step 3 runs the migration exactly as committed, wrapped in an explicit transaction so it is all-or-nothing:
 
-- **Gateway key.** Generate a new key and hash. Run `supabase secrets set OUTREACH_ADMIN_GATEWAY_KEY=<new>`, then run this
-  in the SQL editor:
-  ```sql
-  SELECT vault.update_secret(
-    (SELECT id FROM vault.secrets WHERE name = 'outreach_admin_gateway_sha256'),
-    '<new hash>'
-  );
-  ```
-  Requests fail with 403 for the few seconds between the two steps.
-- **Instantly key.** Create a new read-only key, run `supabase secrets set INSTANTLY_READ_API_KEY=<new>`, then delete the old
-  key in Instantly.
+```
+{ echo 'BEGIN;'; cat supabase/migrations/20261214120100_outreach_manager_admin.sql; echo; echo 'COMMIT;'; } > "$TMP/outreach_admin_tx.sql"
+npx supabase db query --linked -f "$TMP/outreach_admin_tx.sql"
+```
+
+Steps 6 and 8 can run in either order, and both fail closed:
+- Without the Vault hash, every wrapper refuses with `outreach_gateway_not_configured`.
+- Without the function secret, `outreach-admin` answers 503 before calling the database.
+
+Nothing here launches or resumes the campaign, sends email, touches n8n or changes a suppression.
+
+### Live smoke test
+
+The script makes nine calls and uses only the overview, apart from one direct write call made without the gateway key on IDs
+that don't exist; the database must refuse it before reading anything. Tokens are read from the environment and never
+printed. To get a token, sign in to the app (the admin in one browser, an agent in a private window), open the developer
+console and run:
+
+```
+JSON.parse(localStorage.getItem(Object.keys(localStorage).find((k) => k.endsWith('-auth-token')))).access_token
+```
+
+Then run:
+
+```
+SUPABASE_URL=https://<ref>.supabase.co SUPABASE_ANON_KEY=<anon key> ADMIN_JWT=<admin token> AGENT_JWT=<agent token> \
+  node scripts/outreach-smoke-test.mjs
+```
+
+| Check | Expected |
+|---|---|
+| Admin through `outreach-admin` | **200** with metrics. This proves the gateway header reaches the database: without it the database refuses. |
+| Agent through `outreach-admin` | 403 |
+| No login, or a forged token, through `outreach-admin` | 401 |
+| Admin calling `rpc/plw_outreach_admin_overview` directly (no gateway key) | 403 `42501` |
+| Admin calling directly with a guessed gateway key | 403 `42501` |
+| Admin calling the write function `rpc/plw_outreach_admin_approve_lead` directly | 403 `42501` |
+| Agent calling directly | 403 `42501` |
+| No login calling directly | 401, 403 or 404, never 200 |
+
+If the first check answers 503, the gateway key or its Vault hash is not set yet.
+
+## Rollback
+
+**Fast disable** takes seconds, is reversible and drops nothing. Delete the Vault hash:
+
+```
+npx supabase db query --linked "DELETE FROM vault.secrets WHERE name = 'outreach_admin_gateway_sha256'"
+```
+
+Every wrapper then refuses with `outreach_gateway_not_configured`, and the screen shows "not configured". To re-enable,
+run `node scripts/outreach-gateway-key.mjs` again and set both values.
+
+**Full rollback.** Each step is safe to stop after.
+
+1. `npx supabase functions delete outreach-admin`
+2. `npx supabase db query --linked -f scripts/sql/outreach_admin_rollback.sql`. This is one transaction. It drops the 13
+   wrappers and the 9 helpers, keeps the `admin_events` audit history (readable only by postgres), and touches no record.
+3. `npx supabase migration repair --linked --status reverted 20261214120100`
+4. `npx supabase secrets unset OUTREACH_ADMIN_GATEWAY_KEY INSTANTLY_READ_API_KEY`, then delete the Vault row as in the
+   fast disable.
+5. Optional, and permanent: `npx supabase db query --linked -f scripts/sql/outreach_admin_rollback_drop_audit.sql`
+   deletes the audit history too.
+6. Check with `node scripts/outreach-drift-check.mjs --through baseline`. After step 5 it reports no drift. Before step 5
+   the only differences are the `admin_events` table and its trigger function.
+7. Screen: don't publish it, or revert the merge and publish through Bolt. Until then the page shows an error and can do
+   nothing.
+
+What the rollback does **not** undo:
+- Approvals, consent records, revocations, suppressions, content decisions and reconciliations made through the screen.
+  These are business records written by the existing `email_outreach` functions.
+- The baseline history row `20261214120000`. It is an accurate record of live and stays.
+
+`scripts/lib/outreachRollback.test.mjs` checks on the real migrations that step 2 removes only the additions and keeps
+every record, and that step 5 returns the outreach schema exactly to the mirrored live baseline.
+
+## Rotating the keys
+
+- **Gateway key.** Run `node scripts/outreach-gateway-key.mjs --rotate`, then the two commands it prints. Requests fail
+  with 403 for the few seconds between the two commands. Delete the folder afterwards.
+- **Instantly key.** Create a new read-only key, set it with `secrets set --env-file`, then delete the old key in Instantly.

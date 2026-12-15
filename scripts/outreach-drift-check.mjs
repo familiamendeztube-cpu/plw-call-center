@@ -45,11 +45,16 @@ function liveFingerprint() {
   return parseFingerprint(result.stdout);
 }
 
+export async function fingerprintOf(db) {
+  const { rows } = await db.query(readFileSync(SQL_PATH, 'utf8'));
+  return rows[0].fingerprint;
+}
+
 export async function localFingerprint(through) {
   const db = await createTestDatabase({ before: THROUGH[through] });
-  const { rows } = await db.query(readFileSync(SQL_PATH, 'utf8'));
+  const fingerprint = await fingerprintOf(db);
   await db.close();
-  return rows[0].fingerprint;
+  return fingerprint;
 }
 
 function flatten(value, path = '', out = new Map()) {

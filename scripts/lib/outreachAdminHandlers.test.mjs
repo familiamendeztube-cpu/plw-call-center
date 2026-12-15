@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { handleOutreachRequest, CAMPAIGN_ID } from '../../supabase/functions/outreach-admin/handlers.js';
 import { createInstantlyReader, htmlToText } from '../../supabase/functions/outreach-admin/instantly.js';
+import { runSmoke } from '../outreach-smoke-test.mjs';
 
 const INSTANTLY_KEY = 'instantly-fixture-key-0123456789abcdef';
 const REVIEW_ID = '11111111-1111-4111-8111-111111111111';
@@ -310,4 +311,44 @@ test('the edge function has no service-role key and never logs error text', () =
   for (const file of ['handlers.js', 'instantly.js']) {
     assert.doesNotMatch(readFileSync(join(ROOT, 'supabase/functions/outreach-admin', file), 'utf8'), /console\./, file);
   }
+});
+
+// --- The live smoke test (scripts/outreach-smoke-test.mjs) ------------------------------------------
+
+const DEPLOYED_GATEWAY = 'g'.repeat(64);
+/** Supabase as deployed: PostgREST roles from the token, the database guard, and this handler. */
+function fakeSupabase({ forwardsGateway = true } = {}) {
+  const overview = (jwt, gateway) => {
+    if (!jwt) return { status: 401, body: { code: '42501' } }; // anon has no EXECUTE
+    if (!['admin', 'agent'].includes(jwt)) return { status: 401, body: { code: 'PGRST301' } };
+    if (jwt !== 'admin' || gateway !== DEPLOYED_GATEWAY) return { status: 403, body: { code: '42501', message: 'not_authorized' } };
+    return { status: 200, body: { businesses: 3, generated_at: '2026-12-15T00:00:00Z' } };
+  };
+  return async (url, init) => {
+    const jwt = init.headers.Authorization?.slice('Bearer '.length) ?? null;
+    let answer;
+    if (new URL(url).pathname === '/functions/v1/outreach-admin') {
+      answer = jwt
+        ? await handleOutreachRequest({
+            body: JSON.parse(init.body),
+            instantly: null,
+            rpc: async () => {
+              const r = overview(jwt, forwardsGateway ? DEPLOYED_GATEWAY : undefined);
+              return r.status === 200 ? { data: r.body } : { error: r.body, status: r.status };
+            },
+          })
+        : { status: 401, body: { error: 'Session expired. Sign in again.' } };
+    } else {
+      answer = overview(jwt, init.headers['x-plw-outreach-gateway']);
+    }
+    return { status: answer.status, json: async () => answer.body };
+  };
+}
+
+test('the live smoke test passes on a correct deployment and catches a gateway header that is not forwarded', async () => {
+  const smoke = (fetchImpl) =>
+    runSmoke({ url: 'https://fixture.supabase.test', anonKey: 'anon', adminJwt: 'admin', agentJwt: 'agent', fetchImpl });
+  assert.deepEqual((await smoke(fakeSupabase())).filter((c) => !c.pass), []);
+  const broken = await smoke(fakeSupabase({ forwardsGateway: false }));
+  assert.deepEqual(broken.filter((c) => !c.pass).map((c) => c.name), ['admin through outreach-admin sees the overview']);
 });
