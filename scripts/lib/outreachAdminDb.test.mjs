@@ -106,6 +106,8 @@ const EVERY_WRAPPER = [
   ['SELECT public.plw_outreach_admin_get_review($1)', [F.OTHER_UUID]],
   ['SELECT public.plw_outreach_admin_list_suppressions()', []],
   ['SELECT public.plw_outreach_admin_audit()', []],
+  ['SELECT public.plw_outreach_admin_mark_for_reconciliation($1,$2,$3,$4,$5)',
+    [F.OTHER_UUID, F.OTHER_UUID, '203', 'Execution stopped.', true]],
   approve(F.leadReady, F.contactReady),
   recordConsent(F.contactNoConsent),
   ['SELECT public.plw_outreach_admin_revoke_consent($1, $2)', [F.contactReady, 'Asked us to stop emailing.']],
@@ -145,7 +147,7 @@ const sideEffects = (asPostgres) =>
 test('every wrapper fails closed for a missing, empty, malformed or wrong gateway key, and writes nothing', async () => {
   const { rows } = await db.query(`SELECT proname FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname LIKE 'plw\\_outreach\\_admin\\_%'`);
   const covered = EVERY_WRAPPER.map(([sql]) => sql.match(/plw_outreach_admin_\w+/)[0]).sort();
-  assert.deepEqual(covered, rows.map((r) => r.proname).sort(), 'the matrix covers all 13 wrappers');
+  assert.deepEqual(covered, rows.map((r) => r.proname).sort(), 'the matrix covers every admin wrapper');
 
   await inTx(async ({ admin, call, asPostgres }) => {
     const before = await sideEffects(asPostgres);
@@ -239,7 +241,7 @@ test('anon and service_role cannot execute any admin wrapper; the inner function
            has_function_privilege('authenticated', p.oid, 'EXECUTE') AS authenticated,
            p.prosecdef, pg_get_userbyid(p.proowner) AS owner
     FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname LIKE 'plw\\_outreach\\_admin\\_%'`);
-  assert.equal(rows.length, 13);
+  assert.equal(rows.length, EVERY_WRAPPER.length);
   for (const row of rows) {
     assert.deepEqual([row.proname, row.anon, row.service, row.authenticated, row.prosecdef, row.owner],
       [row.proname, false, false, true, true, 'postgres']);
@@ -517,5 +519,92 @@ test('lead detail shows the nine conditions the database will enforce', async ()
     await admin(...recordConsent(F.contactReady));
     const [{ r: after }] = await admin('SELECT public.plw_outreach_admin_lead_detail($1) AS r', [F.leadReady]);
     assert.ok(after.eligibility.conditions.every((c) => c.ok));
+  });
+});
+
+const mark = (reviewId, reservationId, executionId = '203', reason = 'Worker stopped after reservation.', stopped = true) => [
+  'SELECT public.plw_outreach_admin_mark_for_reconciliation($1,$2,$3,$4,$5) AS r',
+  [reviewId, reservationId, executionId, reason, stopped],
+];
+
+test('stale recovery preserves review fields and consent, records one immutable event, and never reopens imports', async () => {
+  await inTx(async ({ admin, asPostgres }) => {
+    const fixture = await F.addImportedState(asPostgres, 'importing', { variant: 70 });
+    const snapshot = async () => (await asPostgres(
+      'SELECT * FROM email_outreach.content_reviews WHERE id = $1', [fixture.id]))[0];
+    const auxiliary = async () => asPostgres(`
+      SELECT (SELECT jsonb_agg(to_jsonb(c) ORDER BY id) FROM email_outreach.consent_evidence c) AS consent,
+             (SELECT jsonb_agg(to_jsonb(s) ORDER BY email) FROM email_outreach.suppressions s) AS suppressions`);
+    await asPostgres(`
+      INSERT INTO email_outreach.consent_evidence (contact_id,email,consent_channel,consent_statement,evidence_reference,consent_given_at,recorded_by)
+      SELECT contact_id,email,'website_form','Fictional e-mail opt-in','Synthetic fixture',now()-interval '1 day','fixture'
+      FROM email_outreach.content_reviews WHERE id=$1`, [fixture.id]);
+    const prior = await snapshot();
+    const untouched = await auxiliary();
+    const reservationId = prior.import_reservation_id;
+    const validate = () => asPostgres('SELECT public.plw_outreach_validate_import($1,$2) AS r', [fixture.id, reservationId]);
+    assert.equal((await validate())[0].r.status, 'blocked');
+    const [success] = await admin(...mark(fixture.id, reservationId));
+    assert.equal(success.r.status, 'success');
+    const after = await snapshot();
+    assert.equal(after.import_status, 'import_failed');
+    assert.match(after.import_error, /outcome unknown/);
+    const preserve = ({ import_status, import_error, updated_at, ...rest }) => rest;
+    assert.deepEqual(preserve(after), preserve(prior));
+    assert.deepEqual(await auxiliary(), untouched);
+    assert.equal((await validate())[0].r.status, 'blocked');
+    assert.equal((await admin(...mark(fixture.id, reservationId)))[0].r.code, 'reservation_not_recoverable');
+    const events = await asPostgres("SELECT * FROM email_outreach.admin_events WHERE target_id=$1 AND action='import.mark_for_reconciliation'", [fixture.id]);
+    assert.equal(events.length, 1);
+    assert.equal(events[0].actor_id, ADMIN.staffId);
+    assert.equal(events[0].outcome, 'success');
+    assert.ok(events[0].occurred_at);
+    assert.deepEqual(events[0].detail, {
+      previous_import_status: 'importing', new_import_status: 'import_failed', previous_import_error: null,
+      reservation_id: reservationId, reserved_at: events[0].detail.reserved_at,
+      execution_id: '203', execution_stopped_confirmed: true, reason: 'Worker stopped after reservation.',
+    });
+    const [reserved] = await asPostgres("SELECT to_jsonb(import_reserved_at) AS stamp FROM email_outreach.content_reviews WHERE id=$1", [fixture.id]);
+    assert.equal(events[0].detail.reserved_at, reserved.stamp);
+    await assert.rejects(asPostgres('DELETE FROM email_outreach.admin_events WHERE target_id=$1', [fixture.id]), /append-only/);
+    const [review] = await admin('SELECT public.plw_outreach_admin_get_review($1) AS r', [fixture.id]);
+    assert.equal(review.r.reconcilable, true);
+    const [approved] = await asPostgres('SELECT public.plw_outreach_get_approved_content() AS r');
+    assert.ok(!approved.r.leads.some((lead) => lead.review_id === fixture.id));
+  });
+});
+
+test('recovery refuses fresh, mismatched, completed, and incomplete reservations', async () => {
+  await inTx(async ({ admin, asPostgres }) => {
+    const cases = [
+      await F.addImportedState(asPostgres, 'importing', { variant: 71, reservedMinutesAgo: 2 }),
+      await F.addImportedState(asPostgres, 'imported', { variant: 72, instantlyLeadId: F.INSTANTLY_LEAD }),
+      await F.addImportedState(asPostgres, 'importing', { variant: 73 }),
+    ];
+    const ids = [];
+    for (const { id } of cases) {
+      const [row] = await asPostgres('SELECT import_reservation_id FROM email_outreach.content_reviews WHERE id=$1', [id]);
+      ids.push(row.import_reservation_id);
+    }
+    for (const [id, reservation] of [[cases[0].id, ids[0]], [cases[1].id, ids[1]],
+      [cases[2].id, F.OTHER_UUID], [F.OTHER_UUID, ids[2]]]) {
+      assert.equal((await admin(...mark(id, reservation)))[0].r.code, 'reservation_not_recoverable');
+    }
+    for (const input of [mark(cases[2].id, ids[2], null),
+      mark(cases[2].id, ids[2], '203', ' '), mark(cases[2].id, ids[2], '203', 'Confirmed stopped', false)]) {
+      assert.equal((await admin(...input))[0].r.code, 'invalid_request');
+    }
+  });
+});
+
+test('recovery denies agents, anonymous and expired sessions, and direct RPC without gateway header', async () => {
+  await inTx(async ({ call, asPostgres }) => {
+    const [sql, params] = mark(F.OTHER_UUID, F.OTHER_UUID);
+    await assert.rejects(call(AGENT, sql, params), /not_authorized/);
+    await assert.rejects(call(null, sql, params), /permission denied/);
+    await assert.rejects(call(ADMIN, sql, params, { gateway: null }), /not_authorized/);
+    await assert.rejects(call({ ...ADMIN, sessionId: F.OTHER_UUID }, sql, params), /not_authorized/);
+    await asPostgres("UPDATE auth.sessions SET not_after=now()-interval '1 second' WHERE id=$1", [ADMIN.sessionId]);
+    await assert.rejects(call(ADMIN, sql, params), /not_authorized/);
   });
 });

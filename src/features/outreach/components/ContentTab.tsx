@@ -353,6 +353,7 @@ export function ImportsTab() {
   const [view, setView] = useState<ImportView>('reconciliation');
   const [page, setPage] = useState(1);
   const [reconcile, setReconcile] = useState<ContentReview | null>(null);
+  const [recover, setRecover] = useState<ContentReview | null>(null);
   const { state, reload } = useAsync(
     () => outreachAdmin.listContent({ importView: view, page }),
     [view, page]
@@ -394,46 +395,177 @@ export function ImportsTab() {
               {data.rows.length === 0 ? (
                 <li className="px-4 py-8 text-center text-neutral-500">Nothing here.</li>
               ) : null}
-              {data.rows.map((review) => (
-                <li key={review.id} className="flex flex-col gap-1 px-4 py-3 text-sm">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-medium text-plw-ink">{review.business_name ?? '—'}</span>
-                    <span className="text-neutral-500">{review.email}</span>
-                    <Badge tone={review.import_status === 'import_failed' ? 'danger' : 'neutral'}>
-                      {review.import_status.replace(/_/g, ' ')}
-                    </Badge>
-                  </div>
-                  <div className="text-neutral-600">
-                    Reserved {fmt(review.import_reserved_at)} · imported {fmt(review.imported_at)}
-                    {review.instantly_lead_id
-                      ? ` · Instantly lead ${review.instantly_lead_id}`
-                      : ''}
-                  </div>
-                  {review.import_error ? (
-                    <div className="text-danger-700">Error: {review.import_error}</div>
-                  ) : null}
-                  {review.reconcilable ? (
-                    <div>
-                      <Button size="sm" variant="secondary" onClick={() => setReconcile(review)}>
-                        Reconcile with Instantly…
-                      </Button>
+              {data.rows.map((review) => {
+                const canRecover = recoveryEligible(review);
+                return (
+                  <li key={review.id} className="flex flex-col gap-1 px-4 py-3 text-sm">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-medium text-plw-ink">
+                        {review.business_name ?? '—'}
+                      </span>
+                      <span className="text-neutral-500">{review.email}</span>
+                      <Badge tone={review.import_status === 'import_failed' ? 'danger' : 'neutral'}>
+                        {review.import_status.replace(/_/g, ' ')}
+                      </Badge>
                     </div>
-                  ) : null}
-                  {review.needs_reconciliation && !review.reconcilable ? (
-                    <div className="text-warning-700">
-                      Reserved over 10 minutes ago and not finished. Check the Workflow 03 execution
-                      in n8n; this screen cannot correct it.
+                    <div className="text-neutral-600">
+                      Review ID: <code>{review.id}</code>
                     </div>
-                  ) : null}
-                </li>
-              ))}
+                    <div className="text-neutral-600">
+                      Reservation ID: <code>{review.import_reservation_id ?? '—'}</code>
+                    </div>
+                    <div className="text-neutral-600">
+                      Reserved {fmt(review.import_reserved_at)} · Age{' '}
+                      {reservationAge(review.import_reserved_at)}
+                      {' · '}Imported {fmt(review.imported_at)}
+                      {review.instantly_lead_id
+                        ? ` · Instantly lead ${review.instantly_lead_id}`
+                        : ''}
+                    </div>
+                    {review.import_error ? (
+                      <div className="text-danger-700">Error: {review.import_error}</div>
+                    ) : null}
+                    {review.reconcilable ? (
+                      <div>
+                        <Button size="sm" variant="secondary" onClick={() => setReconcile(review)}>
+                          Reconcile with Instantly…
+                        </Button>
+                      </div>
+                    ) : null}
+                    <div className="text-neutral-600">
+                      {canRecover
+                        ? 'Recovery eligible. Check the original n8n execution before proceeding.'
+                        : review.reconcilable
+                          ? 'Eligible for verification against Instantly.'
+                          : 'No recovery action available.'}
+                    </div>
+                    {canRecover ? (
+                      <div>
+                        <Button size="sm" variant="secondary" onClick={() => setRecover(review)}>
+                          Mark for Reconciliation
+                        </Button>
+                      </div>
+                    ) : null}
+                  </li>
+                );
+              })}
             </ul>
             <Pager page={page} total={data.total} onPage={setPage} />
           </>
         )}
       </Loaded>
+      {recover ? (
+        <RecoveryDialog review={recover} onClose={() => setRecover(null)} onSettled={reload} />
+      ) : null}
       <ReconcileDialog review={reconcile} onClose={() => setReconcile(null)} onSettled={reload} />
     </Panel>
+  );
+}
+
+function recoveryEligible(review: ContentReview) {
+  return (
+    review.import_status === 'importing' &&
+    review.needs_reconciliation &&
+    review.review_status === 'approved' &&
+    Boolean(review.import_reservation_id) &&
+    !review.instantly_lead_id &&
+    !review.imported_at
+  );
+}
+
+function reservationAge(timestamp: string | null) {
+  const reserved = timestamp ? Date.parse(timestamp) : NaN;
+  return Number.isFinite(reserved)
+    ? `${Math.max(0, Math.floor((Date.now() - reserved) / 60_000))} min`
+    : '—';
+}
+
+function RecoveryDialog({
+  review,
+  onClose,
+  onSettled,
+}: {
+  review: ContentReview;
+  onClose: () => void;
+  onSettled: () => void;
+}) {
+  const [executionId, setExecutionId] = useState('');
+  const [reason, setReason] = useState('');
+  const [executionStopped, setExecutionStopped] = useState(false);
+  const write = useWrite(onSettled);
+  const reservationId = review.import_reservation_id;
+  const valid =
+    Boolean(reservationId) &&
+    /^[0-9]{1,40}$/.test(executionId.trim()) &&
+    reason.trim().length >= 3 &&
+    executionStopped;
+
+  async function save() {
+    if (!valid || !reservationId || write.busy) return;
+    if (
+      await write.run(() =>
+        outreachAdmin.markForReconciliation({
+          reviewId: review.id,
+          reservationId,
+          executionId: executionId.trim(),
+          reason: reason.trim(),
+          executionStopped,
+        })
+      )
+    )
+      onClose();
+  }
+
+  return (
+    <Dialog
+      open
+      title="Mark for Reconciliation"
+      description={`Review ${review.id} · Reservation ${reservationId}`}
+      onClose={write.busy ? () => undefined : onClose}
+      footer={
+        <>
+          <Button variant="secondary" disabled={write.busy} onClick={onClose}>
+            Cancel
+          </Button>
+          <Button disabled={!valid || write.busy} onClick={save}>
+            Confirm recovery
+          </Button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-3 text-sm">
+        <p>
+          This records the original import outcome as unknown. Marking this reservation does not
+          retry the import or establish whether Instantly received it.
+        </p>
+        <TextField
+          label="Original n8n execution ID"
+          inputMode="numeric"
+          maxLength={40}
+          value={executionId}
+          onChange={(event) => setExecutionId(event.target.value)}
+        />
+        <label className="flex flex-col gap-1">
+          Recovery reason
+          <textarea
+            className="rounded border border-neutral-300 p-2"
+            rows={3}
+            maxLength={1000}
+            value={reason}
+            onChange={(event) => setReason(event.target.value)}
+          />
+        </label>
+        <label className="flex items-start gap-2">
+          <input
+            type="checkbox"
+            checked={executionStopped}
+            onChange={(event) => setExecutionStopped(event.target.checked)}
+          />
+          I confirmed that the original n8n execution is no longer running.
+        </label>
+        <ErrorLine message={write.error} />
+      </div>
+    </Dialog>
   );
 }
 

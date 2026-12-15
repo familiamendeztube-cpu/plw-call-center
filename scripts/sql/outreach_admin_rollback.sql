@@ -9,6 +9,7 @@
 -- One transaction: either everything is removed or nothing is. No IF EXISTS, so a surprise stops it.
 BEGIN;
 
+DROP FUNCTION IF EXISTS public.plw_outreach_admin_mark_for_reconciliation(uuid, uuid, text, text, boolean);
 DROP FUNCTION public.plw_outreach_admin_overview();
 DROP FUNCTION public.plw_outreach_admin_list_leads(text, text, text, text, integer, integer);
 DROP FUNCTION public.plw_outreach_admin_lead_detail(uuid);

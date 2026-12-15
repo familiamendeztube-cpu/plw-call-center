@@ -24,6 +24,7 @@ const REJECTIONS = {
   content_changed: [409, 'The opening changed since you opened it. Reload and review it again.'],
   already_active: [409, 'This contact already has active consent on file.'],
   already_revoked: [409, 'Consent for this contact is already revoked and the address is suppressed.'],
+  reservation_not_recoverable: [409, 'This reservation is no longer eligible for recovery. Reload and check its current status.'],
   not_reconcilable: [409, 'Only a failed import of an approved opening can be reconciled.'],
   duplicate_instantly_lead: [409, 'That Instantly lead is already linked to another review.'],
   lead_not_found: [404, 'Lead not found.'],
@@ -158,6 +159,17 @@ const ACTIONS = {
     },
   },
   content_preview: { fields: ['reviewId'], build: (b) => (isUuid(b.reviewId) ? ['plw_outreach_admin_get_review', { p_review_id: b.reviewId }] : null) },
+  mark_for_reconciliation: {
+    fields: ['reviewId', 'reservationId', 'executionId', 'reason', 'executionStopped'],
+    build: (b) => (isUuid(b.reviewId) && isUuid(b.reservationId)
+      && typeof b.executionId === 'string' && /^[0-9]{1,40}$/.test(b.executionId.trim())
+      && text(b.reason, 3, 1000) && b.executionStopped === true
+      ? ['plw_outreach_admin_mark_for_reconciliation', {
+          p_review_id: b.reviewId, p_reservation_id: b.reservationId,
+          p_execution_id: b.executionId.trim(), p_reason: b.reason.trim(), p_execution_stopped: true,
+        }]
+      : null),
+  },
   reconcile_import: { fields: ['reviewId', 'instantlyLeadId'], build: (b) => (isUuid(b.reviewId) && isUuid(b.instantlyLeadId) ? ['plw_outreach_admin_get_review', { p_review_id: b.reviewId }] : null) },
 };
 

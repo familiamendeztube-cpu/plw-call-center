@@ -204,13 +204,57 @@ async function scenarios(control) {
     aResult.status === 'success' && waiting === '1' && bResult.code === 'not_reconcilable',
     `A ${JSON.stringify(aResult)}, B waited ${waiting}, B ${JSON.stringify(bResult)}`
   );
+
+  // 6. Concurrent recovery can record exactly one unresolved transition.
+  const stale = await addFailedImport(control, 3, 'importing');
+  const markStale = (r) => {
+    return `public.plw_outreach_admin_mark_for_reconciliation('${r.id}', '${r.reservationId}', '203', 'Stopped after reservation.', true)`;
+  };
+  const recoveries = await simultaneously(Array.from({ length: PARALLEL }, () => markStale(stale)), control);
+  const recoveryEvents = (r) => one(`SELECT count(*) FROM email_outreach.admin_events WHERE action='import.mark_for_reconciliation' AND target_id='${r.id}';`);
+  const n = await recoveryEvents(stale);
+  check('concurrent recovery writes exactly one audit event',
+    tally(recoveries).success === 1 && tally(recoveries).reservation_not_recoverable === PARALLEL - 1 && n === '1',
+    `outcomes ${JSON.stringify(tally(recoveries))}, audit successes ${n}`);
+
+  // 7. Keep the recovery row locked while the result writer and verified reconciliation start.
+  const racing = await addFailedImport(control, 4, 'importing');
+  const recovery = new Session();
+  const recovered = resultOf(await recovery.send(asAdmin(markStale(racing)).replace(/COMMIT;\s*$/, '')));
+  const resultWriter = new Session();
+  const reconciliation = new Session();
+  const thirdLeadId = 'b0000000-0000-4000-8000-000000000003';
+  const resultPending = resultWriter.send(`BEGIN;
+    SET LOCAL ROLE service_role;
+    SELECT 'RESULT:' || public.plw_outreach_record_import_result(
+      '${racing.id}', '${racing.reservationId}', 'import_failed', NULL, 'Late transport error'
+    )::text;
+    COMMIT;`);
+  const reconciliationPending = reconciliation.send(asAdmin(verified(racing, thirdLeadId)));
+  let raceWaiters = '0';
+  for (let i = 0; i < 100 && raceWaiters !== '2'; i += 1) {
+    raceWaiters = await one(`SELECT count(*) FROM pg_stat_activity
+      WHERE pid <> pg_backend_pid() AND wait_event_type='Lock'
+        AND (query LIKE '%plw_outreach_record_import_result%' OR query LIKE '%plw_outreach_admin_reconcile_import%');`);
+    if (raceWaiters !== '2') await new Promise((r) => setTimeout(r, 50));
+  }
+  await recovery.send('COMMIT;');
+  const lateResult = resultOf(await resultPending);
+  const correction = resultOf(await reconciliationPending);
+  await Promise.all([recovery.end(), resultWriter.end(), reconciliation.end()]);
+  const final = await one(`SELECT import_status || '|' || instantly_lead_id FROM email_outreach.content_reviews WHERE id='${racing.id}';`);
+  check('recovery and reconciliation racing a late import result preserve the verified outcome',
+    recovered.status === 'success' && raceWaiters === '2' && lateResult.status === 'blocked'
+      && correction.status === 'success' && final === `imported|${thirdLeadId}`,
+    `waiters ${raceWaiters}, result ${lateResult.status}, reconciliation ${correction.status}, stored ${final}`);
+
 }
 
-async function addFailedImport(control, variant) {
+async function addFailedImport(control, variant, status = 'import_failed') {
   const domain = `fixture-concurrency-${variant}.test`;
   const email = `owner@${domain}`;
   const opening = `Noticed ${domain} books same-day estimates online, which most crews in town do not offer.`;
-  const [id] = await control.send(`WITH l AS (
+  const [identifiers] = await control.send(`WITH l AS (
       INSERT INTO email_outreach.leads (business_name, domain, lead_score, status, approved_for_outreach, google_place_id)
       VALUES ('Fixture Concurrency ${variant}', '${domain}', 82, 'approved', true, 'fixture-place-concurrency-${variant}') RETURNING id
     ), c AS (
@@ -222,9 +266,11 @@ async function addFailedImport(control, variant) {
        review_status, reviewed_by, reviewed_at, import_status, import_reservation_id, import_reserved_at, import_error)
     SELECT c.id, '${F.CAMPAIGN}'::uuid, 'Fixture Concurrency ${variant}', '${email}', '${domain}', ${quote(opening)},
            '["Online booking widget on the website"]'::jsonb, 14, 'approved', 'admin-1', now() - interval '1 hour',
-           'import_failed', gen_random_uuid(), now() - interval '20 minutes', 'Instantly timeout after lead create'
-    FROM c RETURNING id;`);
-  return { id, email, opening };
+           ${quote(status)}, gen_random_uuid(), now() - interval '20 minutes',
+           ${status === 'import_failed' ? quote('Instantly timeout after lead create') : 'NULL'}
+    FROM c RETURNING id || '|' || import_reservation_id;`);
+  const [id, reservationId] = identifiers.split('|');
+  return { id, reservationId, email, opening };
 }
 
 function main() {

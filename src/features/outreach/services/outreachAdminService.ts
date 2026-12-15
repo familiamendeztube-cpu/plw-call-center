@@ -176,6 +176,7 @@ export interface ContentReview {
   instantly_lead_id: string | null;
   imported_at: string | null;
   import_error: string | null;
+  import_reservation_id?: string | null;
   import_reserved_at: string | null;
   needs_reconciliation: boolean;
   reconcilable: boolean;
@@ -266,6 +267,13 @@ export const outreachAdmin = {
     noUnsupportedClaims: boolean;
     noRepeatedPitch: boolean;
   }) => call('review_content', input),
+  markForReconciliation: (input: {
+    reviewId: string;
+    reservationId: string;
+    executionId: string;
+    reason: string;
+    executionStopped: boolean;
+  }) => call('mark_for_reconciliation', input),
   reconcileImport: (reviewId: string, instantlyLeadId: string) =>
     call('reconcile_import', { reviewId, instantlyLeadId: instantlyLeadId.trim().toLowerCase() }),
 };

@@ -254,3 +254,34 @@ every record, and that step 5 returns the outreach schema exactly to the mirrore
 - **Gateway key.** Run `node scripts/outreach-gateway-key.mjs --rotate`, then the two commands it prints. Requests fail
   with 403 for the few seconds between the two commands. Delete the folder afterwards.
 - **Instantly key.** Create a new read-only key, set it with `secrets set --env-file`, then delete the old key in Instantly.
+
+## Interrupted import reservation recovery
+
+In **Imports → Needs reconciliation**, a stale reservation shows **Mark for Reconciliation**.
+Open the original Workflow 03 execution in n8n and verify it has stopped. Enter its numeric
+execution ID, explain why recovery is needed, and confirm the execution is no longer running.
+The administrator attests to execution status. The dashboard does not query n8n.
+
+The recovery RPC uses the existing verified administrator session and gateway credential.
+It locks the exact review and matches its reservation UUID, then checks the reservation age
+against the database clock. The transition to `import_failed` and its append-only audit event
+commit together. Here, `import_failed` means **unresolved import outcome**. Reservation and review
+data remain in place. A late workflow result cannot overwrite a recovered row. The action has no
+Instantly write path and does not retry or requeue an import.
+
+Use the existing **Reconcile with Instantly** action only when you have a candidate lead UUID.
+Its GET must verify the lead UUID, campaign, email, review ID and exact personalized opening.
+A missing, denied, timed-out or inconclusive lookup leaves the review unresolved.
+
+### Deploy and roll back
+
+1. With deployment approval, confirm the outreach baseline and admin migrations are recorded.
+   Apply only `20261215120000_outreach_reservation_recovery.sql` through the normal migration process.
+2. Deploy the updated `outreach-admin` Edge Function with its existing JWT/gateway configuration.
+   Deploy the matching frontend after the function. Check the admin dashboard and existing
+   read-only smoke path. Use synthetic reservations on staging for write checks.
+3. To roll back, revert the frontend and Edge Function to the previous versions and disable
+   the new RPC with
+   `REVOKE EXECUTE ON FUNCTION public.plw_outreach_admin_mark_for_reconciliation(uuid, uuid, text, text, boolean) FROM authenticated;`
+   The RPC can then be dropped. Keep the expanded audit constraint so historical recovery audit
+   entries remain valid. Preserve recovered rows and their audit history during rollback.

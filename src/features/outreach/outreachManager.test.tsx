@@ -22,6 +22,7 @@ const api = vi.hoisted(() => ({
   revokeConsent: vi.fn(),
   reviewContent: vi.fn(),
   reconcileImport: vi.fn(),
+  markForReconciliation: vi.fn(),
 }));
 vi.mock('@/features/outreach/services/outreachAdminService', () => ({ outreachAdmin: api }));
 
@@ -332,7 +333,10 @@ describe('email preview', () => {
 });
 
 describe('imports', () => {
-  it('offers reconciliation only for failed imports and never a retry or launch', async () => {
+  it('requires operator confirmation before recovering a stale reservation', async () => {
+    const user = userEvent.setup();
+    const reservationId = '11111111-0000-4000-8000-000000000011';
+    api.markForReconciliation.mockResolvedValue({});
     api.listContent.mockResolvedValue({
       total: 2,
       counts,
@@ -351,6 +355,7 @@ describe('imports', () => {
           business_name: 'Stuck Co',
           review_status: 'approved',
           import_status: 'importing',
+          import_reservation_id: reservationId,
           import_reserved_at: '2026-12-10T10:00:00Z',
           needs_reconciliation: true,
           reconcilable: false,
@@ -360,7 +365,26 @@ describe('imports', () => {
     render(<ImportsTab />);
     expect(await screen.findByText('Failed Co')).toBeTruthy();
     expect(screen.getAllByRole('button', { name: 'Reconcile with Instantly…' })).toHaveLength(1);
-    expect(screen.getByText(/this screen cannot correct it/)).toBeTruthy();
+    expect(screen.getByText(reservationId)).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Mark for Reconciliation' }));
+    const confirm = screen.getByRole('button', { name: 'Confirm recovery' });
+    expect((confirm as HTMLButtonElement).disabled).toBe(true);
+    await user.type(screen.getByLabelText('Original n8n execution ID'), '203');
+    await user.type(screen.getByLabelText('Recovery reason'), 'Stopped after reservation');
+    expect((confirm as HTMLButtonElement).disabled).toBe(true);
+    await user.click(
+      screen.getByRole('checkbox', {
+        name: /original n8n execution is no longer running/,
+      })
+    );
+    await user.click(confirm);
+    expect(api.markForReconciliation).toHaveBeenCalledExactlyOnceWith({
+      reviewId: 'rrrrrrrr-0000-4000-8000-000000000003',
+      reservationId,
+      executionId: '203',
+      reason: 'Stopped after reservation',
+      executionStopped: true,
+    });
     expect(screen.queryByRole('button', { name: /retry|launch|resume|send/i })).toBeNull();
   });
 });

@@ -367,3 +367,48 @@ test('the smoke-test sign-in accepts only a token for the requested staff member
   assert.equal(sent[0].url, 'https://fixture.supabase.test/functions/v1/staff-auth');
   assert.equal(sent[0].body.action, 'login');
 });
+
+test('reservation recovery validates operator inputs, uses the admin RPC, and never looks up Instantly', async () => {
+  const body = { action: 'mark_for_reconciliation', reviewId: REVIEW_ID, reservationId: LEAD_ID,
+    executionId: ' 203 ', reason: ' Worker stopped after reservation. ', executionStopped: true };
+  const rpcCalls = [];
+  const rpc = async (name, args) => {
+    rpcCalls.push({ name, args });
+    return { data: { status: 'success', import_status: 'import_failed' } };
+  };
+  const instantly = { getLead: () => assert.fail('Recovery must not call Instantly') };
+  for (const change of [{ executionId: undefined }, { reason: '' }, { executionStopped: false },
+    { reviewId: 'invalid' }, { reservationId: 'invalid' }, { actorId: 'forged' }]) {
+    assert.equal((await run({ ...body, ...change }, { rpc, instantly })).status, 400);
+  }
+  assert.deepEqual(rpcCalls, []);
+  assert.equal((await run(body, { rpc, instantly })).status, 200);
+  assert.deepEqual(rpcCalls, [{
+    name: 'plw_outreach_admin_mark_for_reconciliation',
+    args: { p_review_id: REVIEW_ID, p_reservation_id: LEAD_ID,
+      p_execution_id: '203', p_reason: 'Worker stopped after reservation.', p_execution_stopped: true },
+  }]);
+  const blocked = await run(body, { instantly,
+    rpc: async () => ({ data: { status: 'rejected', code: 'reservation_not_recoverable' } }),
+  });
+  assert.equal(blocked.status, 409);
+  for (const status of [401, 403]) {
+    const denied = await run(body, { instantly,
+      rpc: async () => ({ status, error: { code: status === 401 ? 'PGRST301' : '42501' } }),
+    });
+    assert.equal(denied.status, status);
+  }
+});
+
+test('lookup timeout and permission failure never write a reconciled result', async () => {
+  for (const lookup of [
+    async () => ({ ok: false, code: 'instantly_timeout' }),
+    async () => ({ ok: false, status: 403, code: 'instantly_forbidden' }),
+  ]) {
+    const { rpc, calls } = reviewRpc();
+    const result = await run({ action: 'reconcile_import', reviewId: REVIEW_ID, instantlyLeadId: INSTANTLY_LEAD },
+      { rpc, instantly: { getLead: lookup } });
+    assert.equal(result.status, 502);
+    assert.equal(calls.length, 1);
+  }
+});
