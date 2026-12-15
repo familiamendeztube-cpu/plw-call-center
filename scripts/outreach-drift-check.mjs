@@ -3,6 +3,7 @@
 //
 //   node scripts/outreach-drift-check.mjs --through baseline   before the admin migration is applied
 //   node scripts/outreach-drift-check.mjs --through admin      after it is applied
+//   node scripts/outreach-drift-check.mjs --through recovery   after 20261215120000 (reservation recovery)
 //   node scripts/outreach-drift-check.mjs --live-json f.json   compare a saved live fingerprint
 //
 // Covers the email_outreach schema (owner, ACL), the n8n role, tables and columns, constraints,
@@ -17,6 +18,7 @@ const SQL_PATH = fileURLToPath(new URL('./sql/outreach_fingerprint.sql', import.
 const THROUGH = {
   baseline: '20261214120001', // replay up to and including 20261214120000_email_outreach_baseline
   admin: '20261214120101', // ... and 20261214120100_outreach_manager_admin
+  recovery: '20261215120001', // ... and 20261215120000_outreach_reservation_recovery
 };
 
 function arg(name, fallback) {
@@ -80,7 +82,7 @@ export function diffFingerprints(live, local) {
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const through = arg('--through', 'admin');
-  if (!THROUGH[through]) throw new Error('--through must be baseline or admin');
+  if (!THROUGH[through]) throw new Error('--through must be baseline, admin or recovery');
   const [live, local] = [liveFingerprint(), await localFingerprint(through)];
   const differences = diffFingerprints(live, local);
   const counted = (fp) =>

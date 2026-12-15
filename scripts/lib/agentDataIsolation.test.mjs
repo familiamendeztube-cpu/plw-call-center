@@ -204,6 +204,7 @@ const BROWSER_CALLABLE_FUNCTIONS = [
   'plw_outreach_admin_list_content',
   'plw_outreach_admin_list_leads',
   'plw_outreach_admin_list_suppressions',
+  'plw_outreach_admin_mark_for_reconciliation',
   'plw_outreach_admin_overview',
   'plw_outreach_admin_reconcile_import',
   'plw_outreach_admin_record_consent',

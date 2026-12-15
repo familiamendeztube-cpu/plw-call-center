@@ -553,9 +553,15 @@ test('stale recovery preserves review fields and consent, records one immutable 
     assert.deepEqual(preserve(after), preserve(prior));
     assert.deepEqual(await auxiliary(), untouched);
     assert.equal((await validate())[0].r.status, 'blocked');
+    // Workflow 03 cannot take it again: reservation needs not_imported and no reservation ID.
+    const [again] = await asPostgres('SELECT public.plw_outreach_reserve_import($1) AS r', [fixture.id]);
+    assert.equal(again.r.status, 'not_reserved');
+    assert.deepEqual(await snapshot(), after, 'the refused reservation changed nothing');
     assert.equal((await admin(...mark(fixture.id, reservationId)))[0].r.code, 'reservation_not_recoverable');
-    const events = await asPostgres("SELECT * FROM email_outreach.admin_events WHERE target_id=$1 AND action='import.mark_for_reconciliation'", [fixture.id]);
+    const events = await asPostgres("SELECT * FROM email_outreach.admin_events WHERE target_id=$1 AND action='import.mark_for_reconciliation' AND outcome='success'", [fixture.id]);
     assert.equal(events.length, 1);
+    const refused = await asPostgres("SELECT detail FROM email_outreach.admin_events WHERE target_id=$1 AND action='import.mark_for_reconciliation' AND outcome='rejected'", [fixture.id]);
+    assert.deepEqual(refused.map((e) => [e.detail.code, e.detail.import_status]), [['reservation_not_recoverable', 'import_failed']]);
     assert.equal(events[0].actor_id, ADMIN.staffId);
     assert.equal(events[0].outcome, 'success');
     assert.ok(events[0].occurred_at);
@@ -594,6 +600,13 @@ test('recovery refuses fresh, mismatched, completed, and incomplete reservations
       mark(cases[2].id, ids[2], '203', ' '), mark(cases[2].id, ids[2], '203', 'Confirmed stopped', false)]) {
       assert.equal((await admin(...input))[0].r.code, 'invalid_request');
     }
+    const audited = await asPostgres(`SELECT detail->>'code' AS code, count(*)::int AS n FROM email_outreach.admin_events
+      WHERE action='import.mark_for_reconciliation' GROUP BY outcome, detail->>'code' ORDER BY 1`);
+    assert.deepEqual(audited, [{ code: 'invalid_request', n: 3 }, { code: 'reservation_not_recoverable', n: 4 }],
+      'every refusal is audited as rejected, and nothing succeeded');
+    const statuses = await asPostgres('SELECT import_status FROM email_outreach.content_reviews WHERE id = ANY($1) ORDER BY id',
+      [cases.map((c) => c.id)]);
+    assert.ok(statuses.every((s) => s.import_status !== 'import_failed'), 'no refused case changed status');
   });
 });
 

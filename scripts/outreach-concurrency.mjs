@@ -211,11 +211,13 @@ async function scenarios(control) {
     return `public.plw_outreach_admin_mark_for_reconciliation('${r.id}', '${r.reservationId}', '203', 'Stopped after reservation.', true)`;
   };
   const recoveries = await simultaneously(Array.from({ length: PARALLEL }, () => markStale(stale)), control);
-  const recoveryEvents = (r) => one(`SELECT count(*) FROM email_outreach.admin_events WHERE action='import.mark_for_reconciliation' AND target_id='${r.id}';`);
-  const n = await recoveryEvents(stale);
-  check('concurrent recovery writes exactly one audit event',
-    tally(recoveries).success === 1 && tally(recoveries).reservation_not_recoverable === PARALLEL - 1 && n === '1',
-    `outcomes ${JSON.stringify(tally(recoveries))}, audit successes ${n}`);
+  const recoveryEvents = await one(
+    `SELECT string_agg(outcome || '=' || n, ',' ORDER BY outcome) FROM (SELECT outcome, count(*) n FROM email_outreach.admin_events WHERE action = 'import.mark_for_reconciliation' AND target_id = '${stale.id}' GROUP BY outcome) x;`
+  );
+  check(`${PARALLEL} simultaneous recoveries of one stale reservation → 1 success, every attempt audited`,
+    tally(recoveries).success === 1 && tally(recoveries).reservation_not_recoverable === PARALLEL - 1
+      && recoveryEvents === `rejected=${PARALLEL - 1},success=1`,
+    `outcomes ${JSON.stringify(tally(recoveries))}, audit ${recoveryEvents}`);
 
   // 7. Keep the recovery row locked while the result writer and verified reconciliation start.
   const racing = await addFailedImport(control, 4, 'importing');

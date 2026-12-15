@@ -126,16 +126,17 @@ screen shows no sync status.
 
 | Command | What it covers |
 |---|---|
-| `node --test --test-concurrency=1 scripts/lib/outreachAdminDb.test.mjs` | Database rules on PGlite (28 tests), including a fail-closed matrix: all 13 wrappers against 17 missing, empty, malformed or wrong gateway keys, 7 broken Vault hashes, and 10 ended or forged admin sessions, with nothing written. PGlite has one connection, so its repeat-submission tests run **one after another**. They are not concurrency tests. |
-| `node --test scripts/lib/outreachAdminHandlers.test.mjs` | Edge function with a fake PostgREST and a fake Instantly (20 tests), plus self-checks of the live smoke test and its sign-in. Covers validation, status mapping, every Instantly mismatch, GET-only requests, inert previews, sanitized logs, and a check that no secret name appears in `src/`. |
+| `node --test --test-concurrency=1 scripts/lib/outreachAdminDb.test.mjs` | Database rules on PGlite (31 tests), including a fail-closed matrix: all 14 wrappers against 17 missing, empty, malformed or wrong gateway keys, 7 broken Vault hashes, and 10 ended or forged admin sessions, with nothing written. PGlite has one connection, so its repeat-submission tests run **one after another**. They are not concurrency tests. |
+| `node --test scripts/lib/outreachAdminHandlers.test.mjs` | Edge function with a fake PostgREST and a fake Instantly (22 tests), plus self-checks of the live smoke test and its sign-in. Covers validation, status mapping, every Instantly mismatch, GET-only requests, inert previews, sanitized logs, and a check that no secret name appears in `src/`. |
 | `npx vitest run src/features/outreach` | The screen (11 tests). Covers the gating, a consent form that always opens empty, the confirmations, the 15-minute note, the inert preview and safe links. |
 | `npm run test:concurrency` | **Real concurrency** on PostgreSQL 17 in a throwaway Docker container. See below. |
 | `node --test scripts/lib/outreachRollback.test.mjs` | The rollback removes only the additions, keeps every record, and the optional second step returns the schema exactly to the baseline. |
-| `node scripts/outreach-drift-check.mjs --through baseline` | Read-only comparison of the live schema with the repo. Use `--through admin` after deploy. |
+| `node scripts/outreach-drift-check.mjs --through baseline` | Read-only comparison of the live schema with the repo. Use `--through admin` after deploy, and `--through recovery` once 20261215120000 is applied. |
 
 **Concurrency test.** It needs Docker Desktop running and the official `postgres:17-alpine` image. The container is capped at
 512 MB, publishes no port, and is removed afterwards. Six sessions per scenario are released together by an advisory-lock
-barrier. The scenarios are consent, lead approval, approve against reject, reconciliation, and a held row lock. If Docker is
+barrier. The scenarios are consent, lead approval, approve against reject, reconciliation, a held row lock, simultaneous
+reservation recoveries, and a recovery racing a late Workflow 03 result and a reconciliation. If Docker is
 not running, the script says so and exits 1: concurrency is then **not** tested.
 
 **Drift check.** It fingerprints the following and lists every difference:
@@ -265,23 +266,39 @@ The administrator attests to execution status. The dashboard does not query n8n.
 The recovery RPC uses the existing verified administrator session and gateway credential.
 It locks the exact review and matches its reservation UUID, then checks the reservation age
 against the database clock. The transition to `import_failed` and its append-only audit event
-commit together. Here, `import_failed` means **unresolved import outcome**. Reservation and review
+commit together. A refused attempt is audited as `rejected`, like every other admin write. Here, `import_failed` means **unresolved import outcome**. Reservation and review
 data remain in place. A late workflow result cannot overwrite a recovered row. The action has no
 Instantly write path and does not retry or requeue an import.
 
 Use the existing **Reconcile with Instantly** action only when you have a candidate lead UUID.
 Its GET must verify the lead UUID, campaign, email, review ID and exact personalized opening.
-A missing, denied, timed-out or inconclusive lookup leaves the review unresolved.
+A missing, denied, timed-out or inconclusive lookup leaves the review unresolved. Until the Instantly
+read-only key is set, that lookup answers "not configured", so a recovered review stays `import_failed`.
+Nothing ever re-imports it: Workflow 03 reserves only `not_imported` rows with no reservation ID.
 
 ### Deploy and roll back
 
-1. With deployment approval, confirm the outreach baseline and admin migrations are recorded.
-   Apply only `20261215120000_outreach_reservation_recovery.sql` through the normal migration process.
-2. Deploy the updated `outreach-admin` Edge Function with its existing JWT/gateway configuration.
-   Deploy the matching frontend after the function. Check the admin dashboard and existing
-   read-only smoke path. Use synthetic reservations on staging for write checks.
-3. To roll back, revert the frontend and Edge Function to the previous versions and disable
-   the new RPC with
-   `REVOKE EXECUTE ON FUNCTION public.plw_outreach_admin_mark_for_reconciliation(uuid, uuid, text, text, boolean) FROM authenticated;`
-   The RPC can then be dropped. Keep the expanded audit constraint so historical recovery audit
-   entries remain valid. Preserve recovered rows and their audit history during rollback.
+Each step needs the owner's approval, as with the first deploy. The same rules apply: **never** `supabase db push`
+(it would also push the six unrecorded migrations, including `20261203210000`). There is no staging project. The write
+paths are covered by the PGlite and Docker suites, so do not create synthetic reservations on live.
+
+| # | Step | Command | Changes |
+|---|---|---|---|
+| 1 | Live must match the deployed admin module. It must report "No drift". | `node scripts/outreach-drift-check.mjs --through admin` | nothing (read-only) |
+| 2 | Apply the migration. The file has its own `BEGIN`/`COMMIT`, so it is all-or-nothing. | `npx supabase db query --linked -f supabase/migrations/20261215120000_outreach_reservation_recovery.sql` | the audit check constraint, one function |
+| 3 | Record it in history. | `npx supabase migration repair --linked --status applied 20261215120000` | one history row |
+| 4 | Check the result. It must report "No drift". | `node scripts/outreach-drift-check.mjs --through recovery` | nothing (read-only) |
+| 5 | Deploy the function. The gateway key and `verify_jwt = false` are unchanged. | `npx supabase functions deploy outreach-admin --use-api` | one function |
+| 6 | Live smoke test (read-only). | `--login`, run, `--logout`, as in the first deploy | two short-lived sessions, ended afterwards |
+| 7 | Screen: merge to `main` and publish through Bolt. This needs separate approval. | — | the web app |
+
+Before step 7, the live screen has no **Mark for Reconciliation** button. The new function is reachable only through
+`outreach-admin` with an admin login, like the other wrappers.
+
+**Roll back.** The quickest stop is one statement that leaves every row and every audit event in place. The button then
+gets 403:
+`npx supabase db query --linked "REVOKE EXECUTE ON FUNCTION public.plw_outreach_admin_mark_for_reconciliation(uuid, uuid, text, text, boolean) FROM authenticated;"`
+After that, redeploy `outreach-admin` from the previous commit, publish the previous screen, and drop the function if
+wanted. Keep the widened `admin_events_action_check`, so that recovery audit events stay valid. Never return a recovered
+row to `importing`: whether Instantly received it is unknown, and reconciliation is the only way to resolve it.
+`scripts/sql/outreach_admin_rollback.sql` (the full Outreach Manager rollback) also drops this function.

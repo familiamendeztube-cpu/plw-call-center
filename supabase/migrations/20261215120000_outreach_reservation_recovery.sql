@@ -23,13 +23,16 @@ DECLARE
   v_actor text := email_outreach.admin_actor();
   v_review email_outreach.content_reviews%ROWTYPE;
   v_now timestamptz;
+  v_detail jsonb := jsonb_build_object('reservation_id', p_reservation_id);
 BEGIN
+  -- Refusals are audited like every other admin write (email_outreach.admin_reject).
   IF p_review_id IS NULL OR p_reservation_id IS NULL
      OR p_execution_id IS NULL OR p_execution_id !~ '^[0-9]{1,40}$'
      OR p_reason IS NULL OR length(btrim(p_reason)) NOT BETWEEN 3 AND 1000
      OR p_execution_stopped IS DISTINCT FROM true
   THEN
-    RETURN jsonb_build_object('status', 'rejected', 'code', 'invalid_request');
+    RETURN email_outreach.admin_reject(v_actor, 'import.mark_for_reconciliation', p_review_id,
+      'invalid_request', v_detail);
   END IF;
 
   -- All result and reconciliation writers serialize on this same review row.
@@ -45,7 +48,9 @@ BEGIN
      OR v_review.import_reserved_at IS NULL
      OR v_review.import_reserved_at >= v_now - interval '10 minutes'
   THEN
-    RETURN jsonb_build_object('status', 'rejected', 'code', 'reservation_not_recoverable');
+    RETURN email_outreach.admin_reject(v_actor, 'import.mark_for_reconciliation', p_review_id,
+      'reservation_not_recoverable',
+      v_detail || jsonb_build_object('import_status', v_review.import_status, 'execution_id', p_execution_id));
   END IF;
 
   UPDATE email_outreach.content_reviews
@@ -73,6 +78,8 @@ BEGIN
 END;
 $$;
 
+-- Same ownership and grants as the other admin wrappers (20261214120100, section 6).
+ALTER FUNCTION public.plw_outreach_admin_mark_for_reconciliation(uuid, uuid, text, text, boolean) OWNER TO postgres;
 REVOKE ALL ON FUNCTION public.plw_outreach_admin_mark_for_reconciliation(uuid, uuid, text, text, boolean)
   FROM PUBLIC, anon, service_role;
 GRANT EXECUTE ON FUNCTION public.plw_outreach_admin_mark_for_reconciliation(uuid, uuid, text, text, boolean)
