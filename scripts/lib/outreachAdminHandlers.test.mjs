@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { handleOutreachRequest, CAMPAIGN_ID } from '../../supabase/functions/outreach-admin/handlers.js';
 import { createInstantlyReader, htmlToText } from '../../supabase/functions/outreach-admin/instantly.js';
-import { runSmoke } from '../outreach-smoke-test.mjs';
+import { runSmoke, staffToken } from '../outreach-smoke-test.mjs';
 
 const INSTANTLY_KEY = 'instantly-fixture-key-0123456789abcdef';
 const REVIEW_ID = '11111111-1111-4111-8111-111111111111';
@@ -351,4 +351,19 @@ test('the live smoke test passes on a correct deployment and catches a gateway h
   assert.deepEqual((await smoke(fakeSupabase())).filter((c) => !c.pass), []);
   const broken = await smoke(fakeSupabase({ forwardsGateway: false }));
   assert.deepEqual(broken.filter((c) => !c.pass).map((c) => c.name), ['admin through outreach-admin sees the overview']);
+});
+
+test('the smoke-test sign-in accepts only a token for the requested staff member and role', async () => {
+  const sent = [];
+  const answering = (staff) => async (url, init) => {
+    sent.push({ url, body: JSON.parse(init.body) });
+    return { status: 200, json: async () => ({ status: 'ok', staff, session: { accessToken: 'token' } }) };
+  };
+  const sign = (staff, role) =>
+    staffToken({ url: 'https://fixture.supabase.test', anonKey: 'anon', staffId: 'agent-2', kind: 'pin', secret: '1234', role, fetchImpl: answering(staff) });
+  assert.equal(await sign({ id: 'agent-2', role: 'agent' }, 'agent'), 'token');
+  await assert.rejects(sign({ id: 'agent-2', role: 'admin' }, 'agent'), /sign-in refused/);
+  await assert.rejects(sign({ id: 'agent-1', role: 'agent' }, 'agent'), /sign-in refused/);
+  assert.equal(sent[0].url, 'https://fixture.supabase.test/functions/v1/staff-auth');
+  assert.equal(sent[0].body.action, 'login');
 });

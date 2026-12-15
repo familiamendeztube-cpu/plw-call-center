@@ -41,7 +41,7 @@ Three designs were considered:
 |---|---|---|---|
 | A. service-role key plus a session ID passed in by the caller | The edge function's word | The shared service key, held by about 20 functions | Rejected: neither proof is independent. |
 | B. A dedicated Postgres login over a direct connection | Still the edge function's word | The dedicated role | Rejected: identity is still asserted by the caller. |
-| **C. The admin's own JWT through PostgREST, plus a dedicated gateway key** | **PostgREST checks the JWT signature, then `public.is_admin()` checks the live session (12-hour sliding window) and the admin role.** | **`OUTREACH_ADMIN_GATEWAY_KEY`, held only by `outreach-admin`. The database checks it against a SHA-256 hash in Vault.** | **Chosen** |
+| **C. The admin's own JWT through PostgREST, plus a dedicated gateway key** | **PostgREST checks the JWT signature, then `public.is_admin()` checks the live session (12-hour sliding window) and the admin role.** | **`OUTREACH_ADMIN_GATEWAY_KEY`, used only by `outreach-admin`. It is a project-level secret (see the trust boundaries). The database checks it against a SHA-256 hash in Vault.** | **Chosen** |
 
 How the wrappers are locked down:
 
@@ -49,8 +49,10 @@ How the wrappers are locked down:
 - `EXECUTE` is granted to `authenticated` only. It is revoked from `PUBLIC`, `anon` and `service_role`. The internal helpers
   cannot be executed by any API role.
 - No wrapper takes a reviewer, actor or session parameter. The reviewer is always the signed-in administrator.
-- The edge function has **no service-role key**. Its environment is `SUPABASE_URL`, `SUPABASE_ANON_KEY`,
-  `OUTREACH_ADMIN_GATEWAY_KEY` and `INSTANTLY_READ_API_KEY`.
+- The edge function **does not use the service-role credentials**. It reads only `SUPABASE_URL`, `SUPABASE_ANON_KEY`,
+  `OUTREACH_ADMIN_GATEWAY_KEY` and `INSTANTLY_READ_API_KEY`, and it calls the database as the signed-in admin. A test fails
+  if its code names the service-role key. Like every function, its environment still holds the platform's default secrets
+  (see "Project secrets" below); its code never reads them.
 
 What each kind of caller can do:
 
@@ -68,6 +70,16 @@ What each kind of caller can do:
 - **Platform superusers.** Anyone holding the `postgres` role, the service-role or secret key, or the Supabase dashboard can
   still get around these checks. They can mint sessions, read Vault, or set `request.*` values over a direct connection.
   That level of access is already a full compromise; rotating the keys is the remedy.
+- **Project secrets.** Supabase sets secrets per project, not per function.
+  - Every Edge Function in this project gets `OUTREACH_ADMIN_GATEWAY_KEY` in its environment, and
+    `INSTANTLY_READ_API_KEY` once that is set.
+  - Every function also gets the platform defaults: `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_PUBLISHABLE_KEYS`,
+    `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_SECRET_KEYS`, `SUPABASE_DB_URL` and `SUPABASE_JWKS`.
+  - So the gateway key is only as private as the code of all 26 functions and the right to deploy them. Any function, or
+    anyone who can deploy one, could read it. Together with a live admin JWT, that is enough to call the wrappers. On its own
+    it does nothing, because the database also requires `is_admin()`.
+  - Setting or changing a secret restarts every function with the new environment. On 2026-12-15, setting the gateway key
+    moved all 25 existing functions up one version number; their code did not change.
 - **The `outreach-admin` runtime.** Whoever holds both the gateway key and a live admin JWT can call the wrappers. The
   database still re-checks every state rule and compares every verified field with the locked row. Instantly's answer is
   checked only in the edge function, because the database cannot call Instantly itself.
@@ -115,7 +127,7 @@ screen shows no sync status.
 | Command | What it covers |
 |---|---|
 | `node --test --test-concurrency=1 scripts/lib/outreachAdminDb.test.mjs` | Database rules on PGlite (28 tests), including a fail-closed matrix: all 13 wrappers against 17 missing, empty, malformed or wrong gateway keys, 7 broken Vault hashes, and 10 ended or forged admin sessions, with nothing written. PGlite has one connection, so its repeat-submission tests run **one after another**. They are not concurrency tests. |
-| `node --test scripts/lib/outreachAdminHandlers.test.mjs` | Edge function with a fake PostgREST and a fake Instantly (19 tests), plus a self-check of the live smoke test. Covers validation, status mapping, every Instantly mismatch, GET-only requests, inert previews, sanitized logs, and a check that no secret name appears in `src/`. |
+| `node --test scripts/lib/outreachAdminHandlers.test.mjs` | Edge function with a fake PostgREST and a fake Instantly (20 tests), plus self-checks of the live smoke test and its sign-in. Covers validation, status mapping, every Instantly mismatch, GET-only requests, inert previews, sanitized logs, and a check that no secret name appears in `src/`. |
 | `npx vitest run src/features/outreach` | The screen (11 tests). Covers the gating, a consent form that always opens empty, the confirmations, the 15-minute note, the inert preview and safe links. |
 | `npm run test:concurrency` | **Real concurrency** on PostgreSQL 17 in a throwaway Docker container. See below. |
 | `node --test scripts/lib/outreachRollback.test.mjs` | The rollback removes only the additions, keeps every record, and the optional second step returns the schema exactly to the baseline. |
@@ -135,7 +147,13 @@ not running, the script says so and exits 1: concurrency is then **not** tested.
 - RLS settings and policies
 - the `plw_n8n_outreach` role
 
-## Deploy (only with explicit approval; not done)
+## Deploy
+
+**Status on 2026-12-15:** steps 1–9 are done on `meagbbmittuhdgwnhvxa` from commit `be83cf1`, with the owner's approval.
+All nine smoke checks passed.
+- Step 7 was skipped because no Instantly read-only key exists yet. Until one is set, the preview and reconciliation answer
+  "not configured", and nothing calls Instantly.
+- Step 10, the merge and the Bolt publish, has not been done.
 
 Run everything from the repo root, on the reviewed commit of `feat/outreach-manager`. Every step changes only what it names.
 **Never** use `supabase db push`, and **never run** the baseline migration on live. Remote migration history is missing
@@ -150,8 +168,8 @@ the outreach schema and six local-only migrations, one of which, `20261203210000
 | 5 | Check the result. It must report "No drift". | `node scripts/outreach-drift-check.mjs --through admin` | nothing (read-only) |
 | 6 | Create the gateway key. The key is never printed. | `node scripts/outreach-gateway-key.mjs`, then the two commands it prints (`secrets set --env-file …` and `db query --linked -f …/vault.sql`). Delete the folder afterwards. | one function secret, one Vault row |
 | 7 | Optional: Instantly read-only key. In Instantly, create a key with only **campaigns:read** and **leads:read**, put it in a temporary env file as `INSTANTLY_READ_API_KEY=…`, then delete the file. | `npx supabase secrets set --env-file <file>` | one function secret |
-| 8 | Deploy the function. `verify_jwt = false` comes from `supabase/config.toml`. | `npx supabase functions deploy outreach-admin` | one function |
-| 9 | Live smoke test (read-only, see below). | `node scripts/outreach-smoke-test.mjs` | nothing |
+| 8 | Deploy the function. `verify_jwt = false` comes from `supabase/config.toml`. | `npx supabase functions deploy outreach-admin --use-api` (bundled by Supabase, no Docker) | one function |
+| 9 | Live smoke test (read-only, see below). | `--login`, run, `--logout` | two short-lived sessions, ended afterwards |
 | 10 | Screen: merge to `main` and publish through Bolt. This needs separate approval. | — | the web app |
 
 Step 3 runs the migration exactly as committed, wrapped in an explicit transaction so it is all-or-nothing:
@@ -170,20 +188,19 @@ Nothing here launches or resumes the campaign, sends email, touches n8n or chang
 ### Live smoke test
 
 The script makes nine calls and uses only the overview, apart from one direct write call made without the gateway key on IDs
-that don't exist; the database must refuse it before reading anything. Tokens are read from the environment and never
-printed. To get a token, sign in to the app (the admin in one browser, an agent in a private window), open the developer
-console and run:
+that don't exist; the database must refuse it before reading anything. No token ever appears on screen, in chat, in a log
+or on a command line.
 
-```
-JSON.parse(localStorage.getItem(Object.keys(localStorage).find((k) => k.endsWith('-auth-token')))).access_token
-```
+1. **In your own terminal**, run `node --env-file=.env scripts/outreach-smoke-test.mjs --login`.
+   - It asks for the admin passcode and for one agent's ID and PIN. The passcode and PIN are not echoed. Five wrong entries
+     lock that account for 15 minutes.
+   - It signs in through `staff-auth`, exactly as the app does, but never opens the agent screen: there is no presence and
+     no softphone.
+   - It saves the two access tokens to `plw-outreach-smoke.env` in your temp folder. The refresh tokens are not kept.
+2. Run the checks: `node --env-file=<that file> scripts/outreach-smoke-test.mjs`.
+3. Run `node --env-file=<that file> scripts/outreach-smoke-test.mjs --logout`. This ends both sessions and deletes the file.
 
-Then run:
-
-```
-SUPABASE_URL=https://<ref>.supabase.co SUPABASE_ANON_KEY=<anon key> ADMIN_JWT=<admin token> AGENT_JWT=<agent token> \
-  node scripts/outreach-smoke-test.mjs
-```
+Each sign-in adds a `login ok` row to `auth_audit_events`, as any sign-in does.
 
 | Check | Expected |
 |---|---|
