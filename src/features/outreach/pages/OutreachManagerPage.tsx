@@ -8,6 +8,8 @@ import {
   FileCheck2,
   Inbox,
   Mail,
+  Phone,
+  Scale,
   ShieldCheck,
   Store,
   UserCheck,
@@ -23,6 +25,7 @@ import { Panel } from '@/components/ui/Panel';
 import { StatusMessage } from '@/components/ui/StatusMessage';
 import { TextField } from '@/components/ui/TextField';
 import { MetricCard } from '@/features/admin/components/MetricCard';
+import { ComplianceTab } from '@/features/outreach/components/ComplianceTab';
 import { ContentTab, ImportsTab } from '@/features/outreach/components/ContentTab';
 import { LeadsTab, Select } from '@/features/outreach/components/LeadsTab';
 import {
@@ -41,6 +44,7 @@ import {
 
 const TABS = [
   { id: 'overview', label: 'Overview' },
+  { id: 'compliance', label: 'Compliance' },
   { id: 'leads', label: 'Leads' },
   { id: 'consent', label: 'Consent' },
   { id: 'content', label: 'AI content' },
@@ -59,7 +63,7 @@ export function OutreachManagerPage() {
     <div className="flex flex-col gap-6 p-4 sm:p-6 lg:p-8" lang="en">
       <PageHeader
         title="Outreach Manager"
-        description="Email outreach review: approve leads, record consent, review AI openings and check imports. Nothing here sends email or launches a campaign."
+        description="US B2B email outreach: verify policies, qualify leads, check AI openings and authorize small import batches. Nothing here sends email or launches a campaign."
       />
       <div role="tablist" aria-label="Outreach Manager sections" className="flex flex-wrap gap-2">
         {TABS.map((item) => (
@@ -84,6 +88,7 @@ export function OutreachManagerPage() {
       ) : (
         <div role="tabpanel">
           {tab === 'overview' ? <OverviewTab /> : null}
+          {tab === 'compliance' ? <ComplianceTab /> : null}
           {tab === 'leads' ? <LeadsTab /> : null}
           {tab === 'consent' ? <ConsentTab /> : null}
           {tab === 'content' ? <ContentTab /> : null}
@@ -134,15 +139,33 @@ function OverviewTab() {
               icon={<ShieldCheck size={18} />}
             />
             <MetricCard
-              label="Approved leads"
+              label="Qualified leads"
               value={o.approved_leads}
-              hint="Approved for outreach"
+              hint="Pass the business rules"
               icon={<UserCheck size={18} />}
+            />
+            <MetricCard
+              label="Policy checks"
+              value={`${o.policy.verified}/${o.policy.required}`}
+              hint={o.policy.ready ? 'All verified' : 'Email blocked until all verified'}
+              icon={<Scale size={18} />}
+            />
+            <MetricCard
+              label="Email-eligible"
+              value={o.email_eligible}
+              hint={`${o.eligible_by_basis.b2b_policy} B2B policy · ${o.eligible_by_basis.documented_consent} consent`}
+              icon={<Mail size={18} />}
+            />
+            <MetricCard
+              label="Callable (manual)"
+              value={o.phone_eligible_leads}
+              hint="Valid US phone, not do-not-call"
+              icon={<Phone size={18} />}
             />
             <MetricCard
               label="Openings to review"
               value={o.content_pending}
-              hint={`${o.content_approved} approved · ${o.content_rejected} rejected`}
+              hint={`${o.content_approved} approved (${o.content_auto_approved} automatic) · ${o.content_rejected} rejected`}
               icon={<FileCheck2 size={18} />}
             />
             <MetricCard
@@ -171,7 +194,8 @@ function OverviewTab() {
                 [
                   ['Collected', o.businesses],
                   ['Pending review', o.leads_pending_review],
-                  ['Approved', o.approved_leads],
+                  ['Qualified', o.approved_leads],
+                  ['Email-eligible', o.email_eligible],
                   ['Openings approved', o.content_approved],
                   ['Imported (campaign paused)', o.imported],
                 ] as const
@@ -185,7 +209,11 @@ function OverviewTab() {
               ))}
             </ol>
             <p className="mt-3 text-xs text-neutral-500">
-              Lead statuses:{' '}
+              Import batch:{' '}
+              {o.active_batch
+                ? `${plural(o.active_batch.items, 'opening')} authorized by ${o.active_batch.created_by} until ${fmt(o.active_batch.expires_at)}`
+                : 'none active (Workflow 03 imports nothing)'}
+              . Lead statuses:{' '}
               {Object.entries(o.lead_status)
                 .map(([status, count]) => `${words(status)} ${count}`)
                 .join(' · ') || 'none'}
@@ -241,7 +269,8 @@ function ConsentTab() {
         </div>
         <p className="mt-3 text-xs text-neutral-500">
           Consent is recorded one contact at a time, only from evidence you hold. It is never
-          inferred from scraped data.
+          inferred from scraped data, and the B2B policy basis never creates it. Record an opt-out
+          for every unsubscribe or reply asking to stop.
         </p>
       </div>
       <Loaded state={state}>
@@ -278,6 +307,10 @@ function ConsentTab() {
                       <Badge>{words(contact.consent_status)}</Badge>
                     )}
                     {contact.suppressed ? <Badge tone="danger">suppressed</Badge> : null}
+                    {contact.email_basis ? (
+                      <Badge tone="success">email: {words(contact.email_basis)}</Badge>
+                    ) : null}
+                    <Badge>source: {words(contact.source_class)}</Badge>
                     {!contact.active_consent && !contact.suppressed ? (
                       <Button size="sm" variant="secondary" onClick={() => setRecordFor(contact)}>
                         Record consent
@@ -285,7 +318,7 @@ function ConsentTab() {
                     ) : null}
                     {contact.consent_status !== 'opted_out' || !contact.suppressed ? (
                       <Button size="sm" variant="ghost" onClick={() => setRevokeFor(contact)}>
-                        Revoke
+                        Record opt-out
                       </Button>
                     ) : null}
                   </div>

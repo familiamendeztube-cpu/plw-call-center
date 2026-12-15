@@ -7,6 +7,8 @@
 -- Touches nothing that existed before the migration: the n8n tables, functions, grants, policies
 -- and every suppression stay exactly as they are (scripts/lib/outreachRollback.test.mjs).
 -- One transaction: either everything is removed or nothing is. No IF EXISTS, so a surprise stops it.
+-- If 20261216120000 (B2B eligibility) is deployed, run scripts/sql/outreach_b2b_rollback.sql first:
+-- this file does not drop its seven wrappers or restore the n8n functions it changed.
 BEGIN;
 
 -- The one exception: 20261215120000 (reservation recovery) may or may not be deployed yet.

@@ -89,6 +89,10 @@ verify_jwt = false
 # ONE-OFF: assigns the US number on the NEW ElevenLabs account to Anna's US agent.
 verify_jwt = false
 
+[functions.plw-outreach-api]
+# n8n token (X-PLW-Outreach-Token) checked in the function; no Supabase login.
+verify_jwt = false
+
 [functions.outreach-admin]
 # Admin login is verified by PostgREST and checked again in the database (is_admin + gateway key).
 verify_jwt = false

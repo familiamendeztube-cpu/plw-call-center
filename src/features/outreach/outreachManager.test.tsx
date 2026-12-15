@@ -2,6 +2,7 @@ import { cleanup, render, screen, waitFor, within } from '@testing-library/react
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ComplianceTab } from '@/features/outreach/components/ComplianceTab';
 import { ContentTab, EmailPreview, ImportsTab } from '@/features/outreach/components/ContentTab';
 import { LeadsTab } from '@/features/outreach/components/LeadsTab';
 import { ConsentDialog, RevokeDialog } from '@/features/outreach/components/shared';
@@ -23,6 +24,13 @@ const api = vi.hoisted(() => ({
   reviewContent: vi.fn(),
   reconcileImport: vi.fn(),
   markForReconciliation: vi.fn(),
+  policyChecks: vi.fn(),
+  decidePolicy: vi.fn(),
+  runQualification: vi.fn(),
+  listBatches: vi.fn(),
+  createBatch: vi.fn(),
+  revokeBatch: vi.fn(),
+  recordDoNotCall: vi.fn(),
 }));
 vi.mock('@/features/outreach/services/outreachAdminService', () => ({ outreachAdmin: api }));
 
@@ -35,7 +43,7 @@ const KEYS = [
   'contact_receiving',
   'contact_verified',
   'email_domain_matches',
-  'active_consent',
+  'not_opted_out',
   'not_suppressed',
   'not_internal_test',
 ];
@@ -63,6 +71,8 @@ function detail(failing: string[] = []): LeadDetail {
         active_consent: true,
         suppressed: false,
         is_internal_test: false,
+        email_basis: 'documented_consent',
+        source_class: 'business_website',
         evidence: [],
       },
     ],
@@ -71,7 +81,25 @@ function detail(failing: string[] = []): LeadDetail {
     eligibility: {
       primary_contact_id: CONTACT,
       conditions: KEYS.map((key) => ({ key, ok: !failing.includes(key) })),
+      email: {
+        eligible: false,
+        basis: null,
+        contact_source_class: 'business_website',
+        checks: [
+          { key: 'lead_qualified', ok: false },
+          { key: 'policy_requirements_verified', ok: false },
+        ],
+      },
+      phone: {
+        eligible: true,
+        channel: 'manual_call_only',
+        checks: [
+          { key: 'has_valid_us_phone', ok: true },
+          { key: 'not_on_do_not_call', ok: true },
+        ],
+      },
     },
+    phone_do_not_call: false,
   };
 }
 
@@ -103,6 +131,11 @@ function review(overrides: Partial<ContentReview> = {}): ContentReview {
     reviewed_by: null,
     reviewed_at: null,
     review_notes: null,
+    auto_approved: false,
+    rule_failures: [],
+    email_eligible: true,
+    email_basis: 'b2b_policy',
+    batch_id: null,
     import_status: 'not_imported',
     instantly_lead_id: null,
     imported_at: null,
@@ -119,6 +152,7 @@ function review(overrides: Partial<ContentReview> = {}): ContentReview {
 const counts = {
   pending_review: 1,
   awaiting: 0,
+  authorized: 0,
   reserved: 0,
   imported: 0,
   failed: 1,
@@ -128,6 +162,7 @@ const counts = {
 beforeEach(() => {
   for (const fn of Object.values(api)) fn.mockReset();
   api.overview.mockResolvedValue({ lead_status: { pending_review: 1 } });
+  api.listBatches.mockResolvedValue([]);
   api.listLeads.mockResolvedValue({
     total: 1,
     rows: [
@@ -150,17 +185,17 @@ async function openLead(user: ReturnType<typeof userEvent.setup>) {
   return screen.findByRole('dialog', { name: 'Lead' });
 }
 
-describe('lead approval', () => {
+describe('lead qualification', () => {
   it('stays disabled while any condition fails, even with notes', async () => {
     const user = userEvent.setup();
-    api.leadDetail.mockResolvedValue(detail(['active_consent']));
+    api.leadDetail.mockResolvedValue(detail(['not_opted_out']));
     const drawer = await openLead(user);
     await user.type(within(drawer).getByLabelText('Review notes'), 'Checked everything.');
-    expect(within(drawer).getByRole('button', { name: 'Approve lead' })).toHaveProperty(
+    expect(within(drawer).getByRole('button', { name: 'Qualify lead' })).toHaveProperty(
       'disabled',
       true
     );
-    expect(within(drawer).getByText('Active, documented email marketing consent')).toBeTruthy();
+    expect(within(drawer).getByText('Contact has not opted out')).toBeTruthy();
   });
 
   it('needs notes and a confirmation, then sends only the lead, the primary contact and the notes', async () => {
@@ -168,13 +203,13 @@ describe('lead approval', () => {
     api.leadDetail.mockResolvedValue(detail());
     api.approveLead.mockResolvedValue({ status: 'success' });
     const drawer = await openLead(user);
-    const approve = within(drawer).getByRole('button', { name: 'Approve lead' });
+    const approve = within(drawer).getByRole('button', { name: 'Qualify lead' });
     expect(approve).toHaveProperty('disabled', true);
     await user.type(within(drawer).getByLabelText('Review notes'), 'Consent form on file.');
     await user.click(approve);
     expect(api.approveLead).not.toHaveBeenCalled();
     await user.click(
-      within(drawer).getByRole('button', { name: 'Confirm: approve lead for outreach' })
+      within(drawer).getByRole('button', { name: 'Confirm: qualify this business' })
     );
     expect(api.approveLead).toHaveBeenCalledWith(LEAD, CONTACT, 'Consent form on file.');
     await waitFor(() => expect(api.leadDetail).toHaveBeenCalledTimes(2));
@@ -187,9 +222,9 @@ describe('lead approval', () => {
     api.approveLead.mockRejectedValue(new Error('This lead was already approved.'));
     const drawer = await openLead(user);
     await user.type(within(drawer).getByLabelText('Review notes'), 'Second try.');
-    await user.click(within(drawer).getByRole('button', { name: 'Approve lead' }));
+    await user.click(within(drawer).getByRole('button', { name: 'Qualify lead' }));
     await user.click(
-      within(drawer).getByRole('button', { name: 'Confirm: approve lead for outreach' })
+      within(drawer).getByRole('button', { name: 'Confirm: qualify this business' })
     );
     expect(await within(drawer).findByRole('alert')).toHaveProperty(
       'textContent',
@@ -226,7 +261,7 @@ describe('consent recording', () => {
   });
 });
 
-describe('consent revocation', () => {
+describe('opt-out', () => {
   it('needs a reason and a confirmation, and says Instantly sync is scheduled, not immediate', async () => {
     const user = userEvent.setup();
     const saved = vi.fn();
@@ -239,11 +274,11 @@ describe('consent revocation', () => {
       />
     );
     expect(screen.getByText(/normally within 15 minutes/)).toBeTruthy();
-    const revoke = screen.getByRole('button', { name: 'Revoke consent' });
+    const revoke = screen.getByRole('button', { name: 'Record opt-out' });
     expect(revoke).toHaveProperty('disabled', true);
     await user.type(screen.getByLabelText('Reason'), 'Asked us to stop on the phone.');
     await user.click(revoke);
-    await user.click(screen.getByRole('button', { name: 'Confirm: revoke and suppress' }));
+    await user.click(screen.getByRole('button', { name: 'Confirm: opt out and suppress' }));
     expect(api.revokeConsent).toHaveBeenCalledWith(CONTACT, 'Asked us to stop on the phone.');
     await waitFor(() => expect(saved).toHaveBeenCalled());
   });
@@ -386,6 +421,164 @@ describe('imports', () => {
       executionStopped: true,
     });
     expect(screen.queryByRole('button', { name: /retry|launch|resume|send/i })).toBeNull();
+  });
+});
+
+describe('compliance', () => {
+  const row = {
+    key: 'requirement:instantly_policy',
+    kind: 'requirement' as const,
+    label: 'Instantly acceptable use and cold-email policy',
+    status: 'unverified' as const,
+    required: true,
+    decidable: true,
+    records: 0,
+    evidence_reference: null,
+    notes: null,
+    decided_by: null,
+    decided_at: null,
+  };
+
+  it('says outreach is blocked and verifying needs evidence, notes and a confirmation', async () => {
+    const user = userEvent.setup();
+    api.policyChecks.mockResolvedValue({
+      ready: false,
+      rows: [row, { ...row, key: 'contact_source:unknown', kind: 'contact_source', label: 'Unknown source', decidable: false, records: 3 }],
+    });
+    api.decidePolicy.mockResolvedValue({ requirements_ready: false });
+    render(<ComplianceTab />);
+    expect(await screen.findByText('Email outreach is blocked')).toBeTruthy();
+    expect(screen.getByText('Never allowed')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Decide' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Policy decision' });
+    const save = within(dialog).getByRole('button', { name: 'Save decision' });
+    await user.type(within(dialog).getByLabelText('Notes'), 'Read the AUP.');
+    expect(save).toHaveProperty('disabled', true);
+    await user.type(within(dialog).getByLabelText('Evidence reference'), 'Instantly AUP, 2026-12-15');
+    await user.click(save);
+    expect(api.decidePolicy).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole('button', { name: 'Confirm: mark verified' }));
+    expect(api.decidePolicy).toHaveBeenCalledExactlyOnceWith({
+      key: 'requirement:instantly_policy',
+      status: 'verified',
+      evidenceReference: 'Instantly AUP, 2026-12-15',
+      notes: 'Read the AUP.',
+    });
+  });
+
+  it('un-verifying (the emergency stop) needs notes but no evidence', async () => {
+    const user = userEvent.setup();
+    api.policyChecks.mockResolvedValue({ ready: true, rows: [{ ...row, status: 'verified' }] });
+    api.decidePolicy.mockResolvedValue({ requirements_ready: false });
+    render(<ComplianceTab />);
+    await user.click(await screen.findByRole('button', { name: 'Decide' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Policy decision' });
+    await user.click(within(dialog).getByLabelText(/unverified/));
+    await user.type(within(dialog).getByLabelText('Notes'), 'Provider changed terms.');
+    await user.click(within(dialog).getByRole('button', { name: 'Save decision' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Confirm: mark unverified' }));
+    expect(api.decidePolicy).toHaveBeenCalledWith(expect.objectContaining({ status: 'unverified', evidenceReference: '' }));
+  });
+});
+
+describe('lead email and phone decisions', () => {
+  it('shows the separate email and phone checklists and records a do-not-call only with a reason and confirmation', async () => {
+    const user = userEvent.setup();
+    api.leadDetail.mockResolvedValue(detail());
+    api.recordDoNotCall.mockResolvedValue({ status: 'success' });
+    const drawer = await openLead(user);
+    expect(within(drawer).getByRole('list', { name: 'Email eligibility' })).toBeTruthy();
+    expect(within(drawer).getByText(/Every provider and legal requirement verified/)).toBeTruthy();
+    expect(within(drawer).getByRole('list', { name: 'Phone eligibility' })).toBeTruthy();
+    const dnc = within(drawer).getByRole('button', { name: 'Record do-not-call' });
+    expect(dnc).toHaveProperty('disabled', true);
+    await user.type(within(drawer).getByLabelText('Do-not-call reason'), 'Asked not to be called.');
+    await user.click(dnc);
+    await user.click(within(drawer).getByRole('button', { name: 'Confirm: never call this number' }));
+    expect(api.recordDoNotCall).toHaveBeenCalledExactlyOnceWith(LEAD, 'Asked not to be called.');
+  });
+
+  it('runs the automated qualification and reports the result', async () => {
+    const user = userEvent.setup();
+    api.runQualification.mockResolvedValue({ checked: 7, qualified: 4 });
+    render(<LeadsTab />);
+    await user.click(await screen.findByRole('button', { name: 'Run qualification' }));
+    expect(await screen.findByText('Checked 7 waiting leads; 4 qualified.')).toBeTruthy();
+  });
+});
+
+describe('content validation', () => {
+  it('marks automatic approvals and explains why a flagged opening needs a person', async () => {
+    const user = userEvent.setup();
+    api.listContent.mockResolvedValue({
+      total: 1,
+      counts,
+      rows: [review({ rule_failures: ['promotional_language', 'unsupported_number'] })],
+    });
+    render(<ContentTab />);
+    expect(await screen.findByText('2 flagged')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Review' }));
+    const drawer = await screen.findByRole('dialog', { name: 'AI opening review' });
+    const reasons = within(drawer).getByRole('list', { name: 'Why this needs a person' });
+    expect(within(reasons).getAllByRole('listitem')).toHaveLength(2);
+  });
+});
+
+describe('import batches', () => {
+  it('authorizes only selected, email-eligible openings, with hours, notes and a confirmation', async () => {
+    const user = userEvent.setup();
+    api.createBatch.mockResolvedValue({ batch_id: 'b', items: 1, expires_at: '2026-12-15T20:00:00Z' });
+    api.listContent.mockResolvedValue({
+      total: 2,
+      counts,
+      rows: [
+        review({ review_status: 'approved' }),
+        review({ id: 'rrrrrrrr-0000-4000-8000-000000000009', business_name: 'Opted Out Co', review_status: 'approved', email_eligible: false }),
+      ],
+    });
+    render(<ImportsTab />);
+    await user.click(await screen.findByRole('tab', { name: /Awaiting batch/ }));
+    const authorize = await screen.findByRole('button', { name: /Authorize batch \(0\/25\)/ });
+    expect(authorize).toHaveProperty('disabled', true);
+    expect(screen.getByRole('checkbox', { name: /Opted Out Co/ })).toHaveProperty('disabled', true);
+    await user.click(screen.getByRole('checkbox', { name: /Fixture Roofing/ }));
+    await user.click(screen.getByRole('button', { name: /Authorize batch \(1\/25\)/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Authorize import batch' });
+    await user.type(within(dialog).getByLabelText('Notes'), 'First batch, owner approved.');
+    await user.click(within(dialog).getByRole('button', { name: 'Authorize batch' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Confirm: authorize 1 opening' }));
+    expect(api.createBatch).toHaveBeenCalledExactlyOnceWith({
+      reviewIds: [review().id],
+      expiresHours: 4,
+      notes: 'First batch, owner approved.',
+    });
+  });
+
+  it('revokes the active batch only with a reason and a confirmation', async () => {
+    const user = userEvent.setup();
+    api.listContent.mockResolvedValue({ total: 0, counts, rows: [] });
+    api.revokeBatch.mockResolvedValue({ in_flight: 0, imported: 0 });
+    api.listBatches.mockResolvedValue([
+      {
+        id: 'bbbbbbbb-0000-4000-8000-000000000001',
+        created_by: 'admin-1',
+        created_at: '2026-12-15T10:00:00Z',
+        expires_at: '2026-12-15T14:00:00Z',
+        notes: 'First batch.',
+        revoked_by: null,
+        revoked_at: null,
+        revoke_reason: null,
+        state: 'active',
+        items: [{ review_id: review().id, business_name: 'Fixture Roofing', email: 'owner@fixture-roofing.test', review_status: 'approved', import_status: 'not_imported' }],
+      },
+    ]);
+    render(<ImportsTab />);
+    await user.click(await screen.findByRole('button', { name: 'Revoke batch' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Revoke import batch' });
+    await user.type(within(dialog).getByLabelText('Reason'), 'A reply asked us to stop.');
+    await user.click(within(dialog).getByRole('button', { name: 'Revoke batch' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Confirm: stop this batch now' }));
+    expect(api.revokeBatch).toHaveBeenCalledExactlyOnceWith('bbbbbbbb-0000-4000-8000-000000000001', 'A reply asked us to stop.');
   });
 });
 

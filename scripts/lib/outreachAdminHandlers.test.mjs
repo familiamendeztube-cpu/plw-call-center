@@ -164,6 +164,98 @@ test('an unexpected database error returns a generic message and logs only a cod
   assert.deepEqual(logged, ['db_XX000']);
 });
 
+// --- B2B eligibility: policies, qualification, batches, do-not-call -------------------------------
+
+const BATCH_ID = '55555555-5555-4555-8555-555555555555';
+
+test('the new actions pass only their listed, trimmed arguments', async () => {
+  const cases = [
+    [{ action: 'policy_checks' }, 'plw_outreach_admin_policy_checks', {}],
+    [{ action: 'decide_policy', key: 'contact_source:fb', status: 'verified', evidenceReference: ' Outscraper terms, 2026-12-15 ', notes: ' Owner read them. ' },
+      'plw_outreach_admin_decide_policy', { p_key: 'contact_source:fb', p_status: 'verified', p_evidence_reference: 'Outscraper terms, 2026-12-15', p_notes: 'Owner read them.' }],
+    [{ action: 'decide_policy', key: 'requirement:mailbox_policy', status: 'unverified', notes: 'Emergency stop.' },
+      'plw_outreach_admin_decide_policy', { p_key: 'requirement:mailbox_policy', p_status: 'unverified', p_evidence_reference: null, p_notes: 'Emergency stop.' }],
+    [{ action: 'run_qualification' }, 'plw_outreach_admin_run_qualification', {}],
+    [{ action: 'list_batches' }, 'plw_outreach_admin_list_batches', { p_limit: 20 }],
+    [{ action: 'create_batch', reviewIds: [REVIEW_ID], expiresHours: 4, notes: ' First batch. ' },
+      'plw_outreach_admin_create_import_batch', { p_review_ids: [REVIEW_ID], p_expires_hours: 4, p_notes: 'First batch.' }],
+    [{ action: 'revoke_batch', batchId: BATCH_ID, reason: ' A reply asked us to stop. ' },
+      'plw_outreach_admin_revoke_import_batch', { p_batch_id: BATCH_ID, p_reason: 'A reply asked us to stop.' }],
+    [{ action: 'record_do_not_call', leadId: LEAD_ID, reason: ' Asked not to be called. ' },
+      'plw_outreach_admin_record_do_not_call', { p_lead_id: LEAD_ID, p_reason: 'Asked not to be called.' }],
+    [{ action: 'list_content', importView: 'authorized' }, 'plw_outreach_admin_list_content', { p_review_status: null, p_import_view: 'authorized', p_limit: 25, p_offset: 0 }],
+  ];
+  for (const [body, name, args] of cases) {
+    const { rpc, calls } = fakeRpc();
+    assert.equal((await run(body, { rpc })).status, 200, body.action);
+    assert.deepEqual(calls, [{ name, args }], body.action);
+  }
+});
+
+test('invalid policy, batch and do-not-call submissions never reach the database', async () => {
+  const many = Array.from({ length: 26 }, (_, i) => `${String(i).padStart(8, '0')}-1111-4111-8111-111111111111`);
+  const bad = [
+    { action: 'decide_policy', key: 'requirement:instantly_policy', status: 'approved', evidenceReference: 'AUP', notes: 'Read it.' },
+    { action: 'decide_policy', key: 'Requirement:Instantly', status: 'verified', evidenceReference: 'AUP', notes: 'Read it.' },
+    { action: 'decide_policy', key: "contact_source:fb' OR 1=1", status: 'verified', evidenceReference: 'AUP', notes: 'Read it.' },
+    { action: 'decide_policy', key: 'contact_source:fb', status: 'verified', evidenceReference: 'AUP', notes: ' ' },
+    { action: 'decide_policy', key: 'contact_source:fb', status: 'verified', evidenceReference: 'x'.repeat(501), notes: 'Read it.' },
+    { action: 'decide_policy', key: 'contact_source:fb', status: 'verified', evidenceReference: 'AUP', notes: 'Read it.', decidedBy: 'admin-1' },
+    { action: 'run_qualification', limit: 5000 },
+    { action: 'list_batches', limit: 0 },
+    { action: 'create_batch', reviewIds: [], expiresHours: 4, notes: 'First batch.' },
+    { action: 'create_batch', reviewIds: many, expiresHours: 4, notes: 'First batch.' },
+    { action: 'create_batch', reviewIds: [REVIEW_ID, REVIEW_ID.toUpperCase()], expiresHours: 4, notes: 'First batch.' },
+    { action: 'create_batch', reviewIds: [REVIEW_ID, 'nope'], expiresHours: 4, notes: 'First batch.' },
+    { action: 'create_batch', reviewIds: REVIEW_ID, expiresHours: 4, notes: 'First batch.' },
+    { action: 'create_batch', reviewIds: [REVIEW_ID], expiresHours: 25, notes: 'First batch.' },
+    { action: 'create_batch', reviewIds: [REVIEW_ID], expiresHours: 1.5, notes: 'First batch.' },
+    { action: 'create_batch', reviewIds: [REVIEW_ID], expiresHours: 4, notes: '' },
+    { action: 'create_batch', reviewIds: [REVIEW_ID], expiresHours: 4, notes: 'First batch.', createdBy: 'x' },
+    { action: 'revoke_batch', batchId: 'nope', reason: 'A reply asked us to stop.' },
+    { action: 'revoke_batch', batchId: BATCH_ID, reason: '  ' },
+    { action: 'record_do_not_call', leadId: LEAD_ID, reason: '' },
+    { action: 'record_do_not_call', leadId: LEAD_ID, reason: 'Asked.', phone: '8135550100' },
+  ];
+  for (const body of bad) {
+    const { rpc, calls } = fakeRpc();
+    assert.equal((await run(body, { rpc })).status, 400, JSON.stringify(body).slice(0, 120));
+    assert.equal(calls.length, 0, JSON.stringify(body).slice(0, 120));
+  }
+});
+
+test('batch and policy refusals become fixed messages, with the refused openings listed', async () => {
+  const cases = [
+    ['plw_outreach_admin_create_import_batch', { action: 'create_batch', reviewIds: [REVIEW_ID], expiresHours: 4, notes: 'First batch.' }, [
+      ['active_batch_exists', 409], ['reviews_not_authorizable', 422]]],
+    ['plw_outreach_admin_revoke_import_batch', { action: 'revoke_batch', batchId: BATCH_ID, reason: 'Stop now.' }, [
+      ['batch_not_found', 404], ['batch_already_revoked', 409], ['reason_required', 422]]],
+    ['plw_outreach_admin_decide_policy', { action: 'decide_policy', key: 'requirement:x', status: 'verified', notes: 'Read it.' }, [
+      ['policy_key_unknown', 404], ['evidence_required', 422]]],
+    ['plw_outreach_admin_record_do_not_call', { action: 'record_do_not_call', leadId: LEAD_ID, reason: 'Asked.' }, [
+      ['no_valid_phone', 422], ['already_do_not_call', 409], ['lead_not_found', 404]]],
+  ];
+  for (const [fn, body, codes] of cases) {
+    for (const [code, status] of codes) {
+      const { rpc } = fakeRpc({ [fn]: { data: { status: 'rejected', code, refused: [REVIEW_ID], detail: 'internal' } } });
+      const result = await run(body, { rpc });
+      assert.equal(result.status, status, code);
+      assert.equal(result.body.code, code);
+      assert.deepEqual(result.body.refused, [REVIEW_ID]);
+      assert.equal(result.body.detail, undefined, 'only the code and refused ids pass through');
+    }
+  }
+  const { rpc } = fakeRpc({ plw_outreach_admin_create_import_batch: { data: { status: 'rejected', code: 'reviews_not_authorizable', refused: ['<script>'] } } });
+  const odd = await run(cases[0][1], { rpc });
+  assert.equal(odd.body.refused, undefined, 'refused ids must be UUIDs');
+});
+
+test('the contact refusal no longer asks for opt-in consent', async () => {
+  const { rpc } = fakeRpc({ plw_outreach_admin_approve_lead: { data: { status: 'rejected', code: 'contact_not_eligible' } } });
+  const result = await run({ action: 'approve_lead', leadId: LEAD_ID, contactId: CONTACT_ID, notes: 'Looks good.' }, { rpc });
+  assert.doesNotMatch(result.body.error, /opted in/);
+});
+
 // --- Import reconciliation ------------------------------------------------------------------------
 
 const reviewRpc = (review = failedReview) => fakeRpc({

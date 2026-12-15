@@ -10,6 +10,9 @@ administrator can:
 - check imports, and reconcile a failed import against Instantly
 - read the suppression list and the audit history
 
+Since `20261216120000`, outreach is US B2B with fail-closed policy checks, automatic qualification and content
+validation, and batch import authorization: see [OUTREACH-B2B-ELIGIBILITY.md](OUTREACH-B2B-ELIGIBILITY.md).
+
 **It never sends email.** It does not launch, resume or retry a campaign, does not run or change an n8n workflow, and does
 not write to Instantly.
 

@@ -279,10 +279,10 @@ function RevokeForm({
   return (
     <Dialog
       open={contact !== null}
-      title="Revoke email consent"
+      title="Record opt-out"
       description={
         contact
-          ? `${contact.email} will be opted out and added to the suppression list.`
+          ? `${contact.email} will be opted out and added to the suppression list, and any consent on file revoked. Use this for unsubscribe requests and replies asking to stop.`
           : undefined
       }
       onClose={onClose}
@@ -293,8 +293,8 @@ function RevokeForm({
           </Button>
           <ConfirmButton
             variant="danger"
-            label="Revoke consent"
-            confirmLabel="Confirm: revoke and suppress"
+            label="Record opt-out"
+            confirmLabel="Confirm: opt out and suppress"
             disabled={reason.trim().length < 3 || write.busy}
             onConfirm={save}
           />

@@ -81,12 +81,20 @@ const resultOf = (lines) => {
   return JSON.parse(line.slice('RESULT:'.length));
 };
 
+/** The statement as the n8n API runs it (plw-outreach-api uses the server key: service_role). */
+function asService(call) {
+  return `BEGIN;
+    SET LOCAL ROLE service_role;
+    SELECT 'RESULT:' || (${call})::text;
+    COMMIT;`;
+}
+
 /** Runs every call in its own session, all released at the same moment. */
-async function simultaneously(calls, control) {
+async function simultaneously(calls, control, as = asAdmin) {
   await control.send(`SELECT pg_advisory_lock(${BARRIER});`);
   const sessions = calls.map(() => new Session());
   const pending = sessions.map((session, i) =>
-    session.send(`SELECT FROM pg_advisory_lock_shared(${BARRIER}); SELECT FROM pg_advisory_unlock_shared(${BARRIER});\n${asAdmin(calls[i])}`)
+    session.send(`SELECT FROM pg_advisory_lock_shared(${BARRIER}); SELECT FROM pg_advisory_unlock_shared(${BARRIER});\n${as(calls[i])}`)
   );
   const deadline = Date.now() + 30_000;
   for (;;) {
@@ -117,6 +125,11 @@ const tally = (results) =>
 
 async function scenarios(control) {
   const one = async (sql) => (await control.send(sql))[0];
+  // The B2B rules (20261216120000) fail closed: verify the requirements and sources, as an administrator would.
+  await control.send(`INSERT INTO email_outreach.policy_checks (key, label, status, evidence_reference, notes, decided_by, decided_at)
+    SELECT k, k, 'verified', 'Fixture policy review', 'Fixture', 'admin-1', now()
+    FROM unnest(${quote(`{${[...F.REQUIREMENTS, ...F.SOURCES].join(',')}}`)}::text[]) k
+    ON CONFLICT (key) DO UPDATE SET status = 'verified', evidence_reference = 'Fixture policy review', decided_by = 'admin-1', decided_at = now();`);
 
   // 1. The same consent recorded six times at once: one evidence row.
   const consent = await simultaneously(
@@ -250,6 +263,70 @@ async function scenarios(control) {
       && correction.status === 'success' && final === `imported|${thirdLeadId}`,
     `waiters ${raceWaiters}, result ${lateResult.status}, reconciliation ${correction.status}, stored ${final}`);
 
+  // 8. Six administrators create a batch at once: exactly one active batch.
+  const batchable = [];
+  for (let v = 10; v < 10 + PARALLEL; v += 1) batchable.push(await addApprovedReview(control, v));
+  const creates = await simultaneously(
+    batchable.map((r, i) => `public.plw_outreach_admin_create_import_batch(ARRAY['${r}']::uuid[], 4, 'Concurrent batch ${i}.')`),
+    control
+  );
+  const activeBatches = await one(`SELECT count(*) FROM email_outreach.import_batches WHERE revoked_at IS NULL AND expires_at > now();`);
+  check(`${PARALLEL} simultaneous batch creations → 1 success, 1 active batch, the rest refused`,
+    tally(creates).success === 1 && tally(creates).active_batch_exists === PARALLEL - 1 && activeBatches === '1',
+    `outcomes ${JSON.stringify(tally(creates))}, active batches ${activeBatches}`);
+
+  // 9. The batched opening reserved six times at once by the n8n API: one reservation.
+  const winnerBatch = creates.find((c) => c.status === 'success');
+  const batched = await one(`SELECT review_id FROM email_outreach.import_batch_items WHERE batch_id = '${winnerBatch.batch_id}';`);
+  const reservations = await simultaneously(
+    Array.from({ length: PARALLEL }, () => `public.plw_outreach_reserve_import('${batched}')`), control, asService);
+  const reservedTally = reservations.reduce((acc, r) => ({ ...acc, [r.status]: (acc[r.status] ?? 0) + 1 }), {});
+  check(`${PARALLEL} simultaneous reservations of one batched opening → exactly 1 reserved`,
+    reservedTally.reserved === 1 && reservedTally.not_reserved === PARALLEL - 1,
+    `outcomes ${JSON.stringify(reservedTally)}`);
+
+  // 10. A revocation waits for a reservation in flight; once it commits, nothing more is reserved.
+  await control.send(`UPDATE email_outreach.import_batches SET revoked_at = now(), revoked_by = 'admin-1', revoke_reason = 'Make room for scenario 10' WHERE id = '${winnerBatch.batch_id}';`);
+  const pair = [await addApprovedReview(control, 20), await addApprovedReview(control, 21)];
+  const second = resultOf(await control.send(asAdmin(`public.plw_outreach_admin_create_import_batch(ARRAY['${pair[0]}', '${pair[1]}']::uuid[], 4, 'Revocation race batch.')`)));
+  const reserver = new Session();
+  const revoker = new Session();
+  const inFlight = resultOf(await reserver.send(asService(`public.plw_outreach_reserve_import('${pair[0]}')`).replace(/COMMIT;\s*$/, '')));
+  const revokePending = revoker.send(asAdmin(`public.plw_outreach_admin_revoke_import_batch('${second.batch_id}', 'Reply asked us to stop.')`));
+  let revokeWaited = '0';
+  for (let i = 0; i < 100 && revokeWaited !== '1'; i += 1) {
+    revokeWaited = await one(`SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%plw_outreach_admin_revoke_import_batch%';`);
+    if (revokeWaited !== '1') await new Promise((r) => setTimeout(r, 50));
+  }
+  await reserver.send('COMMIT;');
+  const revoked = resultOf(await revokePending);
+  await Promise.all([reserver.end(), revoker.end()]);
+  const after = resultOf(await control.send(asService(`public.plw_outreach_reserve_import('${pair[1]}')`)));
+  const validatedAfter = resultOf(await control.send(asService(
+    `public.plw_outreach_validate_import('${pair[0]}', '${inFlight.reservation_id}')`)));
+  check('a revocation waits for an in-flight reservation, then blocks every new reservation and the final check',
+    inFlight.status === 'reserved' && revokeWaited === '1' && revoked.status === 'success' && revoked.in_flight === 1
+      && after.status === 'not_reserved' && after.batch_authorized === false && validatedAfter.status === 'blocked',
+    `reserved ${inFlight.status}, revoke waited ${revokeWaited}, revoke ${revoked.status} (in flight ${revoked.in_flight}), next reserve ${after.status}/${after.batch_authorized}, final check ${validatedAfter.status}`);
+
+}
+
+/** An approved opening for a new, B2B-eligible US business (no consent on file); returns the review id. */
+async function addApprovedReview(control, variant) {
+  const domain = `fixture-batch-${variant}.test`;
+  const [id] = await control.send(`WITH l AS (
+      INSERT INTO email_outreach.leads (business_name, domain, lead_score, status, approved_for_outreach, google_place_id, country, source)
+      VALUES ('Fixture Batch ${variant}', '${domain}', 82, 'approved', true, 'fixture-place-batch-${variant}', 'US', 'outscraper') RETURNING id
+    ), c AS (
+      INSERT INTO email_outreach.contacts (lead_id, email, verification_status, verification_details, consent_status, is_primary, source)
+      SELECT id, 'owner@${domain}', 'RECEIVING', 'Verified', 'unknown', true, 'https://${domain}/contact' FROM l RETURNING id
+    )
+    INSERT INTO email_outreach.content_reviews
+      (contact_id, campaign_id, business_name, email, domain, personalized_opening, evidence_used, word_count, review_status, reviewed_by, reviewed_at)
+    SELECT c.id, '${F.CAMPAIGN}'::uuid, 'Fixture Batch ${variant}', 'owner@${domain}', '${domain}',
+           'Saw your crew offers same-day estimates online.', '["Same-day estimates online"]'::jsonb, 7, 'approved', 'admin-1', now()
+    FROM c RETURNING id;`);
+  return id;
 }
 
 async function addFailedImport(control, variant, status = 'import_failed') {

@@ -6,7 +6,10 @@ import { callStaffFunction } from '@/integrations/supabase/callStaffFunction';
 export type ConsentStatus = 'opted_in' | 'opted_out' | 'unknown';
 export type ConsentChannel =
   'website_form' | 'phone_call' | 'email_request' | 'written_agreement' | 'other';
-export type ImportView = 'awaiting' | 'reserved' | 'imported' | 'failed' | 'reconciliation';
+export type ImportView = 'awaiting' | 'authorized' | 'reserved' | 'imported' | 'failed' | 'reconciliation';
+/** Why a contact may be emailed: genuine recorded consent, or the verified B2B policy rules. */
+export type EmailBasis = 'documented_consent' | 'b2b_policy';
+export type PolicyStatus = 'unverified' | 'verified' | 'rejected';
 export type AuditKind =
   | 'lead_approval'
   | 'content_review'
@@ -22,9 +25,15 @@ export interface Overview {
   verified_contacts: number;
   leads_pending_review: number;
   contacts_with_active_consent: number;
+  email_eligible: number;
+  eligible_by_basis: Record<EmailBasis, number>;
+  phone_eligible_leads: number;
+  policy: { ready: boolean; required: number; verified: number };
+  active_batch: { id: string; created_by: string; expires_at: string; items: number } | null;
   approved_leads: number;
   content_pending: number;
   content_approved: number;
+  content_auto_approved: number;
   content_rejected: number;
   awaiting_import: number;
   importing: number;
@@ -57,6 +66,8 @@ export interface LeadRow {
   contact_count: number;
   primary_count: number;
   last_approval_at: string | null;
+  email_basis: EmailBasis | null;
+  phone_eligible: boolean;
   primary_contact: {
     id: string;
     email: string;
@@ -93,12 +104,29 @@ export interface LeadContact {
   active_consent: boolean;
   suppressed: boolean;
   is_internal_test: boolean;
+  email_basis: EmailBasis | null;
+  source_class: string;
   evidence: ConsentEvidence[];
 }
 
 export interface EligibilityCondition {
   key: string;
   ok: boolean;
+}
+
+/** The database's email decision for one contact (email_outreach.email_eligibility). */
+export interface EmailEligibility {
+  eligible: boolean;
+  basis: EmailBasis | null;
+  contact_source_class: string | null;
+  checks: EligibilityCondition[];
+}
+
+/** The separate decision for Alejandro's manual calls (never an auto-dialer). */
+export interface PhoneEligibility {
+  eligible: boolean;
+  channel: 'manual_call_only';
+  checks: EligibilityCondition[];
 }
 
 export interface LeadDetail {
@@ -124,7 +152,13 @@ export interface LeadDetail {
     personalized_opening: string;
     created_at: string;
   }[];
-  eligibility: { primary_contact_id: string | null; conditions: EligibilityCondition[] };
+  eligibility: {
+    primary_contact_id: string | null;
+    conditions: EligibilityCondition[];
+    email: EmailEligibility;
+    phone: PhoneEligibility;
+  };
+  phone_do_not_call: boolean;
 }
 
 export interface ContactRow {
@@ -141,6 +175,8 @@ export interface ContactRow {
   suppressed: boolean;
   evidence_count: number;
   last_evidence_at: string | null;
+  source_class: string;
+  email_basis: EmailBasis | null;
   business_name: string | null;
   city: string | null;
   state: string | null;
@@ -172,6 +208,11 @@ export interface ContentReview {
   reviewed_by: string | null;
   reviewed_at: string | null;
   review_notes: string | null;
+  auto_approved: boolean;
+  rule_failures: string[];
+  email_eligible: boolean;
+  email_basis: EmailBasis | null;
+  batch_id: string | null;
   import_status: string;
   instantly_lead_id: string | null;
   imported_at: string | null;
@@ -210,6 +251,33 @@ export interface SuppressionRow {
   is_internal_test: boolean;
   business_name: string | null;
   revoked_consent: ConsentEvidence[];
+}
+
+export interface PolicyCheck {
+  key: string;
+  kind: 'requirement' | 'lead_source' | 'contact_source';
+  label: string;
+  status: PolicyStatus;
+  required: boolean;
+  decidable: boolean;
+  records: number;
+  evidence_reference: string | null;
+  notes: string | null;
+  decided_by: string | null;
+  decided_at: string | null;
+}
+
+export interface ImportBatch {
+  id: string;
+  created_by: string;
+  created_at: string;
+  expires_at: string;
+  notes: string;
+  revoked_by: string | null;
+  revoked_at: string | null;
+  revoke_reason: string | null;
+  state: 'active' | 'expired' | 'revoked';
+  items: { review_id: string; business_name: string | null; email: string; review_status: string; import_status: string }[];
 }
 
 export interface AuditRow {
@@ -274,6 +342,19 @@ export const outreachAdmin = {
     reason: string;
     executionStopped: boolean;
   }) => call('mark_for_reconciliation', input),
+  policyChecks: () => call<{ ready: boolean; rows: PolicyCheck[] }>('policy_checks'),
+  decidePolicy: (input: { key: string; status: PolicyStatus; evidenceReference?: string; notes: string }) =>
+    call<{ requirements_ready: boolean }>('decide_policy', dropEmpty(input)),
+  runQualification: () => call<{ checked: number; qualified: number }>('run_qualification'),
+  listBatches: async () => {
+    const rows: unknown = await call<unknown>('list_batches');
+    return Array.isArray(rows) ? (rows as ImportBatch[]) : [];
+  },
+  createBatch: (input: { reviewIds: string[]; expiresHours: number; notes: string }) =>
+    call<{ batch_id: string; items: number; expires_at: string }>('create_batch', input),
+  revokeBatch: (batchId: string, reason: string) =>
+    call<{ in_flight: number; imported: number }>('revoke_batch', { batchId, reason }),
+  recordDoNotCall: (leadId: string, reason: string) => call('record_do_not_call', { leadId, reason }),
   reconcileImport: (reviewId: string, instantlyLeadId: string) =>
     call('reconcile_import', { reviewId, instantlyLeadId: instantlyLeadId.trim().toLowerCase() }),
 };

@@ -198,18 +198,25 @@ const BROWSER_CALLABLE_FUNCTIONS = [
   // required inside, so a browser calling them directly is refused: scripts/lib/outreachAdminDb.test.mjs.
   'plw_outreach_admin_approve_lead',
   'plw_outreach_admin_audit',
+  'plw_outreach_admin_create_import_batch',
+  'plw_outreach_admin_decide_policy',
   'plw_outreach_admin_get_review',
   'plw_outreach_admin_lead_detail',
+  'plw_outreach_admin_list_batches',
   'plw_outreach_admin_list_contacts',
   'plw_outreach_admin_list_content',
   'plw_outreach_admin_list_leads',
   'plw_outreach_admin_list_suppressions',
   'plw_outreach_admin_mark_for_reconciliation',
   'plw_outreach_admin_overview',
+  'plw_outreach_admin_policy_checks',
   'plw_outreach_admin_reconcile_import',
   'plw_outreach_admin_record_consent',
+  'plw_outreach_admin_record_do_not_call',
   'plw_outreach_admin_review_content',
   'plw_outreach_admin_revoke_consent',
+  'plw_outreach_admin_revoke_import_batch',
+  'plw_outreach_admin_run_qualification',
 ];
 
 const OWNER_ACTIONS = [

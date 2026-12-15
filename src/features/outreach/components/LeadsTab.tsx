@@ -24,16 +24,57 @@ import {
 } from '@/features/outreach/services/outreachAdminService';
 
 const CONDITION_LABELS: Record<string, string> = {
-  status_pending_review: 'Lead is pending review and not yet approved',
+  status_pending_review: 'Lead is pending review and not yet qualified',
   score_at_least_60: 'Lead score is 60 or higher',
   exactly_one_primary_contact: 'Exactly one primary contact',
   contact_receiving: 'Primary contact email is RECEIVING',
   contact_verified: 'Primary contact email is verified',
   email_domain_matches: 'Email is on the business domain',
-  active_consent: 'Active, documented email marketing consent',
+  not_opted_out: 'Contact has not opted out',
   not_suppressed: 'Address is not on the suppression list',
   not_internal_test: 'Not an internal test record',
 };
+
+// The database's email decision (email_outreach.email_eligibility). Consent is shown, not required:
+// either documented consent or the B2B policy basis is enough, and every requirement must be verified.
+const EMAIL_LABELS: Record<string, string> = {
+  lead_qualified: 'Lead is qualified',
+  not_internal_test: 'Not an internal test record',
+  single_primary_contact: 'The only primary contact',
+  contact_verified: 'Email is RECEIVING and verified',
+  email_domain_matches: 'Email is on the business domain',
+  not_suppressed: 'Not suppressed',
+  not_opted_out: 'Not opted out',
+  policy_requirements_verified: 'Every provider and legal requirement verified (Compliance)',
+  documented_consent: 'Documented consent on file (optional basis)',
+  lead_source_permitted: 'Lead source verified (B2B basis)',
+  contact_source_permitted: 'Contact source verified (B2B basis)',
+  us_business: 'US business (B2B basis)',
+  eligibility_basis: 'Has a basis: documented consent, or all three B2B checks',
+};
+const PHONE_LABELS: Record<string, string> = {
+  has_valid_us_phone: 'Valid US phone number',
+  us_business: 'US business',
+  not_internal_test: 'Not an internal test record',
+  not_on_do_not_call: 'Not on the do-not-call list',
+};
+
+function Checklist({ label, checks, labels }: { label: string; checks: { key: string; ok: boolean }[]; labels: Record<string, string> }) {
+  return (
+    <ul className="mt-2 flex flex-col gap-1" aria-label={label}>
+      {checks.map((check) => (
+        <li key={check.key} className="flex items-center gap-2">
+          {check.ok ? (
+            <Check size={16} className="text-success-600" aria-label="met" />
+          ) : (
+            <X size={16} className="text-danger-600" aria-label="not met" />
+          )}
+          <span>{labels[check.key] ?? check.key}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 export function LeadsTab() {
   const [search, setSearch] = useState('');
@@ -55,6 +96,13 @@ export function LeadsTab() {
     set(value);
     setPage(1);
   };
+  const [qualified, setQualified] = useState<string | null>(null);
+  const qualify = useWrite(reload);
+  const runQualification = () =>
+    qualify.run(async () => {
+      const result = await outreachAdmin.runQualification();
+      setQualified(`Checked ${result.checked} waiting leads; ${result.qualified} qualified.`);
+    });
 
   return (
     <Panel className="overflow-hidden">
@@ -85,7 +133,18 @@ export function LeadsTab() {
           onChange={filter(setConsent)}
           options={['active', 'opted_in', 'opted_out', 'unknown']}
         />
+        <div className="flex flex-col gap-1">
+          <Button variant="secondary" disabled={qualify.busy} onClick={runQualification}>
+            Run qualification
+          </Button>
+        </div>
       </div>
+      {qualified || qualify.error ? (
+        <div className="border-b border-neutral-200 px-4 py-2 text-sm">
+          {qualified ? <p role="status">{qualified}</p> : null}
+          <ErrorLine message={qualify.error} />
+        </div>
+      ) : null}
       <Loaded state={state}>
         {(data) => (
           <>
@@ -95,7 +154,7 @@ export function LeadsTab() {
                 <caption className="sr-only">Outreach leads</caption>
                 <thead className="bg-plw-ivory text-xs uppercase tracking-wide text-neutral-600">
                   <tr>
-                    {['Business', 'Location', 'Score', 'Status', 'Primary contact', 'Consent'].map(
+                    {['Business', 'Location', 'Score', 'Status', 'Primary contact', 'Email', 'Phone'].map(
                       (heading) => (
                         <th key={heading} scope="col" className="px-4 py-3 font-semibold">
                           {heading}
@@ -107,7 +166,7 @@ export function LeadsTab() {
                 <tbody className="divide-y divide-neutral-200">
                   {data.rows.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="px-4 py-8 text-center text-neutral-500">
+                      <td colSpan={7} className="px-4 py-8 text-center text-neutral-500">
                         No leads match.
                       </td>
                     </tr>
@@ -132,7 +191,7 @@ export function LeadsTab() {
                       <td className="px-4 py-3 tabular-nums">{lead.lead_score ?? '—'}</td>
                       <td className="px-4 py-3">
                         <Badge tone={lead.approved_for_outreach ? 'success' : 'neutral'}>
-                          {lead.approved_for_outreach ? 'approved' : words(lead.status)}
+                          {lead.approved_for_outreach ? 'qualified' : words(lead.status)}
                         </Badge>
                       </td>
                       <td className="px-4 py-3">
@@ -155,13 +214,19 @@ export function LeadsTab() {
                         ) : null}
                       </td>
                       <td className="px-4 py-3">
-                        {lead.primary_contact?.active_consent ? (
-                          <Badge tone="success">active</Badge>
+                        {lead.email_basis ? (
+                          <Badge tone="success">{words(lead.email_basis)}</Badge>
                         ) : (
-                          <Badge tone="neutral">
-                            {words(lead.primary_contact?.consent_status ?? 'none')}
-                          </Badge>
+                          <Badge tone="neutral">not eligible</Badge>
                         )}
+                        {lead.primary_contact?.active_consent ? (
+                          <div className="mt-1 text-xs text-neutral-500">consent on file</div>
+                        ) : null}
+                      </td>
+                      <td className="px-4 py-3">
+                        <Badge tone={lead.phone_eligible ? 'success' : 'neutral'}>
+                          {lead.phone_eligible ? 'callable' : 'no'}
+                        </Badge>
                       </td>
                     </tr>
                   ))}
@@ -246,6 +311,7 @@ function LeadDialog({
 
 function LeadDetailView({ detail, onChanged }: { detail: LeadDetail; onChanged: () => void }) {
   const { lead, contacts, approvals, content, eligibility } = detail;
+  const [dncReason, setDncReason] = useState('');
   const [notes, setNotes] = useState('');
   const [consentFor, setConsentFor] = useState<LeadContact | null>(null);
   const [revokeFor, setRevokeFor] = useState<LeadContact | null>(null);
@@ -302,19 +368,11 @@ function LeadDetailView({ detail, onChanged }: { detail: LeadDetail; onChanged: 
       </section>
 
       <section>
-        <h4 className="font-semibold text-plw-ink">Approval checklist</h4>
-        <ul className="mt-2 flex flex-col gap-1" aria-label="Approval checklist">
-          {eligibility.conditions.map((condition) => (
-            <li key={condition.key} className="flex items-center gap-2">
-              {condition.ok ? (
-                <Check size={16} className="text-success-600" aria-label="met" />
-              ) : (
-                <X size={16} className="text-danger-600" aria-label="not met" />
-              )}
-              <span>{CONDITION_LABELS[condition.key] ?? condition.key}</span>
-            </li>
-          ))}
-        </ul>
+        <h4 className="font-semibold text-plw-ink">Business qualification</h4>
+        <p className="text-xs text-neutral-500">
+          Checked automatically when a lead is stored. Approve by hand only after reading the website.
+        </p>
+        <Checklist label="Approval checklist" checks={eligibility.conditions} labels={CONDITION_LABELS} />
         {lead.approved_for_outreach ? null : (
           <div className="mt-4 flex flex-col gap-3">
             <TextArea
@@ -327,18 +385,63 @@ function LeadDetailView({ detail, onChanged }: { detail: LeadDetail; onChanged: 
             <div>
               <ConfirmButton
                 variant="success"
-                label="Approve lead"
-                confirmLabel="Confirm: approve lead for outreach"
+                label="Qualify lead"
+                confirmLabel="Confirm: qualify this business"
                 disabled={!eligible || notes.trim().length < 3 || write.busy}
                 onConfirm={approve}
               />
             </div>
             {!eligible ? (
-              <p className="text-neutral-500">Every condition above must be met before approval.</p>
+              <p className="text-neutral-500">Every condition above must be met before qualifying.</p>
             ) : null}
             <ErrorLine message={write.error} />
           </div>
         )}
+      </section>
+
+      <section>
+        <h4 className="flex flex-wrap items-center gap-2 font-semibold text-plw-ink">
+          Email eligibility
+          {eligibility.email.eligible ? (
+            <Badge tone="success">eligible: {words(eligibility.email.basis ?? '')}</Badge>
+          ) : (
+            <Badge tone="danger">not eligible</Badge>
+          )}
+        </h4>
+        <Checklist label="Email eligibility" checks={eligibility.email.checks} labels={EMAIL_LABELS} />
+      </section>
+
+      <section>
+        <h4 className="flex flex-wrap items-center gap-2 font-semibold text-plw-ink">
+          Phone (manual calls only)
+          <Badge tone={eligibility.phone.eligible ? 'success' : 'danger'}>
+            {eligibility.phone.eligible ? 'callable' : 'do not call'}
+          </Badge>
+        </h4>
+        <p className="text-xs text-neutral-500">
+          Decided separately from email: an email opt-out does not stop calls, and a do-not-call does not stop email.
+        </p>
+        <Checklist label="Phone eligibility" checks={eligibility.phone.checks} labels={PHONE_LABELS} />
+        {!detail.phone_do_not_call && eligibility.phone.checks.some((c) => c.key === 'has_valid_us_phone' && c.ok) ? (
+          <div className="mt-3 flex flex-col gap-3">
+            <TextArea
+              label="Do-not-call reason"
+              hint="Required. A do-not-call is permanent."
+              value={dncReason}
+              maxLength={1000}
+              onChange={(event) => setDncReason(event.target.value)}
+            />
+            <div>
+              <ConfirmButton
+                variant="danger"
+                label="Record do-not-call"
+                confirmLabel="Confirm: never call this number"
+                disabled={dncReason.trim().length < 3 || write.busy}
+                onConfirm={() => void write.run(() => outreachAdmin.recordDoNotCall(lead.id, dncReason))}
+              />
+            </div>
+          </div>
+        ) : null}
       </section>
 
       <section>
@@ -356,6 +459,8 @@ function LeadDetailView({ detail, onChanged }: { detail: LeadDetail; onChanged: 
                 )}
                 {contact.suppressed ? <Badge tone="danger">suppressed</Badge> : null}
                 {contact.is_internal_test ? <Badge tone="warning">test</Badge> : null}
+                {contact.email_basis ? <Badge tone="success">email: {words(contact.email_basis)}</Badge> : null}
+                <Badge>source: {words(contact.source_class)}</Badge>
               </div>
               <div className="mt-1 text-neutral-500">
                 {[
@@ -394,7 +499,7 @@ function LeadDetailView({ detail, onChanged }: { detail: LeadDetail; onChanged: 
                     className="first:-ml-3"
                     onClick={() => setRevokeFor(contact)}
                   >
-                    Revoke consent
+                    Record opt-out
                   </Button>
                 ) : null}
               </div>
@@ -404,8 +509,8 @@ function LeadDetailView({ detail, onChanged }: { detail: LeadDetail; onChanged: 
       </section>
 
       <section>
-        <h4 className="font-semibold text-plw-ink">Approval history</h4>
-        {approvals.length === 0 ? <p className="mt-1 text-neutral-500">No approvals yet.</p> : null}
+        <h4 className="font-semibold text-plw-ink">Qualification history</h4>
+        {approvals.length === 0 ? <p className="mt-1 text-neutral-500">Not qualified yet.</p> : null}
         <ul className="mt-2 flex flex-col gap-1">
           {approvals.map((approval) => (
             <li key={approval.id}>

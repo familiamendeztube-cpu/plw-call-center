@@ -57,8 +57,9 @@ export const SUPABASE_PLATFORM = `
   $$;
 `;
 
-async function applyMigration(db, file) {
-  const sql = readFileSync(new URL(file, MIGRATIONS), 'utf8');
+async function applyMigration(db, file, { stripCr = false } = {}) {
+  const raw = readFileSync(new URL(file, MIGRATIONS), 'utf8');
+  const sql = stripCr ? raw.replace(/\r/g, '') : raw;
   try {
     await db.exec(sql.replace(UNAVAILABLE_EXTENSIONS, ''));
   } catch (error) {
@@ -68,14 +69,15 @@ async function applyMigration(db, file) {
 
 /**
  * Every migration, or with `before` only those that sort before that name: a data-fixing
- * migration can then be tested on rows seeded first, with applyMigrationsFrom.
+ * migration can then be tested on rows seeded first, with applyMigrationsFrom. `stripCr` replays
+ * the files with LF line endings only (a Windows checkout has CRLF, and function bodies keep it).
  */
-export async function createTestDatabase({ before } = {}) {
+export async function createTestDatabase({ before, stripCr = false } = {}) {
   const db = new PGlite({ extensions: { pgcrypto } });
   await db.exec(SUPABASE_PLATFORM);
   for (const file of readdirSync(MIGRATIONS).sort()) {
     if (before && file >= before) break;
-    await applyMigration(db, file);
+    await applyMigration(db, file, { stripCr });
   }
   return db;
 }

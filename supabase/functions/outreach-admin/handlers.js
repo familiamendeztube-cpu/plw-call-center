@@ -12,7 +12,9 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CHANNELS = ['website_form', 'phone_call', 'email_request', 'written_agreement', 'other'];
 const CONSENT_FILTERS = ['active', 'opted_in', 'opted_out', 'unknown'];
 const REVIEW_STATUSES = ['pending_review', 'approved', 'rejected'];
-const IMPORT_VIEWS = ['awaiting', 'reserved', 'imported', 'failed', 'reconciliation'];
+const IMPORT_VIEWS = ['awaiting', 'authorized', 'reserved', 'imported', 'failed', 'reconciliation'];
+const POLICY_KEY = /^(requirement|lead_source|contact_source):[a-z0-9_]{1,40}$/;
+const POLICY_STATUSES = ['verified', 'rejected', 'unverified'];
 const AUDIT_KINDS = ['lead_approval', 'content_review', 'consent_recorded', 'consent_revoked', 'import', 'suppression', 'admin_event'];
 
 export const GENERIC_ERROR = 'Could not complete the request. Try again.';
@@ -31,7 +33,7 @@ const REJECTIONS = {
   review_not_found: [404, 'Opening not found.'],
   contact_not_found: [422, 'That contact does not exist or does not belong to this lead.'],
   lead_not_eligible: [422, 'The lead is not eligible: it must be pending review, score 60+, and not an internal test.'],
-  contact_not_eligible: [422, 'The contact is not eligible: it must be the primary, verified (RECEIVING), opted in, on the business domain.'],
+  contact_not_eligible: [422, 'The contact is not eligible: it must be the only primary, verified (RECEIVING), on the business domain, and not opted out.'],
   primary_contact_count: [422, 'The lead must have exactly one primary contact.'],
   consent_required: [422, 'Active, documented email marketing consent is required.'],
   contact_suppressed: [422, 'This address is suppressed.'],
@@ -47,6 +49,14 @@ const REJECTIONS = {
   verification_mismatch: [422, 'The Instantly lead does not match this review.'],
   invalid_decision: [400, 'Invalid request.'],
   invalid_request: [400, 'Invalid request.'],
+  evidence_required: [422, 'An evidence reference (3+ characters) is required to verify or reject a policy.'],
+  policy_key_unknown: [404, 'That requirement does not exist.'],
+  active_batch_exists: [409, 'An import batch is already active. Revoke it or wait for it to expire first.'],
+  reviews_not_authorizable: [422, 'Some openings cannot be authorized: each must be approved, not yet imported or reserved, and its contact email-eligible now.'],
+  batch_not_found: [404, 'Batch not found.'],
+  batch_already_revoked: [409, 'This batch was already revoked.'],
+  no_valid_phone: [422, 'This lead has no valid US phone number.'],
+  already_do_not_call: [409, 'This number is already on the do-not-call list.'],
   constraint: [422, 'The database refused this change.'],
 };
 
@@ -170,6 +180,40 @@ const ACTIONS = {
         }]
       : null),
   },
+  policy_checks: { fields: [], build: () => ['plw_outreach_admin_policy_checks', {}] },
+  decide_policy: {
+    fields: ['key', 'status', 'evidenceReference', 'notes'],
+    build: (b) => (typeof b.key === 'string' && POLICY_KEY.test(b.key) && POLICY_STATUSES.includes(b.status)
+      && text(b.notes, 3, 2000) && optionalText(b.evidenceReference, 500)
+      ? ['plw_outreach_admin_decide_policy', { p_key: b.key, p_status: b.status,
+          p_evidence_reference: blank(b.evidenceReference), p_notes: b.notes.trim() }]
+      : null),
+  },
+  run_qualification: { fields: [], build: () => ['plw_outreach_admin_run_qualification', {}] },
+  list_batches: {
+    fields: ['limit'],
+    build: (b) => (b.limit === undefined || intIn(b.limit, 1, 100) ? ['plw_outreach_admin_list_batches', { p_limit: b.limit ?? 20 }] : null),
+  },
+  create_batch: {
+    fields: ['reviewIds', 'expiresHours', 'notes'],
+    build: (b) => (Array.isArray(b.reviewIds) && b.reviewIds.length >= 1 && b.reviewIds.length <= 25
+      && b.reviewIds.every(isUuid) && new Set(b.reviewIds.map((id) => id.toLowerCase())).size === b.reviewIds.length
+      && intIn(b.expiresHours, 1, 24) && text(b.notes, 3, 2000)
+      ? ['plw_outreach_admin_create_import_batch', { p_review_ids: b.reviewIds, p_expires_hours: b.expiresHours, p_notes: b.notes.trim() }]
+      : null),
+  },
+  revoke_batch: {
+    fields: ['batchId', 'reason'],
+    build: (b) => (isUuid(b.batchId) && text(b.reason, 3, 1000)
+      ? ['plw_outreach_admin_revoke_import_batch', { p_batch_id: b.batchId, p_reason: b.reason.trim() }]
+      : null),
+  },
+  record_do_not_call: {
+    fields: ['leadId', 'reason'],
+    build: (b) => (isUuid(b.leadId) && text(b.reason, 3, 1000)
+      ? ['plw_outreach_admin_record_do_not_call', { p_lead_id: b.leadId, p_reason: b.reason.trim() }]
+      : null),
+  },
   reconcile_import: { fields: ['reviewId', 'instantlyLeadId'], build: (b) => (isUuid(b.reviewId) && isUuid(b.instantlyLeadId) ? ['plw_outreach_admin_get_review', { p_review_id: b.reviewId }] : null) },
 };
 
@@ -195,7 +239,9 @@ async function callDatabase(rpc, name, args, log) {
   if (error) return { answer: databaseError(error, status, log) };
   if (data && typeof data === 'object' && data.status === 'rejected') {
     const [httpStatus, message] = REJECTIONS[data.code] ?? [422, 'The request was refused.'];
-    return { answer: fail(httpStatus, message, { code: typeof data.code === 'string' ? data.code : 'rejected' }) };
+    const extra = { code: typeof data.code === 'string' ? data.code : 'rejected' };
+    if (Array.isArray(data.refused) && data.refused.every(isUuid)) extra.refused = data.refused;
+    return { answer: fail(httpStatus, message, extra) };
   }
   return { data };
 }

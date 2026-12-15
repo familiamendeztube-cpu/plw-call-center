@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/Button';
 import { Dialog } from '@/components/ui/Dialog';
 import { Panel } from '@/components/ui/Panel';
 import { TextField } from '@/components/ui/TextField';
+import { BatchesPanel, CreateBatchDialog, MAX_BATCH_ITEMS } from '@/features/outreach/components/ImportBatches';
 import { Select } from '@/features/outreach/components/LeadsTab';
 import {
   ConfirmButton,
@@ -23,6 +24,17 @@ import {
 } from '@/features/outreach/services/outreachAdminService';
 
 export const MAX_OPENING_WORDS = 25;
+// The automated content rules (email_outreach.content_rule_failures, rules v1), as the reviewer reads them.
+const RULE_LABELS: Record<string, string> = {
+  empty: 'The opening is empty',
+  too_many_words: 'Over 25 words',
+  repeated_pitch: 'Repeats the PLW pitch',
+  disallowed_content: 'Contains a link, address, markup or line break',
+  promotional_language: 'Promotional language (free, guarantee, discount, !, %, $ …)',
+  evidence_missing: 'No supporting evidence',
+  has_warnings: 'The workflow raised a warning or asked for manual review',
+  unsupported_number: 'A number that does not appear in the evidence',
+};
 // Same rule as the database: the campaign template already introduces PLW.
 const PITCH = /\bPLW\b|professional\s+latino/i;
 const asText = (item: unknown) => (typeof item === 'string' ? item : JSON.stringify(item));
@@ -75,6 +87,10 @@ export function ContentTab() {
                       {review.recounted_words} words
                     </Badge>
                     <Badge>{words(review.review_status)}</Badge>
+                    {review.auto_approved ? <Badge tone="navy">automatic</Badge> : null}
+                    {review.review_status === 'pending_review' && review.rule_failures.length ? (
+                      <Badge tone="warning">{review.rule_failures.length} flagged</Badge>
+                    ) : null}
                     <Button size="sm" variant="secondary" onClick={() => setOpen(review)}>
                       Review
                     </Button>
@@ -173,6 +189,30 @@ function ReviewPanel({
           {review.lead_score !== null ? ` · score ${review.lead_score}` : ''}
         </p>
         <SafeLink href={review.website} />
+        <p className="mt-1">
+          {review.email_eligible ? (
+            <Badge tone="success">email-eligible: {words(review.email_basis ?? '')}</Badge>
+          ) : (
+            <Badge tone="danger">contact not email-eligible now</Badge>
+          )}
+        </p>
+      </section>
+
+      <section>
+        <h4 className="font-semibold text-plw-ink">Automated validation (rules v1)</h4>
+        {review.auto_approved ? (
+          <p className="mt-1 text-neutral-600">Passed every rule and was approved automatically.</p>
+        ) : review.rule_failures.length ? (
+          <ul className="mt-1 list-disc pl-5 text-warning-700" aria-label="Why this needs a person">
+            {review.rule_failures.map((failure) => (
+              <li key={failure}>{RULE_LABELS[failure] ?? words(failure)}</li>
+            ))}
+          </ul>
+        ) : (
+          <p className="mt-1 text-neutral-600">
+            Passes the rules{review.email_eligible ? '' : ', but the contact was not email-eligible when it was checked'}.
+          </p>
+        )}
       </section>
 
       <section>
@@ -351,7 +391,8 @@ export function EmailPreview({ reviewId }: { reviewId: string }) {
 }
 
 const IMPORT_VIEWS: { value: ImportView; label: string }[] = [
-  { value: 'awaiting', label: 'Awaiting import' },
+  { value: 'awaiting', label: 'Awaiting batch' },
+  { value: 'authorized', label: 'Authorized' },
   { value: 'reserved', label: 'Reserved' },
   { value: 'imported', label: 'Imported' },
   { value: 'failed', label: 'Failed' },
@@ -363,10 +404,19 @@ export function ImportsTab() {
   const [page, setPage] = useState(1);
   const [reconcile, setReconcile] = useState<ContentReview | null>(null);
   const [recover, setRecover] = useState<ContentReview | null>(null);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [authorizing, setAuthorizing] = useState(false);
+  const [batchKey, setBatchKey] = useState(0);
   const { state, reload } = useAsync(
     () => outreachAdmin.listContent({ importView: view, page }),
-    [view, page]
+    [view, page, batchKey]
   );
+  const batchChanged = () => {
+    setSelected([]);
+    setBatchKey((key) => key + 1);
+  };
+  const toggle = (id: string) =>
+    setSelected((current) => (current.includes(id) ? current.filter((x) => x !== id) : [...current, id].slice(0, MAX_BATCH_ITEMS)));
   const counts = state.status === 'ready' ? state.data.counts : null;
 
   return (
@@ -387,6 +437,7 @@ export function ImportsTab() {
               onClick={() => {
                 setView(option.value);
                 setPage(1);
+                setSelected([]);
               }}
               className={`whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
                 view === option.value
@@ -404,10 +455,19 @@ export function ImportsTab() {
           ))}
         </div>
         <p className="mt-3 text-xs text-neutral-500">
-          Imports are done by Workflow 03 into the paused campaign. This screen never retries,
-          imports or launches anything.
+          Imports are done by Workflow 03 into the paused campaign, only for openings in an active
+          batch. This screen never retries, imports or launches anything.
         </p>
+        {view === 'awaiting' ? (
+          <div className="mt-3 flex flex-wrap items-center gap-3">
+            <Button size="sm" disabled={selected.length === 0} onClick={() => setAuthorizing(true)}>
+              Authorize batch ({selected.length}/{MAX_BATCH_ITEMS})
+            </Button>
+            <span className="text-xs text-neutral-500">Select approved openings whose contact is email-eligible.</span>
+          </div>
+        ) : null}
       </div>
+      <BatchesPanel refreshKey={batchKey} onChanged={batchChanged} />
       <Loaded state={state}>
         {(data) => (
           <>
@@ -420,6 +480,16 @@ export function ImportsTab() {
                 return (
                   <li key={review.id} className="flex flex-col gap-3 px-4 py-4 text-sm">
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                      {view === 'awaiting' ? (
+                        <input
+                          type="checkbox"
+                          className="h-4 w-4"
+                          aria-label={`Select ${review.business_name ?? review.email} for the batch`}
+                          disabled={!review.email_eligible || (!selected.includes(review.id) && selected.length >= MAX_BATCH_ITEMS)}
+                          checked={selected.includes(review.id)}
+                          onChange={() => toggle(review.id)}
+                        />
+                      ) : null}
                       <span className="font-medium text-plw-ink">
                         {review.business_name ?? '—'}
                       </span>
@@ -429,6 +499,10 @@ export function ImportsTab() {
                       <Badge tone={review.import_status === 'import_failed' ? 'danger' : 'neutral'}>
                         {words(review.import_status)}
                       </Badge>
+                      {review.batch_id ? <Badge tone="success">in active batch</Badge> : null}
+                      {review.import_status === 'not_imported' && !review.email_eligible ? (
+                        <Badge tone="danger">not email-eligible</Badge>
+                      ) : null}
                     </div>
                     <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-neutral-600">
                       <dt className="text-neutral-500">Review ID</dt>
@@ -491,6 +565,14 @@ export function ImportsTab() {
         <RecoveryDialog review={recover} onClose={() => setRecover(null)} onSettled={reload} />
       ) : null}
       <ReconcileDialog review={reconcile} onClose={() => setReconcile(null)} onSettled={reload} />
+      {authorizing ? (
+        <CreateBatchDialog
+          open
+          reviewIds={selected}
+          onClose={() => setAuthorizing(false)}
+          onSaved={batchChanged}
+        />
+      ) : null}
     </Panel>
   );
 }

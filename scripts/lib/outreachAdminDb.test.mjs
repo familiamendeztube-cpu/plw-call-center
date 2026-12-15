@@ -6,7 +6,7 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createTestDatabase } from './testDatabase.mjs';
-import { seedOutreachFixtures, GATEWAY_KEY, ADMIN, AGENT, F } from './outreachFixtures.mjs';
+import { seedOutreachFixtures, inTransaction, GATEWAY_KEY, ADMIN, AGENT, F } from './outreachFixtures.mjs';
 
 let db;
 
@@ -19,39 +19,7 @@ after(async () => {
   await db?.close();
 });
 
-// Runs `work` in a transaction that is always rolled back. `call(person, sql, params, opts)` runs one
-// statement as that person (a PostgREST-style verified JWT), with or without the gateway header.
-async function inTx(work) {
-  let result;
-  await db.transaction(async (tx) => {
-    // A savepoint per statement, so an expected error does not abort the rest of the test.
-    const guarded = async (work) => {
-      await tx.exec('RESET ROLE; SAVEPOINT step');
-      try {
-        const rows = await work();
-        await tx.exec('RESET ROLE; RELEASE SAVEPOINT step');
-        return rows;
-      } catch (error) {
-        await tx.exec('ROLLBACK TO SAVEPOINT step');
-        throw error;
-      }
-    };
-    // `headers` (optional) is the raw request.headers text, to test malformed or missing values.
-    const call = (person, sql, params = [], { gateway = GATEWAY_KEY, role, headers } = {}) =>
-      guarded(async () => {
-        const claims = person ? { sub: person.userId, session_id: person.sessionId, role: 'authenticated' } : {};
-        await tx.query(`SELECT set_config('request.jwt.claims', $1, true)`, [JSON.stringify(claims)]);
-        const raw = headers ?? JSON.stringify(gateway ? { 'x-plw-outreach-gateway': gateway } : {});
-        await tx.query(`SELECT set_config('request.headers', $1, true)`, [raw]);
-        await tx.exec(`SET LOCAL ROLE ${role ?? (person ? 'authenticated' : 'anon')}`);
-        return (await tx.query(sql, params)).rows;
-      });
-    const asPostgres = (sql, params = []) => guarded(async () => (await tx.query(sql, params)).rows);
-    result = await work({ call, asPostgres, admin: (sql, params, opts) => call(ADMIN, sql, params, opts) });
-    await tx.rollback();
-  });
-  return result;
-}
+const inTx = (work) => inTransaction(db, work);
 
 async function fails(promise, pattern) {
   await assert.rejects(promise, pattern);
@@ -115,6 +83,14 @@ const EVERY_WRAPPER = [
   reconcile(F.OTHER_UUID, F.INSTANTLY_LEAD, {
     leadId: F.INSTANTLY_LEAD, campaignId: F.CAMPAIGN, email: 'owner@fixture-roofing.test', reviewId: F.OTHER_UUID, opening: 'x',
   }),
+  ['SELECT public.plw_outreach_admin_policy_checks()', []],
+  ['SELECT public.plw_outreach_admin_decide_policy($1,$2,$3,$4)',
+    ['requirement:instantly_policy', 'verified', 'Instantly AUP read 2026-12-15', 'Cold B2B allowed with opt-out.']],
+  ['SELECT public.plw_outreach_admin_run_qualification()', []],
+  ['SELECT public.plw_outreach_admin_list_batches()', []],
+  ['SELECT public.plw_outreach_admin_create_import_batch($1,$2,$3)', [[F.OTHER_UUID], 4, 'First small batch.']],
+  ['SELECT public.plw_outreach_admin_revoke_import_batch($1,$2)', [F.OTHER_UUID, 'Paused for a check.']],
+  ['SELECT public.plw_outreach_admin_record_do_not_call($1,$2)', [F.leadReady, 'Asked not to be called.']],
 ];
 const gatewayHeader = (value) => JSON.stringify({ 'x-plw-outreach-gateway': value });
 const BAD_GATEWAY = {
@@ -141,6 +117,9 @@ const sideEffects = (asPostgres) =>
     (SELECT count(*) FROM email_outreach.lead_approvals) AS approvals,
     (SELECT count(*) FROM email_outreach.consent_evidence) AS evidence,
     (SELECT count(*) FROM email_outreach.suppressions) AS suppressions,
+    (SELECT count(*) FROM email_outreach.phone_suppressions) AS phone_suppressions,
+    (SELECT count(*) FROM email_outreach.import_batches) AS batches,
+    (SELECT string_agg(key || status, ',' ORDER BY key) FROM email_outreach.policy_checks) AS policies,
     (SELECT string_agg(id || status || approved_for_outreach, ',' ORDER BY id) FROM email_outreach.leads) AS leads,
     (SELECT string_agg(id || consent_status, ',' ORDER BY id) FROM email_outreach.contacts) AS contacts`);
 
@@ -308,8 +287,19 @@ test('approval with genuine recorded consent succeeds, records the reviewer and 
   });
 });
 
-test('approval without consent is refused and the refusal is audited', async () => {
+test('business qualification no longer needs consent, and records none', async () => {
   await inTx(async ({ admin, asPostgres }) => {
+    const [{ r }] = await admin(...approve(F.leadNoConsent, F.contactNoConsent, 'Checked website: active roofing business.'));
+    assert.equal(r.status, 'success');
+    const [contact] = await asPostgres('SELECT consent_status FROM email_outreach.contacts WHERE id = $1', [F.contactNoConsent]);
+    assert.equal(contact.consent_status, 'unknown', 'qualification never writes consent');
+    assert.deepEqual(await asPostgres('SELECT id FROM email_outreach.consent_evidence WHERE contact_id = $1', [F.contactNoConsent]), []);
+  });
+});
+
+test('an opted-out contact cannot be qualified and the refusal is audited', async () => {
+  await inTx(async ({ admin, asPostgres }) => {
+    await asPostgres(`UPDATE email_outreach.contacts SET consent_status = 'opted_out' WHERE id = $1`, [F.contactNoConsent]);
     const [{ r }] = await admin(...approve(F.leadNoConsent, F.contactNoConsent));
     assert.deepEqual([r.status, r.code], ['rejected', 'contact_not_eligible']);
     const [lead] = await asPostgres('SELECT approved_for_outreach FROM email_outreach.leads WHERE id = $1', [F.leadNoConsent]);
@@ -322,9 +312,7 @@ test('approval without consent is refused and the refusal is audited', async () 
 test('a suppressed contact cannot be approved, even with consent evidence on file', async () => {
   await inTx(async ({ admin, asPostgres }) => {
     const [{ r }] = await admin(...approve(F.leadSuppressed, F.contactSuppressed));
-    assert.equal(r.status, 'rejected');
-    // has_active_email_consent already ignores suppressed addresses, so approve_lead stops there.
-    assert.equal(r.code, 'consent_required');
+    assert.deepEqual([r.status, r.code], ['rejected', 'contact_suppressed']);
     assert.deepEqual(await asPostgres('SELECT id FROM email_outreach.lead_approvals'), []);
   });
 });
@@ -404,6 +392,7 @@ test('revocation needs a reason, opts out, suppresses and blocks a later approva
 
 test('an opening is approved only by an administrator with notes, the three checks and the exact text', async () => {
   await inTx(async ({ admin, asPostgres }) => {
+    await F.verifyPolicies(asPostgres, F.REQUIREMENTS);
     await admin(...recordConsent(F.contactReady));
     await admin(...approve(F.leadReady, F.contactReady));
     const reviewId = await F.addReview(asPostgres, F.contactReady, F.READY_OPENING);
@@ -510,15 +499,23 @@ test('list filters are validated and search cannot use LIKE wildcards', async ()
   });
 });
 
-test('lead detail shows the nine conditions the database will enforce', async () => {
-  await inTx(async ({ admin }) => {
-    const [{ r: before }] = await admin('SELECT public.plw_outreach_admin_lead_detail($1) AS r', [F.leadReady]);
-    const failing = before.eligibility.conditions.filter((c) => !c.ok).map((c) => c.key);
-    assert.deepEqual(failing, ['active_consent']);
+test('lead detail shows the nine business conditions plus separate email and phone decisions', async () => {
+  await inTx(async ({ admin, asPostgres }) => {
+    const detail = async () => (await admin('SELECT public.plw_outreach_admin_lead_detail($1) AS r', [F.leadReady]))[0].r;
+    const failing = (checks) => checks.filter((c) => !c.ok).map((c) => c.key);
+    const before = await detail();
     assert.equal(before.eligibility.conditions.length, 9);
-    await admin(...recordConsent(F.contactReady));
-    const [{ r: after }] = await admin('SELECT public.plw_outreach_admin_lead_detail($1) AS r', [F.leadReady]);
-    assert.ok(after.eligibility.conditions.every((c) => c.ok));
+    assert.deepEqual(failing(before.eligibility.conditions), []);
+    assert.equal(before.eligibility.email.eligible, false);
+    assert.deepEqual(failing(before.eligibility.email.checks),
+      ['lead_qualified', 'policy_requirements_verified', 'documented_consent', 'lead_source_permitted', 'contact_source_permitted', 'eligibility_basis']);
+    assert.equal(before.eligibility.phone.eligible, true, 'the phone decision does not wait for email rules');
+
+    await F.verifyPolicies(asPostgres);
+    await admin(...approve(F.leadReady, F.contactReady, 'Checked website: active roofing business.'));
+    const after = await detail();
+    assert.deepEqual([after.eligibility.email.eligible, after.eligibility.email.basis], [true, 'b2b_policy']);
+    assert.deepEqual(failing(after.eligibility.email.checks), ['documented_consent'], 'consent is shown, but not required');
   });
 });
 

@@ -1,6 +1,7 @@
-// The Outreach Manager rollback (scripts/sql/outreach_admin_rollback*.sql) on the real migrations:
-// it removes only what 20261214120100 added, keeps the data, and the optional second step returns
-// the outreach schema exactly to the mirrored live baseline.
+// The outreach rollbacks (scripts/sql/outreach_*_rollback*.sql) on the real migrations: each removes only
+// what its migration added, keeps the data, and the optional second steps return the outreach schema
+// exactly to the earlier state. Replayed with LF line endings (stripCr), because the rollback files are
+// LF while a Windows checkout of the n8n baseline is CRLF.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -11,17 +12,50 @@ import { diffFingerprints, fingerprintOf, localFingerprint } from '../outreach-d
 const sql = (name) => readFileSync(new URL(`../sql/${name}`, import.meta.url), 'utf8');
 const DATA = `SELECT (SELECT count(*) FROM email_outreach.suppressions) AS suppressions,
   (SELECT count(*) FROM email_outreach.leads) AS leads, (SELECT count(*) FROM email_outreach.contacts) AS contacts,
-  (SELECT count(*) FROM email_outreach.consent_evidence) AS evidence`;
+  (SELECT count(*) FROM email_outreach.consent_evidence) AS evidence,
+  (SELECT string_agg(id || status || approved_for_outreach, ',' ORDER BY id) FROM email_outreach.leads) AS lead_states`;
+const B2B_OBJECTS = /policy_checks|import_batch|phone_suppressions|append_only|import_batches_guard|admin_events_action_check/;
 
-test('the rollback removes only the Outreach Manager additions and keeps every record', async () => {
-  const baseline = await localFingerprint('baseline');
-  const db = await createTestDatabase();
+test('the B2B rollback restores the consent-only rules and keeps every record and decision', async () => {
+  const recovery = await localFingerprint('recovery', { stripCr: true });
+  const db = await createTestDatabase({ stripCr: true });
+  try {
+    await seedOutreachFixtures(db);
+    await db.query(`UPDATE email_outreach.policy_checks SET status = 'verified', decided_by = 'admin-1',
+      decided_at = now(), evidence_reference = 'Fixture review' WHERE key = 'requirement:instantly_policy'`);
+    await db.query(`INSERT INTO email_outreach.phone_suppressions (phone, reason, source) VALUES ('8135550100', 'Asked not to be called', 'fixture')`);
+    await db.query(`INSERT INTO email_outreach.admin_events (actor_id, action, outcome) VALUES ('admin-1', 'policy.decide', 'success')`);
+    const before = (await db.query(DATA)).rows[0];
+
+    await db.exec(sql('outreach_b2b_rollback.sql'));
+    const left = diffFingerprints(recovery, await fingerprintOf(db));
+    assert.ok(left.length > 0 && left.every((line) => B2B_OBJECTS.test(line)),
+      `only the kept tables and the widened audit check differ:\n${left.join('\n')}`);
+    assert.deepEqual((await db.query(DATA)).rows[0], before, 'records are untouched');
+    assert.equal((await db.query(`SELECT count(*)::int AS n FROM email_outreach.policy_checks WHERE status = 'verified'`)).rows[0].n, 1,
+      'decisions are kept');
+
+    await db.exec(sql('outreach_b2b_rollback_drop_tables.sql'));
+    const after = diffFingerprints(recovery, await fingerprintOf(db));
+    assert.ok(after.length > 0 && after.every((line) => /admin_events_action_check/.test(line)),
+      `only the widened audit check is left:\n${after.join('\n')}`);
+    assert.deepEqual((await db.query(DATA)).rows[0], before);
+  } finally {
+    await db.close();
+  }
+});
+
+test('the full rollback (B2B first, then the admin module) removes only the additions and keeps every record', async () => {
+  const baseline = await localFingerprint('baseline', { stripCr: true });
+  const db = await createTestDatabase({ stripCr: true });
   try {
     await seedOutreachFixtures(db);
     await db.query(`INSERT INTO email_outreach.admin_events (actor_id, action, target_id, outcome, detail)
                     VALUES ('admin-1', 'lead.approve', gen_random_uuid(), 'rejected', '{"code":"consent_required"}')`);
     const before = (await db.query(DATA)).rows[0];
 
+    await db.exec(sql('outreach_b2b_rollback.sql'));
+    await db.exec(sql('outreach_b2b_rollback_drop_tables.sql'));
     await db.exec(sql('outreach_admin_rollback.sql'));
     const { rows: left } = await db.query(`SELECT proname FROM pg_proc WHERE proname LIKE 'plw\\_outreach\\_admin\\_%'`);
     assert.deepEqual(left, [], 'no admin wrapper is left');
