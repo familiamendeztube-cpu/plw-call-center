@@ -28,16 +28,17 @@ review the template and the sources before the first send.
 | `outreach-admin` v4, `plw-outreach-api` v14 | live code identical to 666394d (downloaded and compared) |
 | n8n Workflows 01, 02, 03 | revised versions imported (reported; no n8n access from this repo to check) |
 | n8n Workflow 06 (reply classification) | mock testing only |
-| n8n Workflow 07 (reply opt-outs) | published 12-16 with the authenticated Instantly `reply_received` webhook, 4/4 live safety tests (reported). No reply opt-out reached the database yet (live: 0 `instantly_reply` rows). Its export is not in the repo |
+| n8n Workflow 07 (reply opt-outs) | published 12-16 with the authenticated Instantly `reply_received` webhook. Worked live 12-16: a reply to "Quick question about PLW Internal Test" became a `reply_optout` / `instantly_reply` suppression (18:47 UTC) and a later reply was stored by step 5 (19:00 UTC); the address is neither a contact nor an internal test address (owner to confirm it was a test). Its export is not in the repo |
 | n8n Workflow 08 (alerts) and *Flag Reply For Person* in 07 | **not in n8n**: `n8n/08-*.js`, `n8n/07-flag-reply-for-person.js` and the steps in OUTREACH-B2B-ELIGIBILITY.md |
-| Instantly templates (both campaigns) | updated 12-16 (reported). New branded initial + follow-up in `instantly/` (branch `feat/outreach-premium-email`), **not pasted into Instantly yet**: OUTREACH-EMAIL-TEMPLATES.md |
-| Preview of every step, HTML, desktop/mobile, campaign settings check | **`outreach-admin` v6 live 12-16** from 3488384 (downloaded code identical; only this function changed; drift `--through funnel` none before; unauthenticated probes refused; records unchanged). The published bundle (index-BGDJXXP2, already with Funnel and Compliance) reads only the unchanged `variants`, so it keeps working. **Pending**: merge to `main`, Bolt publish, signed-in smoke test (12 checks) |
-| `main` | 04bb7ec (reply opt-outs); monitoring on `feat/outreach-monitoring` |
-| Outreach Manager screen | **waiting for the Bolt publish** (the live bundle has no Compliance tab or batches yet) |
+| Instantly templates | branded initial + follow-up from `instantly/` pasted with Instantly's own unsubscribe links, and two Instantly test emails received (owner, 12-16). Live read through the signed-in preview: pending |
+| Preview of every step, HTML, desktop/mobile, campaign settings check | `outreach-admin` v6 live 12-16; on `main` (16c99a8) and published through Bolt 12-16 (live bundle index-B6QK8vnq is byte-identical to a build of 16c99a8). Signed-in smoke test 12/12 (12-16) |
+| `main` | 16c99a8 (premium email preview); opening facts on `feat/outreach-opening-facts` |
+| Outreach Manager screen | published through Bolt 12-16 (Compliance, batches, Funnel, email preview) |
 | Reply opt-outs (20261216130000 + `plw-outreach-api` v15 with `/suppressions/reply-optout`) | **live 12-16**: migration applied and recorded, `--through reply` no drift, v15 code identical to `main`, requests without the token refused (401) |
 | Email-first funnel (20261217120000 + `outreach-admin` v5 + `plw-outreach-api` v16 with `POST /replies`) | **live 12-16**: migration applied (sha256 e16c399a…) and recorded, `--through funnel` no drift (71 functions), live code identical to `main`, refusals without login or token pass (401), privileges checked, every existing record unchanged. **Pending**: Workflow 07 step 5 (n8n) and the **Funnel** tab (Bolt publish); the owner's signed-in smoke test now has 11 checks including the funnel |
+| Openings from verified facts (20261218120000) | **live 12-16** from 36c5a85: the lead list for Workflow 02 carries `facts` (rating, reviews, booking, industry, languages, hours, website title and description) and no longer Workflow 01's PLW pitch; the content check sends openings that describe PLW's services to a person. Applied (sha256 3ffef187…) and recorded, `--through facts` no drift (71 functions), every record table unchanged (15 tables, counts and hashes), lead list still callable by `service_role` only, unauthenticated requests refused. **Pending**: paste `n8n/02-opening-prompt.md` into Workflow 02 |
 
-Never `supabase db push`. Records on live are unchanged: 1 consent record, 3 suppressions, 1 imported review, 0 batches.
+Never `supabase db push`. Records on live (12-16): 1 consent record, 4 suppressions, 1 imported review, 1 stored reply, 0 batches.
 
 ## 3. Required policy checks (Compliance tab)
 
