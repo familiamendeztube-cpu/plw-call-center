@@ -535,7 +535,9 @@ function fakeSupabase({ forwardsGateway = true } = {}) {
             rpc: async (name) => {
               const r = overview(jwt, forwardsGateway ? DEPLOYED_GATEWAY : undefined);
               const funnel = { total: 0, counts: {}, rows: [], unmatched: [], sending_enabled: false };
-              return r.status === 200 ? { data: name === 'plw_outreach_admin_list_funnel' ? funnel : r.body } : { error: r.body, status: r.status };
+              const content = { total: 1, counts: {}, rows: [{ id: REVIEW_ID }] };
+              const data = { plw_outreach_admin_list_funnel: funnel, plw_outreach_admin_list_content: content, plw_outreach_admin_get_review: failedReview }[name];
+              return r.status === 200 ? { data: data ?? r.body } : { error: r.body, status: r.status };
             },
           })
         : { status: 401, body: { error: 'Session expired. Sign in again.' } };
@@ -552,7 +554,27 @@ test('the live smoke test passes on a correct deployment and catches a gateway h
   assert.deepEqual((await smoke(fakeSupabase())).filter((c) => !c.pass), []);
   const broken = await smoke(fakeSupabase({ forwardsGateway: false }));
   assert.deepEqual(broken.filter((c) => !c.pass).map((c) => c.name),
-    ['admin through outreach-admin sees the overview', 'admin through outreach-admin lists the funnel']);
+    ['admin through outreach-admin sees the overview', 'admin through outreach-admin lists the funnel', 'admin previews the campaign email']);
+});
+
+test('the smoke test tells the new email preview from an old deployment and summarises the campaign checks', async () => {
+  const answering = (template) => async (url, init) => {
+    const body = JSON.parse(init.body);
+    if (new URL(url).pathname === '/functions/v1/outreach-admin' && body.action === 'content_preview') {
+      return { status: 200, json: async () => ({ previewOnly: true, template }) };
+    }
+    return fakeSupabase()(url, init);
+  };
+  const smoke = (fetchImpl) =>
+    runSmoke({ url: 'https://fixture.supabase.test', anonKey: 'anon', adminJwt: 'admin', agentJwt: 'agent', fetchImpl });
+  const old = await smoke(answering({ status: 'available', campaignStatus: 'paused', variants: [] }));
+  assert.deepEqual(old.filter((c) => !c.pass).map((c) => c.name), ['admin previews the campaign email']);
+  const current = await smoke(answering({ status: 'available', campaignStatus: 'paused', variants: [], valuesFrom: 'instantly_lead',
+    steps: [{}, {}], checks: [{ key: 'sending_accounts', value: 'none', state: 'attention' }, { key: 'stop_on_reply', value: 'on', state: 'ok' },
+      { key: 'open_tracking', value: 'on', state: 'advice' }] }));
+  const preview = current.find((c) => c.name === 'admin previews the campaign email');
+  assert.equal(preview.pass, true);
+  assert.equal(preview.detail, 'Instantly: campaign paused, 2 step(s), values from instantly_lead; FIX sending_accounts=none; advice open_tracking=on');
 });
 
 test('the smoke-test sign-in accepts only a token for the requested staff member and role', async () => {

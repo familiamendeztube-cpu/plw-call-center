@@ -83,7 +83,7 @@ Never `supabase db push`. Records on live are unchanged: 1 consent record, 3 sup
 | 7 | Fresh leads: no lead in the database qualifies; one Workflow 01 run (one trade, one city) | owner | yes (Outscraper and Anthropic spend) |
 | 8 | Compliance decisions with evidence, one per requirement and source | owner | yes |
 | 9 | First five-lead pilot (section 7), and later resuming the campaign | owner | **yes, each step** |
-| 10 | Email funnel: add Workflow 07 step 5 in n8n, Bolt publish, then the signed-in smoke test (11 checks). Backend done 12-16 | owner / ChatGPT | yes (n8n change) |
+| 10 | Email funnel: add Workflow 07 step 5 in n8n, Bolt publish, then the signed-in smoke test (12 checks). Backend done 12-16 | owner / ChatGPT | yes (n8n change) |
 | 11 | Branded templates: deploy `outreach-admin` from `feat/outreach-premium-email`, merge, Bolt publish; paste both templates and set the campaign options (OUTREACH-EMAIL-TEMPLATES.md); every *Fix before sending* in the preview cleared except the sending account | owner | yes (deploy) |
 
 ## 7. Controlled end-to-end test and first five-lead pilot (nothing here has been started)

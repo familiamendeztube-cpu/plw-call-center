@@ -24,8 +24,8 @@ the templates, the preview shows what Instantly will send, not this file.
   and lands in the Funnel tab for Alejandro's callback. A link or a mail-to button would start a new email that Instantly
   may not link to the lead, so the follow-up could still go out.
 - **Email-safe HTML**: tables and inline styles only, 600px wide, Arial, one image, about 6 KB each. Gmail clips messages
-  over about 102 KB and hides the rest, footer and unsubscribe link included. Never paste
-  `PLW_Olivia_Garcia_English_Signature.html`: it embeds the logo as an 83 KB `data:` image, which Gmail also blocks.
+  over about 102 KB and hides the rest, footer and unsubscribe link included. Never paste the
+  standalone sender-signature HTML file: it embeds the logo as an 83 KB `data:` image, which Gmail also blocks.
 - **Plain text**: Instantly does not say whether it adds a plain-text part to HTML emails. If *text-only* is turned on, Instantly
   removes the HTML (no logo or layout; links show as addresses). The preview's **Plain text** tab shows about that.
 - **Claims**: only the services PLW confirmed (24/7 bilingual AI receptionist in English and Spanish, call answering,

@@ -191,7 +191,8 @@ Nothing here launches or resumes the campaign, sends email, touches n8n or chang
 
 ### Live smoke test
 
-The script makes eleven calls and reads only the overview and one row of the funnel, apart from two direct write calls made
+The script makes thirteen calls (twelve checks) and reads only the overview, one row of the funnel, and one review with its
+email preview (two read-only Instantly requests), apart from two direct write calls made
 without the gateway key on IDs that don't exist; the database must refuse them before reading anything. No token ever appears on screen, in chat, in a log
 or on a command line.
 

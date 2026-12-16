@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Live smoke test of the Outreach Manager gateway, after deploy. READ-ONLY: it reads only the
-// overview and one row of the funnel, plus two write functions called directly WITHOUT the gateway key
+// overview, one row of the funnel, one review and its email preview (Instantly is only read), plus two write functions called directly WITHOUT the gateway key
 // (which the database must refuse before reading anything) on IDs that do not exist. Nothing is sent,
 // imported or changed.
 //
@@ -8,7 +8,7 @@
 //      node --env-file=.env scripts/outreach-smoke-test.mjs --login
 //    This signs in through staff-auth, exactly as the app does, WITHOUT opening the agent screen (no
 //    presence, no softphone), and saves two fresh access tokens to TOKEN_FILE in your temp folder.
-// 2. node --env-file=<TOKEN_FILE> scripts/outreach-smoke-test.mjs           (the eleven checks)
+// 2. node --env-file=<TOKEN_FILE> scripts/outreach-smoke-test.mjs           (the twelve checks)
 // 3. node --env-file=<TOKEN_FILE> scripts/outreach-smoke-test.mjs --logout  (ends both sessions, deletes the file)
 // Tokens never appear on screen, in chat or on a command line, and last about an hour.
 
@@ -99,6 +99,22 @@ export async function runSmoke({ url, anonKey, adminJwt, agentJwt, fetchImpl = g
   check('admin through outreach-admin lists the funnel', '200, sending disabled',
     await post('/functions/v1/outreach-admin', { jwt: adminJwt, body: { action: 'list_funnel', pageSize: 1 } }),
     (r) => r.status === 200 && typeof r.payload?.counts === 'object' && Array.isArray(r.payload?.rows) && r.payload?.sending_enabled === false);
+  // Read-only: lists one review, then previews it (Instantly is only read). With the Instantly key set, the
+  // deployed function must answer with every step and the campaign settings (12-16 premium-email deploy).
+  const listed = await post('/functions/v1/outreach-admin', { jwt: adminJwt, body: { action: 'list_content', pageSize: 1 } });
+  const reviewId = listed.payload?.rows?.[0]?.id;
+  const preview = listed.status !== 200 || !reviewId ? { ...listed, status: listed.status === 200 ? 'no review to preview' : listed.status }
+    : await post('/functions/v1/outreach-admin', { jwt: adminJwt, body: { action: 'content_preview', reviewId } });
+  const template = preview.payload?.template;
+  check('admin previews the campaign email', '200; with Instantly: every step + settings',
+    { ...preview, payload: { code: template?.status } },
+    (r) => r.status === 'no review to preview' || (r.status === 200 && preview.payload?.previewOnly === true
+      && (template?.status !== 'available' || (Array.isArray(template.steps) && Array.isArray(template.checks)))));
+  if (template?.status === 'available' && Array.isArray(template.checks)) {
+    const open = template.checks.filter((c) => c.state !== 'ok').map((c) => `${c.state === 'attention' ? 'FIX' : 'advice'} ${c.key}=${c.value}`);
+    checks.at(-1).detail = `Instantly: campaign ${template.campaignStatus}, ${template.steps.length} step(s), values from ${template.valuesFrom}; `
+      + (open.length ? open.join('; ') : 'every campaign check OK');
+  }
   check('agent through outreach-admin is refused', '403', await fn(agentJwt), (r) => r.status === 403);
   check('no login through outreach-admin is refused', '401', await fn(null), (r) => r.status === 401);
   check('a forged token through outreach-admin is refused', '401', await fn('not-a-real-token'), (r) => r.status === 401);
@@ -165,7 +181,10 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1] && ['-
     process.exit(1);
   }
   const checks = await runSmoke({ ...env, url: env.url.replace(/\/+$/, '') });
-  for (const c of checks) console.log(`${c.pass ? '✔' : '✖'} ${c.name}: expected ${c.expected}, got ${c.got}`);
+  for (const c of checks) {
+    console.log(`${c.pass ? '✔' : '✖'} ${c.name}: expected ${c.expected}, got ${c.got}`);
+    if (c.detail) console.log(`    ${c.detail}`);
+  }
   const failed = checks.filter((c) => !c.pass).length;
   if (checks[0].got.startsWith('503')) console.log('\noutreach-admin answers 503: the gateway key or its Vault hash is not configured yet.');
   console.log(failed ? `\n${failed} check(s) failed.` : '\nAll gateway checks passed.');
