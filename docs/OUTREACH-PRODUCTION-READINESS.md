@@ -25,9 +25,9 @@ review the template and the sources before the first send.
 | Migration 20261216120000 | applied and recorded; `outreach-drift-check --through b2b`: no drift |
 | `outreach-admin` v4, `plw-outreach-api` v14 | live code identical to 666394d (downloaded and compared) |
 | n8n Workflows 01, 02, 03, 06 | revised versions imported (reported; no n8n access from this repo to check) |
-| `main` | fast-forwarded to 666394d |
+| `main` | fast-forwarded to 666394d, then 8a04675 (reply opt-outs) |
 | Outreach Manager screen | **waiting for the Bolt publish** (the live bundle has no Compliance tab or batches yet) |
-| Reply opt-outs (20261216130000 + `plw-outreach-api` with `/suppressions/reply-optout`) | **not deployed**: step 10 in [OUTREACH-B2B-ELIGIBILITY.md](OUTREACH-B2B-ELIGIBILITY.md#deploy-proposed-each-step-needs-the-owners-approval) needs the owner's approval; then the Workflow 06 node |
+| Reply opt-outs (20261216130000 + `plw-outreach-api` v15 with `/suppressions/reply-optout`) | **live 12-16**: migration applied and recorded, `--through reply` no drift, v15 code identical to `main`, requests without the token refused (401). Next: the Workflow 06 node |
 
 Never `supabase db push`. Records on live are unchanged: 1 consent record, 3 suppressions, 1 imported review, 0 batches.
 
@@ -40,7 +40,7 @@ Never `supabase db push`. Records on live are unchanged: 1 consent record, 3 sup
 | `requirement:anthropic_policy` | **Ready to decide** | Anthropic's usage policy (effective Dec 8, 2026) forbids spam, impersonating real people, "fake personas", bots "that claim to be human" and collecting "non-public contact details". Sales outreach is not one of its high-risk uses. Its AI-disclosure rule covers chatbots that talk to users, not one-way emails. Source: anthropic.com/legal/aup | Confirm the From name is a real person at PLW, or PLW itself, and that openings state only facts from the business's own listing. Content rules v1 require cited evidence and reject numbers not found in it, promotional words and links; any warning sends the opening to a person. They cannot catch every invented fact, so spot-check the first batch. |
 | `requirement:can_spam_template` | **Not done** | The FTC guide (Aug 2023, penalties to Jan 2024) says there is "no exception for business-to-business email". It requires an accurate header naming the sender, an honest subject, a clear statement that the message is an advertisement, a "valid physical postal address", and a free opt-out honoured within 10 business days and working for 30 days. Penalty: up to $53,088 per email (16 CFR 1.98). Instantly does **not** add the unsubscribe link for you: insert both the link and the unsubscribe header in the campaign. Source: ftc.gov CAN-SPAM compliance guide | Edit the paused campaign's template, then check it in Outreach Manager's preview. The sender signature on file uses a mailbox on a third-party domain: confirm PLW controls that domain and that the postal address receives PLW's mail. |
 | `requirement:unsubscribe_tested` | **Not done** (needs a mailbox, and one test send approved by the owner) | Instantly marks a lead "Unsubscribed" only through the unsubscribe link or header; that fires `lead_unsubscribed`, which Workflow 04 posts to `/suppressions/unsubscribe`. | In a separate test campaign, send one email to an address the owner controls, click unsubscribe, then check: Workflow 04 run, the row in **Suppressions**, the address on the Instantly blocklist within 15 minutes. Also check the one-click header in Gmail. |
-| `requirement:reply_optout_tested` | **Built, not tested** (12-16: `POST /suppressions/reply-optout` + `n8n/06-detect-reply-optout.js`; needs the node in Workflow 06 and one test reply) | Instantly says reply opt-outs are **not** counted as Unsubscribed. Its "AI Blocklist Triggers" (Hyper Growth plan and up) blocklist replies containing phrases such as "unsubscribe; remove; stop". Whether that fires `lead_unsubscribed` is not documented. The database learns of a reply opt-out today only when someone uses **Record opt-out** (audited). | Turn on AI Blocklist Triggers. Test a "please stop" reply: if `lead_unsubscribed` fires, Workflow 04 already covers it. If not, the owner records every reply opt-out daily with **Record opt-out** (the legal limit is 10 business days). Or a reply workflow posts to a new API route (needs Workflow 06's export). |
+| `requirement:reply_optout_tested` | **Live, not tested** (12-16: `POST /suppressions/reply-optout` deployed; needs `n8n/06-detect-reply-optout.js` in Workflow 06 and one test reply) | Instantly says reply opt-outs are **not** counted as Unsubscribed. Its "AI Blocklist Triggers" (Hyper Growth plan and up) blocklist replies containing phrases such as "unsubscribe; remove; stop". Whether that fires `lead_unsubscribed` is not documented. The database learns of a reply opt-out today only when someone uses **Record opt-out** (audited). | Turn on AI Blocklist Triggers. Test a "please stop" reply: if `lead_unsubscribed` fires, Workflow 04 already covers it. If not, the owner records every reply opt-out daily with **Record opt-out** (the legal limit is 10 business days). Or a reply workflow posts to a new API route (needs Workflow 06's export). |
 
 ## 4. Sources
 
@@ -64,7 +64,7 @@ Never `supabase db push`. Records on live are unchanged: 1 consent record, 3 sup
 
 ## 6. Open items that need the owner
 
-1. ~~Approve the deploy steps~~ done 12-16 (steps 1–8). Left: publish through Bolt (step 9); approve step 10 (reply opt-outs).
+1. ~~Approve the deploy steps~~ done 12-16 (steps 1–8). Step 10 (reply opt-outs) done 12-16. Left: publish through Bolt (step 9).
 2. Connect the sending mailboxes and decide on the mailbox-policy risk.
 3. Fix the campaign template (advertisement statement, postal address, unsubscribe link and header).
 4. Approve one test send for the unsubscribe and reply tests.
@@ -89,7 +89,7 @@ Facebook, which stays unverified.
 3. Anthropic: confirm the API key Workflows 01/02 use is valid and funded (console.anthropic.com → Billing), and that a
    Workflow 02 run produces an opening.
 4. Outscraper: get the Global Services Agreement (legal@outscraper.com) before verifying `lead_source:outscraper`.
-5. Deploy reply opt-outs (step 10) and add the Workflow 06 node.
+5. Add the Workflow 06 *Detect Reply Opt-out* node (the backend for it is live since 12-16).
 6. One test campaign to an address the owner controls: click unsubscribe (Workflow 04 → **Suppressions** → Instantly
    blocklist within 15 minutes), and reply "please stop" (→ **Suppressions** with source `instantly_reply`). Then verify
    `unsubscribe_tested` and `reply_optout_tested`.
