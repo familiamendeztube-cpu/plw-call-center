@@ -1,27 +1,35 @@
 # Outreach: production readiness
 
-**Verdict (2026-12-15): not ready.** Nothing from `feat/outreach-b2b-eligibility` is deployed. The Instantly campaign is
-paused and must stay paused. No sending mailbox is connected. Five of the six required policy checks cannot be decided yet,
-and none may be marked verified without the evidence below.
+**Verdict (2026-12-16): not ready.** The B2B backend is live and matches `main` (666394d); the dashboard waits for a Bolt
+publish. All nine policy checks are `unverified`, so no contact is email-eligible (checked on live: 0). The Instantly
+campaign is paused and must stay paused. No sending mailbox is connected, and no lead in the database would qualify even
+after every policy is verified (see 7). None may be marked verified without the evidence below.
 
 Policy facts were read from the providers' public pages on 2026-12-15. This is a checklist, not legal advice; have a lawyer
 review the template and the sources before the first send.
 
-## 1. Code and tests: done (local branch, not pushed)
+## 1. Code and tests: done (`main` 666394d; reply opt-outs on `feat/outreach-reply-optout`)
 
 | Check | Result |
 |---|---|
-| `node --test "scripts/**/*.test.mjs"` (PGlite, every migration replayed) | 623/623 |
+| `node --test "scripts/**/*.test.mjs"` (PGlite, every migration replayed) | 623/623 on 666394d; 626/626 with reply opt-outs (463c96a) |
 | `npx vitest run` | 168/168 (28 files) |
 | `npm run test:concurrency` (Docker, Postgres 17) | 10/10, including 6 simultaneous batch creations, 6 simultaneous reservations, revocation during a reservation |
 | `scripts/lib/outreachWorkflows.test.mjs`: the `n8n/` node code run against the real API handlers and database | 01 → 02 → 03 end to end; revoked batch records `import_failed`; the v13 API imports nothing |
 | `npm run typecheck`, `npm run build`, ESLint | clean |
 
-## 2. Deploy: not started
+## 2. Deploy
 
-The steps are in [OUTREACH-B2B-ELIGIBILITY.md](OUTREACH-B2B-ELIGIBILITY.md#deploy-proposed-each-step-needs-the-owners-approval).
-Each needs the owner's approval. Never `supabase db push`. Right after the migration every requirement is unverified, so
-nothing is eligible until the checks below are decided in **Compliance**.
+| Piece | State (checked 2026-12-16) |
+|---|---|
+| Migration 20261216120000 | applied and recorded; `outreach-drift-check --through b2b`: no drift |
+| `outreach-admin` v4, `plw-outreach-api` v14 | live code identical to 666394d (downloaded and compared) |
+| n8n Workflows 01, 02, 03, 06 | revised versions imported (reported; no n8n access from this repo to check) |
+| `main` | fast-forwarded to 666394d |
+| Outreach Manager screen | **waiting for the Bolt publish** (the live bundle has no Compliance tab or batches yet) |
+| Reply opt-outs (20261216130000 + `plw-outreach-api` with `/suppressions/reply-optout`) | **not deployed**: step 10 in [OUTREACH-B2B-ELIGIBILITY.md](OUTREACH-B2B-ELIGIBILITY.md#deploy-proposed-each-step-needs-the-owners-approval) needs the owner's approval; then the Workflow 06 node |
+
+Never `supabase db push`. Records on live are unchanged: 1 consent record, 3 suppressions, 1 imported review, 0 batches.
 
 ## 3. Required policy checks (Compliance tab)
 
@@ -56,12 +64,47 @@ nothing is eligible until the checks below are decided in **Compliance**.
 
 ## 6. Open items that need the owner
 
-1. Approve the deploy steps (database, then the two functions), then the n8n edits with Workflow 03 deactivated.
+1. ~~Approve the deploy steps~~ done 12-16 (steps 1–8). Left: publish through Bolt (step 9); approve step 10 (reply opt-outs).
 2. Connect the sending mailboxes and decide on the mailbox-policy risk.
 3. Fix the campaign template (advertisement statement, postal address, unsubscribe link and header).
 4. Approve one test send for the unsubscribe and reply tests.
 5. Request Outscraper's Global Services Agreement.
-6. Send the n8n exports of Workflows 02, 03 and 06 (02/03 to make importable files; 06 to see whether it handles replies).
+6. Add the *Detect Reply Opt-out* node to Workflow 06 (see OUTREACH-B2B-ELIGIBILITY.md), or send its export so it can be checked.
 
 Only after every requirement is verified: create a first batch of a few openings, run Workflow 03 once by hand, check the
 leads in the **paused** campaign, and ask the owner before resuming anything.
+
+## 7. Pilot proposal (needs the owner's explicit approval; nothing here has been started)
+
+**Today no pilot is possible.** On live, 17 leads and 116 contacts; 8 primary contacts. Even with every policy verified,
+none would be eligible: the 7 real leads all fail business qualification (6 `low_priority`, 1 `pending_review`, scores
+under 60), and the 8th is the internal test lead. Only 13 contacts came from the business's own website; 71 came from
+Facebook, which stays unverified.
+
+**Before the pilot** (each item closes one check in section 3 or 4):
+1. Mailboxes: one Instantly-connected mailbox on a sending domain at least one month old, warm-up done (2 to 3 weeks),
+   SPF, DKIM, DMARC passing. Decide the mailbox-policy risk in writing.
+2. Template on the paused campaign: real sender name, honest subject, "This is an advertisement", PLW's postal address,
+   unsubscribe link **and** header. Open and link tracking off (no tracked links in a first touch).
+3. Anthropic: confirm the API key Workflows 01/02 use is valid and funded (console.anthropic.com → Billing), and that a
+   Workflow 02 run produces an opening.
+4. Outscraper: get the Global Services Agreement (legal@outscraper.com) before verifying `lead_source:outscraper`.
+5. Deploy reply opt-outs (step 10) and add the Workflow 06 node.
+6. One test campaign to an address the owner controls: click unsubscribe (Workflow 04 → **Suppressions** → Instantly
+   blocklist within 15 minutes), and reply "please stop" (→ **Suppressions** with source `instantly_reply`). Then verify
+   `unsubscribe_tested` and `reply_optout_tested`.
+
+**The pilot**
+| Item | Value |
+|---|---|
+| Leads | one fresh Workflow 01 run: one trade, one US city (owner picks), about 25 businesses |
+| Who can be emailed | US businesses, score 60+, one verified address on the business's own domain, found on its own website (`contact_source:business_website`); everything else stays ineligible |
+| Openings | Workflow 02; every flagged opening reviewed by a person; owner spot-checks every opening in the batch |
+| Batch | **one batch of at most 5 openings**, 24-hour expiry, notes naming the owner's approval |
+| Import | Workflow 03 run **once, by hand** (5 per run); leads checked in the **paused** campaign |
+| Sending | only after the owner resumes the campaign by hand; one mailbox; at most 5 new emails a day; first step only (no follow-ups) for the first week |
+| Watch daily | replies (any "stop" → suppression the same day), bounces, spam complaints, Suppressions vs Instantly blocklist |
+| Stop at once if | any spam complaint, bounce rate over 3%, an opt-out missing from Suppressions or the blocklist, or an opening with a wrong fact. Stop = set any requirement to *unverified* in **Compliance** (blocks every listing, reservation and final check) and pause the campaign |
+| Pass | 0 complaints, bounces under 2%, every opt-out synced within 15 minutes, every opening factually correct |
+
+Only after a passing pilot, and again with the owner's approval: a second batch, still at most 25.
