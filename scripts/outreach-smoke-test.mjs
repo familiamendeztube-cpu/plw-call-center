@@ -1,13 +1,14 @@
 #!/usr/bin/env node
-// Live smoke test of the Outreach Manager gateway, after deploy. READ-ONLY: it calls only the
-// overview, plus one write function directly WITHOUT the gateway key (which the database must refuse
-// before reading anything) on IDs that do not exist. Nothing is sent, imported or changed.
+// Live smoke test of the Outreach Manager gateway, after deploy. READ-ONLY: it reads only the
+// overview and one row of the funnel, plus two write functions called directly WITHOUT the gateway key
+// (which the database must refuse before reading anything) on IDs that do not exist. Nothing is sent,
+// imported or changed.
 //
 // 1. In your own terminal (it asks for the admin passcode and an agent PIN without echoing them):
 //      node --env-file=.env scripts/outreach-smoke-test.mjs --login
 //    This signs in through staff-auth, exactly as the app does, WITHOUT opening the agent screen (no
 //    presence, no softphone), and saves two fresh access tokens to TOKEN_FILE in your temp folder.
-// 2. node --env-file=<TOKEN_FILE> scripts/outreach-smoke-test.mjs           (the nine checks)
+// 2. node --env-file=<TOKEN_FILE> scripts/outreach-smoke-test.mjs           (the eleven checks)
 // 3. node --env-file=<TOKEN_FILE> scripts/outreach-smoke-test.mjs --logout  (ends both sessions, deletes the file)
 // Tokens never appear on screen, in chat or on a command line, and last about an hour.
 
@@ -95,6 +96,9 @@ export async function runSmoke({ url, anonKey, adminJwt, agentJwt, fetchImpl = g
 
   check('admin through outreach-admin sees the overview', '200 with metrics', await fn(adminJwt),
     (r) => r.status === 200 && typeof r.payload?.businesses === 'number' && typeof r.payload?.generated_at === 'string');
+  check('admin through outreach-admin lists the funnel', '200, sending disabled',
+    await post('/functions/v1/outreach-admin', { jwt: adminJwt, body: { action: 'list_funnel', pageSize: 1 } }),
+    (r) => r.status === 200 && typeof r.payload?.counts === 'object' && Array.isArray(r.payload?.rows) && r.payload?.sending_enabled === false);
   check('agent through outreach-admin is refused', '403', await fn(agentJwt), (r) => r.status === 403);
   check('no login through outreach-admin is refused', '401', await fn(null), (r) => r.status === 401);
   check('a forged token through outreach-admin is refused', '401', await fn('not-a-real-token'), (r) => r.status === 401);
@@ -105,6 +109,9 @@ export async function runSmoke({ url, anonKey, adminJwt, agentJwt, fetchImpl = g
     (r) => r.status === 403 && r.payload?.code === '42501');
   check('admin calling a write function directly is refused', '403 42501',
     await rpc('plw_outreach_admin_approve_lead', adminJwt, { p_lead_id: NO_SUCH_ID, p_contact_id: NO_SUCH_ID, p_notes: 'smoke test' }),
+    (r) => r.status === 403 && r.payload?.code === '42501');
+  check('admin creating a callback directly is refused', '403 42501',
+    await rpc('plw_outreach_admin_create_callback', adminJwt, { p_contact_id: NO_SUCH_ID, p_due_at: new Date().toISOString(), p_phone: null, p_notes: 'smoke test' }),
     (r) => r.status === 403 && r.payload?.code === '42501');
   check('agent calling the database directly is refused', '403 42501',
     await rpc('plw_outreach_admin_overview', agentJwt), (r) => r.status === 403 && r.payload?.code === '42501');

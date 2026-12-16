@@ -469,9 +469,10 @@ function fakeSupabase({ forwardsGateway = true } = {}) {
         ? await handleOutreachRequest({
             body: JSON.parse(init.body),
             instantly: null,
-            rpc: async () => {
+            rpc: async (name) => {
               const r = overview(jwt, forwardsGateway ? DEPLOYED_GATEWAY : undefined);
-              return r.status === 200 ? { data: r.body } : { error: r.body, status: r.status };
+              const funnel = { total: 0, counts: {}, rows: [], unmatched: [], sending_enabled: false };
+              return r.status === 200 ? { data: name === 'plw_outreach_admin_list_funnel' ? funnel : r.body } : { error: r.body, status: r.status };
             },
           })
         : { status: 401, body: { error: 'Session expired. Sign in again.' } };
@@ -487,7 +488,8 @@ test('the live smoke test passes on a correct deployment and catches a gateway h
     runSmoke({ url: 'https://fixture.supabase.test', anonKey: 'anon', adminJwt: 'admin', agentJwt: 'agent', fetchImpl });
   assert.deepEqual((await smoke(fakeSupabase())).filter((c) => !c.pass), []);
   const broken = await smoke(fakeSupabase({ forwardsGateway: false }));
-  assert.deepEqual(broken.filter((c) => !c.pass).map((c) => c.name), ['admin through outreach-admin sees the overview']);
+  assert.deepEqual(broken.filter((c) => !c.pass).map((c) => c.name),
+    ['admin through outreach-admin sees the overview', 'admin through outreach-admin lists the funnel']);
 });
 
 test('the smoke-test sign-in accepts only a token for the requested staff member and role', async () => {

@@ -2,8 +2,8 @@
 
 **Verdict (2026-12-16, late): not ready.** Backend live and matching `main` (B2B rules, reply opt-outs). Workflow 07
 (reply opt-outs) is published; Workflow 06 is mock-only; monitoring (Workflow 08) is written but not in n8n. The dashboard
-still waits for a Bolt publish. The email-first funnel (Funnel tab, callbacks for Alejandro) is built and tested on
-`feat/outreach-email-funnel`, not deployed. All nine policy checks are `unverified`, so no contact is email-eligible (live: 0). The
+still waits for a Bolt publish. The email-first funnel backend is live (2026-12-16); Workflow 07 step 5 and the Bolt publish
+of the Funnel tab are pending. All nine policy checks are `unverified`, so no contact is email-eligible (live: 0). The
 Instantly campaign is paused and must stay paused. No lead in the database would qualify even after every policy is
 verified (see 7). None may be marked verified without the evidence below.
 
@@ -34,7 +34,7 @@ review the template and the sources before the first send.
 | `main` | 04bb7ec (reply opt-outs); monitoring on `feat/outreach-monitoring` |
 | Outreach Manager screen | **waiting for the Bolt publish** (the live bundle has no Compliance tab or batches yet) |
 | Reply opt-outs (20261216130000 + `plw-outreach-api` v15 with `/suppressions/reply-optout`) | **live 12-16**: migration applied and recorded, `--through reply` no drift, v15 code identical to `main`, requests without the token refused (401) |
-| Email-first funnel (20261217120000, `outreach-admin` funnel actions, `plw-outreach-api` `POST /replies`, Workflow 07 step 5, **Funnel** tab) | **not deployed**: branch `feat/outreach-email-funnel`; steps in OUTREACH-B2B-ELIGIBILITY.md (Deploy, step 11) |
+| Email-first funnel (20261217120000 + `outreach-admin` v5 + `plw-outreach-api` v16 with `POST /replies`) | **live 12-16**: migration applied (sha256 e16c399a…) and recorded, `--through funnel` no drift (71 functions), live code identical to `main`, refusals without login or token pass (401), privileges checked, every existing record unchanged. **Pending**: Workflow 07 step 5 (n8n) and the **Funnel** tab (Bolt publish); the owner's signed-in smoke test now has 11 checks including the funnel |
 
 Never `supabase db push`. Records on live are unchanged: 1 consent record, 3 suppressions, 1 imported review, 0 batches.
 
@@ -82,7 +82,7 @@ Never `supabase db push`. Records on live are unchanged: 1 consent record, 3 sup
 | 7 | Fresh leads: no lead in the database qualifies; one Workflow 01 run (one trade, one city) | owner | yes (Outscraper and Anthropic spend) |
 | 8 | Compliance decisions with evidence, one per requirement and source | owner | yes |
 | 9 | First five-lead pilot (section 7), and later resuming the campaign | owner | **yes, each step** |
-| 10 | Email funnel: apply migration 20261217120000, deploy `outreach-admin` and `plw-outreach-api`, add Workflow 07 step 5, Bolt publish | Claude (database, functions) / owner (n8n, Bolt) | **yes** |
+| 10 | Email funnel: add Workflow 07 step 5 in n8n, Bolt publish, then the signed-in smoke test (11 checks). Backend done 12-16 | owner / ChatGPT | yes (n8n change) |
 
 ## 7. Controlled end-to-end test and first five-lead pilot (nothing here has been started)
 

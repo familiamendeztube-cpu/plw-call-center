@@ -191,8 +191,8 @@ Nothing here launches or resumes the campaign, sends email, touches n8n or chang
 
 ### Live smoke test
 
-The script makes nine calls and uses only the overview, apart from one direct write call made without the gateway key on IDs
-that don't exist; the database must refuse it before reading anything. No token ever appears on screen, in chat, in a log
+The script makes eleven calls and reads only the overview and one row of the funnel, apart from two direct write calls made
+without the gateway key on IDs that don't exist; the database must refuse them before reading anything. No token ever appears on screen, in chat, in a log
 or on a command line.
 
 1. **In your own terminal**, run `node --env-file=.env scripts/outreach-smoke-test.mjs --login`.
