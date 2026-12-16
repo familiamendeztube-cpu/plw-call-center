@@ -1,10 +1,10 @@
-// n8n Code node "Detect Reply Opt-out" (Workflow 06, mode: Run Once for All Items), right after the Instantly
+// n8n Code node "Detect Reply Opt-out" (Workflow 07, mode: Run Once for All Items), right after the Instantly
 // reply_received webhook and BEFORE any AI step, so an opt-out never depends on Claude being available.
 // Follow it with an IF node on {{ $json.optout }}:
 //   true  → POST {{ $json.request }} to plw-outreach-api /suppressions/reply-optout (suppress, opt out, revoke
 //           consent; Workflow 04 adds the address to Instantly's blocklist on its schedule). If request is null
 //           (no usable lead email or time), needs_person is true: use Record opt-out in Outreach Manager.
-//   false → the existing reply handling, unchanged.
+//   false → n8n/07-flag-reply-for-person.js (a person reads every other reply), then the existing reply handling.
 // Errs toward opting out: a suppression costs one lead, a missed opt-out breaks the law (CAN-SPAM, 10 business days).
 const CAMPAIGN_ID = '3ca4788a-d636-477d-af93-c67ae4425700';
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;

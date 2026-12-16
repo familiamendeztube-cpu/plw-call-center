@@ -1,4 +1,4 @@
-// The n8n Code nodes in n8n/ (what is pasted into Workflows 01, 02, 03 and 06), run as n8n runs them and wired
+// The n8n Code nodes in n8n/ (what is pasted into Workflows 01, 02, 03, 07 and 08), run as n8n runs them and wired
 // to the real plw-outreach-api handlers and database functions (PGlite, as service_role). Outscraper, Claude
 // and Instantly are replaced by fictional answers; nothing leaves this machine.
 import { after, before, test } from 'node:test';
@@ -192,7 +192,7 @@ test('workflow 03 run against the old API (v13) imports nothing: its answers car
   assert.equal(old.proceed, false, 'a validation without a batch never reaches Instantly');
 });
 
-test('workflow 06: a reply asking to stop is suppressed automatically; quoted footers and other replies are not', async () => {
+test('workflow 07: a reply asking to stop is suppressed automatically; quoted footers and other replies are not', async () => {
   await inTransaction(db, async ({ service, asPostgres }) => {
     const n8n = http(service);
     await F.verifyPolicies(asPostgres);
@@ -203,7 +203,7 @@ test('workflow 06: a reply asking to stop is suppressed automatically; quoted fo
     const quoted = '\n\nOn Mon, Dec 15, 2026 at 10:00 AM PLW <hello@plw-fixture.invalid> wrote:\n> Saw your crew...\n> Unsubscribe: reply STOP';
     const reply = (text, extra = {}) => ({ body: { event_type: 'reply_received', campaign_id: F.CAMPAIGN, timestamp: now,
       lead_email: `Owner@${domainOf('a')}`, reply_subject: 'Re: Quick question', reply_text: text, ...extra } });
-    const detected = jsonOf(await codeNode('06-detect-reply-optout.js')(items([
+    const detected = jsonOf(await codeNode('07-detect-reply-optout.js')(items([
       reply('Please take me off your list.' + quoted), // 0 opt-out
       reply('Yes, send me the details. What does it cost?' + quoted), // 1 interested; the footer is quoted
       reply('No me interesa, gracias.'), // 2 Spanish
@@ -240,16 +240,63 @@ test('workflow 06: a reply asking to stop is suppressed automatically; quoted fo
   });
 });
 
+test('workflow 07: every reply that is not an automatic opt-out goes to a person within 2 business days', async () => {
+  const flag = codeNode('07-flag-reply-for-person.js');
+  const friday = '2026-12-18T15:00:00.000Z';
+  const [plain, soft, unrecorded, unwrapped] = jsonOf(await flag(items([
+    { body: { lead_email: 'owner@fixture-wf01-a.test', timestamp: friday, reply_text_snippet: 'What does it cost?', unibox_url: 'https://app.instantly.ai/unibox/x' }, optout: false, needs_person: false },
+    { body: { lead_email: 'owner@fixture-wf01-d.test', timestamp: friday, reply_text: 'No thanks, we\u2019re all set.' }, optout: false, needs_person: false },
+    { body: { lead_email: null, timestamp: friday, reply_text: 'Remove me' }, optout: true, needs_person: true, request: null },
+    { lead_email: 'x@fixture.test', timestamp: 'not a time', reply_text: 'Sounds good' },
+  ])));
+  assert.deepEqual([plain.priority, plain.due, plain.needs_person], ['reply', '2026-12-22', true], 'Friday + 2 business days = Tuesday');
+  assert.match(plain.text, /unibox\/x/);
+  assert.equal(soft.priority, 'ambiguous');
+  assert.match(soft.subject, /^\[Ambiguous reply\] owner@fixture-wf01-d\.test: read by 2026-12-22$/);
+  assert.deepEqual([unrecorded.priority, unrecorded.lead_email], ['ambiguous', null]);
+  assert.match(unrecorded.text, /could not be recorded automatically/);
+  assert.match(unwrapped.due, /^\d{4}-\d{2}-\d{2}$/, 'a bad timestamp still gets a deadline');
+});
+
+test('workflow 08: failed runs and failed Instantly deliveries raise alerts; opt-out paths are urgent', async () => {
+  const format = codeNode('08-format-workflow-error.js');
+  const [optout, lead, trigger] = jsonOf(await format(items([
+    { execution: { id: '231', url: 'https://n8n.fixture.test/execution/231', error: { message: 'Reply opt-out recording failed' },
+      lastNodeExecuted: 'POST reply-optout', mode: 'webhook' }, workflow: { id: '7', name: 'PLW - 07 - Reply Opt-out Sync' } },
+    { execution: { id: '232', error: { message: 'Lead storage failed' }, lastNodeExecuted: 'POST leads' }, workflow: { id: '1', name: 'PLW - 01 - Lead Generation (B2B)' } },
+    { trigger: { error: { message: 'Webhook auth failed' }, mode: 'trigger' }, workflow: { id: '4', name: 'PLW - 04 - Unsubscribe Sync' } },
+  ])));
+  assert.deepEqual([optout.urgent, lead.urgent, trigger.urgent], [true, false, true]);
+  assert.match(optout.text, /execution\/231/);
+  assert.match(lead.text, /not saved/);
+  assert.match(trigger.text, /Failed node: the trigger/);
+
+  const check = codeNode('08-check-failed-webhooks.js');
+  assert.deepEqual(await check(items([{ items: [] }])), [], 'quiet when nothing failed');
+  assert.deepEqual(await check(items([{ items: [{ success: false, retry_successful: true }, { success: true }] }])), [],
+    'a delivery that succeeded on retry is not an alert');
+  const [alert] = jsonOf(await check(items([{ items: [
+    { success: false, will_retry: false, status_code: 401, lead_email: 'owner@fixture-wf01-a.test', timestamp_created: '2026-12-17T10:00:00Z', error_message: 'Unauthorized' },
+    { success: false, will_retry: true, status_code: 502, lead_email: 'owner@fixture-wf01-d.test' },
+  ] }])));
+  assert.deepEqual([alert.urgent, alert.failed], [true, 2]);
+  assert.match(alert.text, /owner@fixture-wf01-a\.test → HTTP 401: Unauthorized/);
+  assert.match(alert.text, /HTTP 502 \(will retry\)/);
+  const [broken] = jsonOf(await check(items([{ statusCode: 401, message: 'bad key' }])));
+  assert.match(broken.subject, /webhook check failed/, 'a broken check is an alert, never silence');
+});
+
 test('the workflow code holds no review IDs, enables nothing and reads no other node it does not name', () => {
   const uuid = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
-  for (const file of ['02-route-review-answer.js', '03-authorize-batch-import.js', '03-confirm-final-check.js']) {
+  const MONITORING = ['07-flag-reply-for-person.js', '08-format-workflow-error.js', '08-check-failed-webhooks.js'];
+  for (const file of ['02-route-review-answer.js', '03-authorize-batch-import.js', '03-confirm-final-check.js', ...MONITORING]) {
     assert.deepEqual(source(file).match(uuid), null, `${file} has no hard-coded IDs`);
   }
-  for (const file of ['02-build-review-payload.js', '06-detect-reply-optout.js']) {
+  for (const file of ['02-build-review-payload.js', '07-detect-reply-optout.js']) {
     assert.deepEqual(source(file).match(uuid), [F.CAMPAIGN], `${file}: only the campaign ID`);
   }
   for (const file of ['02-build-review-payload.js', '02-route-review-answer.js', '03-authorize-batch-import.js', '03-confirm-final-check.js',
-    '06-detect-reply-optout.js']) {
+    '07-detect-reply-optout.js', ...MONITORING]) {
     assert.doesNotMatch(source(file), /sending_enabled:\s*true|activate|resume|launch/i, file);
     assert.doesNotMatch(source(file), /\$\(['"]/, `${file} depends only on its own input`);
   }

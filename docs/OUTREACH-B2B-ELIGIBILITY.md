@@ -80,20 +80,39 @@ Keep the lead payload fields `plw_review_id` and `personalizedOpening` (reconcil
 
 **Workflow 04 (Unsubscribe sync)**: no change.
 
-**Workflow 06 (Replies)**: reply opt-outs are automatic once these are in place.
-1. Instantly webhook `reply_received` → n8n (Workflow 06's trigger).
-2. Right after the trigger, before any Claude step: a Code node *Detect Reply Opt-out* ← `n8n/06-detect-reply-optout.js`
+**Workflow 06 (Reply classification)**: mock testing only (12-16). It must not be the path an opt-out depends on.
+
+**Workflow 07 (Reply opt-out sync)**: published 12-16 by ChatGPT with the authenticated Instantly `reply_received`
+webhook; 4/4 live safety tests reported. Its export is not in this repo, so check that it matches the steps below.
+1. Instantly webhook `reply_received` → the authenticated n8n Webhook trigger.
+2. Right after the trigger, before any Claude step: Code node *Detect Reply Opt-out* ← `n8n/07-detect-reply-optout.js`
    (Run Once for All Items). It reads only what the person wrote (the quoted original, which carries our own unsubscribe
    footer, is cut off) and errs toward opting out: unsubscribe, remove me, stop, don't email, not interested, spam, and
    the Spanish equivalents. It works on the raw Webhook item (`body`) or an unwrapped one.
 3. An IF node on `{{ $json.optout }}`:
    - true: HTTP Request `POST /suppressions/reply-optout` with body `{{ $json.request }}` and the usual
-     `X-PLW-Outreach-Token`. If `needs_person` is true (no usable lead email or time), notify the owner to use
-     **Record opt-out**;
-   - false: the existing reply handling, unchanged (the item passes through with every webhook field).
+     `X-PLW-Outreach-Token`. Items with `needs_person: true` (no usable lead email or time) also go to step 4;
+   - false: step 4, then the existing reply handling.
+4. Code node *Flag Reply For Person* ← `n8n/07-flag-reply-for-person.js`, then a notification to the owner
+   (`{{ $json.subject }}`, `{{ $json.text }}`). Every reply that is not an automatic opt-out is read by a person
+   within 2 business days; a soft no ("no thanks", "we're all set") is marked **ambiguous**: if in doubt, it is an
+   opt-out (**Record opt-out**).
 
-`requirement:reply_optout_tested` stays unverified until a real "please stop" reply has gone through this path in a test
-campaign and the address shows in **Suppressions** with source `instantly_reply`.
+`requirement:reply_optout_tested` stays unverified until a real "please stop" reply has gone through Workflow 07 in a
+test campaign and the address shows in **Suppressions** with source `instantly_reply`.
+
+**Workflow 08 (Outreach Alerts)**: new; monitoring, so a failure never hides a missed opt-out.
+- *Error Trigger* → Code node *Format Workflow Error* ← `n8n/08-format-workflow-error.js` → notification. In the
+  Workflow Settings of 01, 02, 03, 04 and 07 set **Error Workflow** = 08 and keep **Save failed executions** on (the
+  alert links the run). Failures of 04 and 07 are marked URGENT: an opt-out may be missing.
+- *Schedule Trigger* (every morning) → HTTP Request `GET https://api.instantly.ai/api/v2/webhook-events` with
+  `success=false`, `from` = yesterday (YYYY-MM-DD), `limit=100`, and an Instantly key that can read webhook events →
+  Code node *Check Failed Webhooks* ← `n8n/08-check-failed-webhooks.js` → notification. It covers events n8n never
+  received (n8n down, wrong webhook auth), which have no run to fail. Silent when every delivery (or its retry)
+  succeeded; a broken check is itself an alert. If n8n refuses a second trigger in an error workflow, put this branch
+  in its own workflow.
+- Test once: run a copy of Workflow 07 with a wrong API token (the HTTP node fails → URGENT alert), and run the
+  schedule branch by hand (no alert when nothing failed).
 
 ## Outreach Manager
 
@@ -168,6 +187,7 @@ ask the owner before resuming anything.
   revocation, phone, policy decisions and privileges (PGlite).
 - `scripts/lib/outreachApiIntegration.test.mjs`: the API handlers against the real database functions, Workflows 01→04.
 - `scripts/lib/outreachWorkflows.test.mjs`: the `n8n/` Code nodes run as n8n runs them, wired to the same handlers and
-  database: Workflow 01 fail-closed fields, 02 auto-approval and review routing, 03 batch-only import and revocation.
+  database: Workflow 01 fail-closed fields, 02 auto-approval and review routing, 03 batch-only import and revocation,
+  07 reply opt-outs and person review, 08 alerts.
 - `scripts/lib/outreachRollback.test.mjs`: both rollbacks restore the previous state and keep every record.
 - `scripts/outreach-concurrency.mjs`: real PostgreSQL races, including batch creation and revocation against reservations.
