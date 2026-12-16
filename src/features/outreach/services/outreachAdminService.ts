@@ -236,11 +236,33 @@ export interface PreviewVariant {
   unavailable: string[];
 }
 
+export interface PreviewStep {
+  delay: number | null;
+  delayUnit: string;
+  /** html is Instantly's body with this lead's values filled in: render it only through EmailPreview. */
+  variants: { subject: string; html: string; text: string; disabled: boolean; unavailable: string[] }[];
+}
+
+export interface CampaignCheck {
+  key: string;
+  label: string;
+  value: string;
+  state: 'ok' | 'attention' | 'advice';
+}
+
 export interface ContentPreview {
   previewOnly: true;
   template:
     | { status: 'not_configured' | 'unavailable' }
-    | { status: 'available' | 'empty'; campaignStatus: string; variants: PreviewVariant[] };
+    | {
+        status: 'available' | 'empty';
+        campaignStatus: string;
+        variants: PreviewVariant[];
+        // Absent from a server deployed before follow-up and HTML previews.
+        steps?: PreviewStep[];
+        checks?: CampaignCheck[];
+        valuesFrom?: 'instantly_lead' | 'database' | 'database_lead_unreadable';
+      };
 }
 
 export interface SuppressionRow {

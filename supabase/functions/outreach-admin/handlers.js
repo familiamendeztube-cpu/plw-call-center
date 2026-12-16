@@ -5,7 +5,9 @@
 // Every database call is a public.plw_outreach_admin_* function that checks the administrator's
 // login and the gateway key itself; the reviewer is always the signed-in administrator. Bodies are
 // validated here first and only the listed fields are passed on: an unknown field is refused.
-import { INSTANTLY_PAYLOAD_FIELDS, campaignTemplate, fillTemplate, verifyInstantlyLead } from './instantly.js';
+import {
+  INSTANTLY_PAYLOAD_FIELDS, campaignChecks, campaignTemplate, fillTemplate, htmlToText, leadTemplateValues, verifyInstantlyLead,
+} from './instantly.js';
 
 export const CAMPAIGN_ID = '3ca4788a-d636-477d-af93-c67ae4425700';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -296,6 +298,19 @@ function previewValues(review) {
   };
 }
 
+/**
+ * For an imported review the variables come from the Instantly lead itself, so the preview shows what
+ * Instantly will really send (a field Workflow 03 did not map shows as unavailable). Before the import,
+ * from the database, as Workflow 03 is expected to map them.
+ */
+async function templateValues(review, instantly, log) {
+  if (review.import_status !== 'imported' || !isUuid(review.instantly_lead_id)) return { values: previewValues(review), valuesFrom: 'database' };
+  const lead = await instantly.getLead(review.instantly_lead_id);
+  if (lead.ok) return { values: leadTemplateValues(lead.data), valuesFrom: 'instantly_lead' };
+  log(lead.code);
+  return { values: previewValues(review), valuesFrom: 'database_lead_unreadable' };
+}
+
 async function contentPreview(review, instantly, log) {
   const base = { review, previewOnly: true, sendingEnabled: false };
   if (!instantly) return ok({ ...base, template: { status: 'not_configured' } });
@@ -304,8 +319,8 @@ async function contentPreview(review, instantly, log) {
     log(campaign.code);
     return ok({ ...base, template: { status: 'unavailable' } });
   }
-  const { campaignStatus, variants } = campaignTemplate(campaign.data);
-  const values = previewValues(review);
+  const { campaignStatus, variants, steps } = campaignTemplate(campaign.data);
+  const { values, valuesFrom } = await templateValues(review, instantly, log);
   return ok({
     ...base,
     template: {
@@ -317,6 +332,19 @@ async function contentPreview(review, instantly, log) {
         return { subject: subject.text, body: body.text, disabled: variant.disabled,
           unavailable: [...new Set([...subject.unavailable, ...body.unavailable])] };
       }),
+      valuesFrom,
+      steps: steps.map((step) => ({
+        delay: step.delay,
+        delayUnit: step.delayUnit,
+        variants: step.variants.map((variant) => {
+          const subject = fillTemplate(variant.subject, values);
+          const html = fillTemplate(variant.html, values, { html: true });
+          const text = fillTemplate(htmlToText(variant.html), values);
+          return { subject: subject.text, html: html.text, text: text.text, disabled: variant.disabled,
+            unavailable: [...new Set([...subject.unavailable, ...html.unavailable])] };
+        }),
+      })),
+      checks: campaignChecks(campaign.data),
     },
   });
 }

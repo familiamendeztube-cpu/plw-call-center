@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/Button';
 import { Dialog } from '@/components/ui/Dialog';
 import { Panel } from '@/components/ui/Panel';
 import { TextField } from '@/components/ui/TextField';
+import { EmailPreview } from '@/features/outreach/components/EmailPreview';
 import { BatchesPanel, CreateBatchDialog, MAX_BATCH_ITEMS } from '@/features/outreach/components/ImportBatches';
 import { Select } from '@/features/outreach/components/LeadsTab';
 import {
@@ -18,7 +19,6 @@ import {
 import { fmt, useWrite, words } from '@/features/outreach/outreachHelpers';
 import {
   outreachAdmin,
-  type ContentPreview,
   type ContentReview,
   type ImportView,
 } from '@/features/outreach/services/outreachAdminService';
@@ -319,74 +319,6 @@ function ReviewPanel({
         </section>
       )}
     </div>
-  );
-}
-
-/** The server turns the template into plain text; it is shown as text, so nothing in it can load or run. */
-export function EmailPreview({ reviewId }: { reviewId: string }) {
-  const [preview, setPreview] = useState<ContentPreview | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-  const load = async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      setPreview(await outreachAdmin.preview(reviewId));
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'Could not load the preview.');
-    } finally {
-      setLoading(false);
-    }
-  };
-  const template = preview?.template;
-
-  return (
-    <section aria-label="Email preview">
-      <div className="flex items-center justify-between gap-3">
-        <h4 className="font-semibold text-plw-ink">Email preview</h4>
-        <Button size="sm" variant="secondary" disabled={loading} onClick={load}>
-          {preview ? 'Reload preview' : 'Show preview'}
-        </Button>
-      </div>
-      <ErrorLine message={error} />
-      {template?.status === 'not_configured' ? (
-        <p className="mt-2 text-neutral-500">
-          The campaign template is not available: the Instantly read key is not configured on the
-          server.
-        </p>
-      ) : null}
-      {template?.status === 'unavailable' ? (
-        <p className="mt-2 text-neutral-500">
-          Instantly could not be reached, so the template is not shown.
-        </p>
-      ) : null}
-      {template?.status === 'empty' ? (
-        <p className="mt-2 text-neutral-500">The campaign has no first-step email.</p>
-      ) : null}
-      {template && 'variants' in template
-        ? template.variants.map((variant, index) => (
-            <div
-              key={index}
-              className="mt-3 rounded-lg border border-dashed border-neutral-300 p-3"
-            >
-              <p className="text-xs font-semibold uppercase text-warning-700">
-                Preview only — not sent · campaign {template.campaignStatus}
-                {template.variants.length > 1 ? ` · variant ${index + 1}` : ''}
-                {variant.disabled ? ' (disabled)' : ''}
-              </p>
-              <p className="mt-2 font-medium">Subject: {variant.subject}</p>
-              <pre className="mt-2 whitespace-pre-wrap break-words font-sans text-plw-ink">
-                {variant.body}
-              </pre>
-              {variant.unavailable.length ? (
-                <p className="mt-2 text-xs text-neutral-500">
-                  Not available in this preview: {variant.unavailable.join(', ')}
-                </p>
-              ) : null}
-            </div>
-          ))
-        : null}
-    </section>
   );
 }
 

@@ -401,6 +401,69 @@ test('the email preview is plain text: no tags, no URLs from attributes, unknown
   assert.deepEqual(instantly.requests.map((r) => [r.method, new URL(r.url).pathname]), [['GET', `/api/v2/campaigns/${CAMPAIGN_ID}`]]);
 });
 
+// The real templates from instantly/, as the owner pastes them into the campaign.
+const TEMPLATE_CAMPAIGN = {
+  status: 2,
+  sequences: [{ steps: [
+    { type: 'email', delay: 3, delay_unit: 'days', variants: [{ subject: 'Quick question about {{companyName}}',
+      body: readFileSync(new URL('../../instantly/step-1-initial.html', import.meta.url), 'utf8') }] },
+    { type: 'email', delay: 0, delay_unit: 'days', variants: [{ subject: '',
+      body: readFileSync(new URL('../../instantly/step-2-follow-up.html', import.meta.url), 'utf8') }] },
+  ] }],
+};
+
+test('the preview shows every step as filled HTML and text, values escaped, with the campaign checks', async () => {
+  const hostileName = 'Fixture <img src=x onerror=alert(1)> Roofing & "Sons"';
+  const { rpc } = fakeRpc({ plw_outreach_admin_get_review: { data: { ...failedReview, business_name: hostileName } } });
+  const instantly = fakeInstantly({ [`/api/v2/campaigns/${CAMPAIGN_ID}`]: { body: TEMPLATE_CAMPAIGN } });
+  const { body } = await run({ action: 'content_preview', reviewId: REVIEW_ID }, { rpc, instantly: instantly.reader });
+  const { template } = body;
+  assert.equal(template.valuesFrom, 'database');
+  assert.equal(template.variants[0].subject, `Quick question about ${hostileName}`, 'the old text answer stays for older dashboards');
+  assert.deepEqual(template.steps.map((s) => [s.delay, s.delayUnit, s.variants.length]), [[3, 'days', 1], [0, 'days', 1]]);
+  const [initial, followUp] = template.steps.map((s) => s.variants[0]);
+  assert.ok(initial.html.includes(OPENING));
+  assert.ok(followUp.html.includes('Fixture &lt;img src=x onerror=alert(1)&gt; Roofing &amp; &quot;Sons&quot;'));
+  assert.doesNotMatch(followUp.html, /<img src=x/);
+  assert.ok(followUp.text.includes(`giving ${hostileName} a bilingual`), 'the text view carries the value as text');
+  assert.equal(followUp.subject, '');
+  for (const variant of [initial, followUp]) {
+    assert.deepEqual(variant.unavailable, ['sendingAccountFirstName', 'sendingAccountName']);
+    assert.match(variant.html, /<mark>\[unavailable: sendingAccountName\]<\/mark>/);
+    assert.match(variant.text, /This email is an advertisement from Professional Latino Workers \(PLW\), 6725 Sunset Blvd, Los Angeles, CA 90028\./);
+  }
+  const checks = Object.fromEntries(template.checks.map((c) => [c.key, c]));
+  assert.equal(checks.not_sending.state, 'ok');
+  assert.deepEqual([checks.unsubscribe_link.state, checks.unsubscribe_link.value], ['attention', 'placeholder not replaced']);
+  assert.deepEqual(instantly.requests.map((r) => [r.method, new URL(r.url).pathname]), [['GET', `/api/v2/campaigns/${CAMPAIGN_ID}`]]);
+});
+
+test('for an imported lead the preview uses the variables Instantly holds, so a field Workflow 03 did not map shows', async () => {
+  const imported = { ...failedReview, import_status: 'imported', instantly_lead_id: INSTANTLY_LEAD, reconcilable: false };
+  const { rpc } = fakeRpc({ plw_outreach_admin_get_review: { data: imported } });
+  const instantly = fakeInstantly({
+    [`/api/v2/campaigns/${CAMPAIGN_ID}`]: { body: TEMPLATE_CAMPAIGN },
+    [`/api/v2/leads/${INSTANTLY_LEAD}`]: { body: matchingLead() }, // no company name on the lead
+  });
+  let { body } = await run({ action: 'content_preview', reviewId: REVIEW_ID }, { rpc, instantly: instantly.reader });
+  assert.equal(body.template.valuesFrom, 'instantly_lead');
+  assert.equal(body.template.steps[0].variants[0].subject, 'Quick question about [unavailable: companyName]');
+  assert.ok(body.template.steps[0].variants[0].html.includes(OPENING));
+  assert.deepEqual(instantly.requests.map((r) => r.method), ['GET', 'GET']);
+
+  const named = fakeInstantly({
+    [`/api/v2/campaigns/${CAMPAIGN_ID}`]: { body: TEMPLATE_CAMPAIGN },
+    [`/api/v2/leads/${INSTANTLY_LEAD}`]: { body: { ...matchingLead(), company_name: 'Fixture Roofing' } },
+  });
+  ({ body } = await run({ action: 'content_preview', reviewId: REVIEW_ID }, { rpc, instantly: named.reader }));
+  assert.equal(body.template.steps[0].variants[0].subject, 'Quick question about Fixture Roofing');
+
+  const gone = fakeInstantly({ [`/api/v2/campaigns/${CAMPAIGN_ID}`]: { body: TEMPLATE_CAMPAIGN } });
+  ({ body } = await run({ action: 'content_preview', reviewId: REVIEW_ID }, { rpc, instantly: gone.reader }));
+  assert.equal(body.template.valuesFrom, 'database_lead_unreadable');
+  assert.equal(body.template.steps[0].variants[0].subject, 'Quick question about Fixture Roofing LLC');
+});
+
 test('without the Instantly key the preview says the template is not configured', async () => {
   const { rpc } = fakeRpc({ plw_outreach_admin_get_review: { data: failedReview } });
   const result = await run({ action: 'content_preview', reviewId: REVIEW_ID }, { rpc, instantly: null });

@@ -3,7 +3,9 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ComplianceTab } from '@/features/outreach/components/ComplianceTab';
-import { ContentTab, EmailPreview, ImportsTab } from '@/features/outreach/components/ContentTab';
+import { ContentTab, ImportsTab } from '@/features/outreach/components/ContentTab';
+import { EmailPreview } from '@/features/outreach/components/EmailPreview';
+import { EMAIL_FRAME_CSP, emailFrameDocument, sanitizeEmailHtml } from '@/features/outreach/emailHtml';
 import { FunnelTab } from '@/features/outreach/components/FunnelTab';
 import { LeadsTab } from '@/features/outreach/components/LeadsTab';
 import { ConsentDialog, RevokeDialog } from '@/features/outreach/components/shared';
@@ -368,6 +370,103 @@ describe('email preview', () => {
       container.querySelectorAll('img, script, a, form, iframe, style, link, object, embed')
     ).toHaveLength(0);
     expect(screen.getByText(/Not available in this preview: accountSignature/)).toBeTruthy();
+  });
+
+  it('sanitizes email HTML down to inert layout: no script, handler, form, frame, style or unsafe URL survives', () => {
+    const clean = sanitizeEmailHtml(
+      `<!--[if mso]><table><tr><td><![endif]-->
+      <table role="presentation" width="100%" style="max-width:600px" onclick="alert(1)"><tr><td bgcolor="#fff">
+      <p style="color:#0b2249">Hi <custom-tag>there</custom-tag> <o:p>friend</o:p></p>
+      <script>alert(1)</script><style>*{}</style><iframe src="https://evil.example"></iframe>
+      <form action="https://evil.example"><input name="x"></form><svg><script>alert(2)</script></svg>
+      <img src="https://professionallatinoworkers.com/plw-logo.png" alt="PLW" width="76" onerror="alert(3)">
+      <img src="data:image/png;base64,AAAA" alt="embedded"><img src="http://plain.example/x.png" alt="plain">
+      <a href="javascript:alert(4)">bad</a> <a href=" JaVaScRiPt:alert(5)">bad2</a>
+      <a href="https://professionallatinoworkers.com/">site</a> <a href="mailto:hi@plw.example">mail</a>
+      <div style="background:url(https://evil.example/bg.png)">bg</div>
+      </td></tr></table>`
+    );
+    const doc = new DOMParser().parseFromString(clean, 'text/html');
+    expect(doc.querySelectorAll('script, style, iframe, form, input, svg, custom-tag')).toHaveLength(0);
+    expect(clean).not.toMatch(/<!--|onclick|onerror|javascript:|data:|http:\/\/|url\(/i);
+    expect(doc.body.textContent).toMatch(/Hi there friend/);
+    const imgs = [...doc.querySelectorAll('img')];
+    expect(imgs.map((img) => img.getAttribute('src'))).toEqual([
+      'https://professionallatinoworkers.com/plw-logo.png',
+      null,
+      null,
+    ]);
+    const links = [...doc.querySelectorAll('a')];
+    expect(links.map((a) => [a.getAttribute('href'), a.getAttribute('target')])).toEqual([
+      [null, '_blank'],
+      [null, '_blank'],
+      ['https://professionallatinoworkers.com/', '_blank'],
+      ['mailto:hi@plw.example', '_blank'],
+    ]);
+    expect(doc.querySelector('table')?.getAttribute('style')).toBe('max-width:600px');
+    expect(doc.querySelector('td')?.getAttribute('bgcolor')).toBe('#fff');
+    expect(doc.querySelectorAll('div')[0]?.hasAttribute('style')).toBe(false);
+    expect(emailFrameDocument('<p>x</p>')).toContain(
+      `<meta http-equiv="Content-Security-Policy" content="${EMAIL_FRAME_CSP}">`
+    );
+    expect(EMAIL_FRAME_CSP).toMatch(/default-src 'none'; img-src https:\/\/professionallatinoworkers\.com;/);
+  });
+
+  it('shows every step as the real email in a sandboxed frame, with plain text, unresolved variables and checks', async () => {
+    const user = userEvent.setup();
+    const step = (subject: string, html: string, unavailable: string[]) => ({
+      delay: 3,
+      delayUnit: 'days',
+      variants: [{ subject, html, text: html.replace(/<[^>]+>/g, ''), disabled: false, unavailable }],
+    });
+    api.preview.mockResolvedValue({
+      previewOnly: true,
+      template: {
+        status: 'available',
+        campaignStatus: 'paused',
+        variants: [],
+        valuesFrom: 'instantly_lead',
+        steps: [
+          step('Quick question about Fixture Roofing', '<p>Hello,</p><script>alert(1)</script><p>Opening</p>', [
+            'sendingAccountFirstName',
+          ]),
+          step('', '<p>Following up</p>', ['companyName']),
+        ],
+        checks: [
+          { key: 'stop_on_reply', label: 'Follow-ups stop when the lead replies', value: 'on', state: 'ok' },
+          { key: 'unsubscribe_link', label: 'Unsubscribe link in every email', value: 'placeholder not replaced', state: 'attention' },
+          { key: 'open_tracking', label: 'Open tracking off (no tracking pixel)', value: 'on', state: 'advice' },
+        ],
+      },
+    });
+    const { container } = render(<EmailPreview reviewId={review().id} />);
+    await user.click(screen.getByRole('button', { name: 'Show preview' }));
+
+    const frame = await screen.findByTitle('Email as the recipient sees it');
+    expect(frame.getAttribute('sandbox')).toBe('allow-same-origin');
+    expect(frame.getAttribute('srcdoc')).toContain('<p>Opening</p>');
+    expect(frame.getAttribute('srcdoc')).not.toContain('<script');
+    expect(frame.style.width).toBe('632px');
+    expect(container.querySelectorAll('script, iframe')).toHaveLength(1);
+    expect(screen.getByText(/Subject: Quick question about Fixture Roofing/)).toBeTruthy();
+    expect(screen.getByText(/variables as stored in Instantly\. Instantly delay setting for this step: 3 days\./)).toBeTruthy();
+    expect(screen.getByText(/Filled by Instantly from the sending account's Sender Name: sendingAccountFirstName/)).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: 'Mobile' }));
+    expect(screen.getByTitle('Email as the recipient sees it').style.width).toBe('375px');
+
+    await user.click(screen.getByRole('button', { name: 'Follow-up 1' }));
+    expect(screen.getByText(/empty: Instantly reuses the previous step's subject/)).toBeTruthy();
+    expect(screen.getByText('No value for this lead: companyName')).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: 'Plain text' }));
+    expect(screen.queryByTitle('Email as the recipient sees it')).toBeNull();
+    expect(screen.getByText('Following up')).toBeTruthy();
+
+    const checks = within(screen.getByText('Campaign settings (read from Instantly)').parentElement as HTMLElement);
+    expect(checks.getByText('Fix before sending')).toBeTruthy();
+    expect(checks.getByText('Recommended')).toBeTruthy();
+    expect(checks.getByText('placeholder not replaced')).toBeTruthy();
   });
 });
 

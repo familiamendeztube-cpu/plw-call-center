@@ -192,6 +192,23 @@ test('workflow 03 run against the old API (v13) imports nothing: its answers car
   assert.equal(old.proceed, false, 'a validation without a batch never reaches Instantly');
 });
 
+test('workflow 07 reads the replies the email templates ask for: "Demo" and one-word yeses go to a person, "unsubscribe" opts out', async () => {
+  // The footer of instantly/*.html, as a Gmail, Outlook or Apple Mail reply quotes it.
+  const footer = 'This email is an advertisement from Professional Latino Workers (PLW), 6725 Sunset Blvd, Los Angeles, CA 90028.\n'
+    + 'If you\'d rather not hear from us, unsubscribe here or reply “unsubscribe”.';
+  const quotes = [
+    `\n\nOn Tue, Dec 16, 2026 at 9:00 AM Jordan <jordan@mail.plw-fixture.invalid> wrote:\n> ${footer.replace('\n', '\n> ')}`,
+    `\r\n________________________________\r\nFrom: Jordan <jordan@mail.plw-fixture.invalid>\r\nSent: Tuesday\r\n${footer}`,
+    `\n\nOn Dec 16, 2026, at 9:00 AM, Jordan <jordan@mail.plw-fixture.invalid> wrote:\n\n${footer}`,
+  ];
+  const reply = (text) => ({ body: { event_type: 'reply_received', campaign_id: F.CAMPAIGN, timestamp: new Date().toISOString(),
+    lead_email: 'owner@fixture.invalid', reply_subject: 'Re: Quick question about Fixture Roofing', reply_text: text } });
+  const words = ['Demo', 'Yes', 'Sure, how does it work?', 'unsubscribe', '“Unsubscribe”'];
+  const detected = jsonOf(await codeNode('07-detect-reply-optout.js')(items(
+    words.flatMap((w) => quotes.map((q) => reply(w + q))))));
+  assert.deepEqual(detected.map((d) => d.optout), words.flatMap((w) => quotes.map(() => /unsubscribe/i.test(w))));
+});
+
 test('workflow 07: a reply asking to stop is suppressed automatically; quoted footers and other replies are not', async () => {
   await inTransaction(db, async ({ service, asPostgres }) => {
     const n8n = http(service);
