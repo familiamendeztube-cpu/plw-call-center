@@ -41,6 +41,7 @@ every request and answer. Routes, auth and limits are unchanged.
 | `POST /import/reserve` | | also `batch_id`, `batch_authorized`, `eligibility_basis`; `not_reserved` says `batch_authorized` |
 | `POST /import/validate` | | also `batch_id`, `batch_authorized`, `eligibility_basis` |
 | `/import/result`, `/suppressions`, `/suppressions/unsubscribe`, `/leads/check`, health | | **unchanged** (Workflow 04 needs no change) |
+| `POST /suppressions/reply-optout` (migration `20261216130000`) | | **new**: exactly `{ event_type: "reply_optout", campaign_id, email, event_timestamp }`. Same effect as an unsubscribe (suppress, opt out, revoke consent; Workflow 04 blocklists it), recorded as reason `reply_optout`, source `instantly_reply` |
 
 ## n8n changes
 
@@ -79,9 +80,20 @@ Keep the lead payload fields `plw_review_id` and `personalizedOpening` (reconcil
 
 **Workflow 04 (Unsubscribe sync)**: no change.
 
-**Workflow 06**: I don't have this export. If it reads `/leads/approved` or `/content/approved`, apply the answer changes
-above. If it handles replies, every reply asking to stop must become an opt-out (**Record opt-out** in Outreach Manager
-until it calls an API route), and `requirement:reply_optout_tested` stays unverified until that has been tested end to end.
+**Workflow 06 (Replies)**: reply opt-outs are automatic once these are in place.
+1. Instantly webhook `reply_received` → n8n (Workflow 06's trigger).
+2. Right after the trigger, before any Claude step: a Code node *Detect Reply Opt-out* ← `n8n/06-detect-reply-optout.js`
+   (Run Once for All Items). It reads only what the person wrote (the quoted original, which carries our own unsubscribe
+   footer, is cut off) and errs toward opting out: unsubscribe, remove me, stop, don't email, not interested, spam, and
+   the Spanish equivalents. It works on the raw Webhook item (`body`) or an unwrapped one.
+3. An IF node on `{{ $json.optout }}`:
+   - true: HTTP Request `POST /suppressions/reply-optout` with body `{{ $json.request }}` and the usual
+     `X-PLW-Outreach-Token`. If `needs_person` is true (no usable lead email or time), notify the owner to use
+     **Record opt-out**;
+   - false: the existing reply handling, unchanged (the item passes through with every webhook field).
+
+`requirement:reply_optout_tested` stays unverified until a real "please stop" reply has gone through this path in a test
+campaign and the address shows in **Suppressions** with source `instantly_reply`.
 
 ## Outreach Manager
 
@@ -112,6 +124,7 @@ There is no staging project.
 | 7 | Live smoke tests (read-only): the Outreach Manager smoke test, and `GET /plw-outreach-api/health`. | | none |
 | 8 | n8n edits above, with Workflow 03 deactivated. | in n8n | workflows |
 | 9 | Screen: merge to `main`, publish through Bolt. | | the web app |
+| 10 | Reply opt-outs: apply, record, check (`--through reply`), redeploy `plw-outreach-api`. | `npx supabase db query --linked -f supabase/migrations/20261216130000_outreach_reply_optout.sql`, then `migration repair --linked --status applied 20261216130000`, `node scripts/outreach-drift-check.mjs --through reply`, `npx supabase functions deploy plw-outreach-api --use-api` | one function, one route |
 
 Between steps 2 and 6 the live API still runs v13. It rejects the new answers as "Unexpected database response" (502), so
 Workflows 02 and 03 stop rather than act. Deploy step 6 right after step 4. Right after step 2, every requirement is
@@ -141,6 +154,8 @@ ask the owner before resuming anything.
 ## Roll back
 
 - **Fastest stop** (keeps everything): set any requirement to *unverified* in Compliance, or revoke the active batch.
+- **Reply opt-outs only**: `scripts/sql/outreach_reply_optout_rollback.sql` drops the function (keeps every suppression);
+  redeploy the previous `plw-outreach-api`. Run it before the B2B rollback.
 - **Full rollback**: `scripts/sql/outreach_b2b_rollback.sql` restores the previous function bodies (consent-only rules,
   the `requires_manual_review: true` contract, reservation without batches) and drops the new functions. It keeps the new
   tables and their rows. Then redeploy `plw-outreach-api` v13 and the previous `outreach-admin`.

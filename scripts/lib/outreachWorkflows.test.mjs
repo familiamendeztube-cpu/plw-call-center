@@ -1,4 +1,4 @@
-// The n8n Code nodes in n8n/ (what is pasted into Workflows 01, 02 and 03), run as n8n runs them and wired
+// The n8n Code nodes in n8n/ (what is pasted into Workflows 01, 02, 03 and 06), run as n8n runs them and wired
 // to the real plw-outreach-api handlers and database functions (PGlite, as service_role). Outscraper, Claude
 // and Instantly are replaced by fictional answers; nothing leaves this machine.
 import { after, before, test } from 'node:test';
@@ -192,13 +192,64 @@ test('workflow 03 run against the old API (v13) imports nothing: its answers car
   assert.equal(old.proceed, false, 'a validation without a batch never reaches Instantly');
 });
 
+test('workflow 06: a reply asking to stop is suppressed automatically; quoted footers and other replies are not', async () => {
+  await inTransaction(db, async ({ service, asPostgres }) => {
+    const n8n = http(service);
+    await F.verifyPolicies(asPostgres);
+    await runWorkflow01(n8n);
+    assert.equal((await eligibilityOf(asPostgres, 'a')).eligible, true);
+
+    const now = new Date().toISOString();
+    const quoted = '\n\nOn Mon, Dec 15, 2026 at 10:00 AM PLW <hello@plw-fixture.invalid> wrote:\n> Saw your crew...\n> Unsubscribe: reply STOP';
+    const reply = (text, extra = {}) => ({ body: { event_type: 'reply_received', campaign_id: F.CAMPAIGN, timestamp: now,
+      lead_email: `Owner@${domainOf('a')}`, reply_subject: 'Re: Quick question', reply_text: text, ...extra } });
+    const detected = jsonOf(await codeNode('06-detect-reply-optout.js')(items([
+      reply('Please take me off your list.' + quoted), // 0 opt-out
+      reply('Yes, send me the details. What does it cost?' + quoted), // 1 interested; the footer is quoted
+      reply('No me interesa, gracias.'), // 2 Spanish
+      reply('STOP'), // 3
+      reply('Not interested at this time.\r\n-----Original Message-----\r\nFrom: PLW'), // 4
+      reply('Stop emailing me', { campaign_id: '99999999-9999-4999-8999-999999999999' }), // 5 another campaign
+      reply('Remove me', { lead_email: null }), // 6 no usable address
+      { event_type: 'reply_received', campaign_id: F.CAMPAIGN, timestamp: now, lead_email: `owner@${domainOf('d')}`,
+        reply_subject: 'Unsubscribe', reply_text: '' }, // 7 already unwrapped; asked in the subject
+      reply('Who are you? On 2026 plans we are busy.\nThanks'), // 8 nothing to act on
+    ])));
+    assert.deepEqual(detected.map((d) => d.optout), [true, false, true, true, true, false, true, true, false]);
+    assert.deepEqual(detected.map((d) => d.needs_person), [false, false, false, false, false, false, true, false, false]);
+    assert.equal(detected[6].request, null);
+    assert.equal(detected[1].body.reply_text.startsWith('Yes'), true, 'the webhook item passes through for normal handling');
+    assert.deepEqual(detected[0].request, { event_type: 'reply_optout', campaign_id: F.CAMPAIGN, email: `owner@${domainOf('a')}`, event_timestamp: now });
+
+    const recorded = [];
+    for (const d of detected.filter((x) => x.request)) recorded.push(await n8n.post('/suppressions/reply-optout', d.request));
+    assert.deepEqual(recorded.map((r) => [r.email, r.suppressed]), [
+      [`owner@${domainOf('a')}`, true], [`owner@${domainOf('a')}`, true], [`owner@${domainOf('a')}`, true],
+      [`owner@${domainOf('a')}`, true], [`owner@${domainOf('d')}`, true]]);
+    assert.deepEqual(recorded.map((r) => r.contacts_updated), [1, 0, 0, 0, 1], 'repeats change nothing');
+
+    const rows = await asPostgres(`SELECT email, reason, source FROM email_outreach.suppressions WHERE email = ANY($1) ORDER BY email`,
+      [[`owner@${domainOf('a')}`, `owner@${domainOf('d')}`]]);
+    assert.deepEqual(rows.map((r) => [r.email, r.reason, r.source]), [
+      [`owner@${domainOf('a')}`, 'reply_optout', 'instantly_reply'], [`owner@${domainOf('d')}`, 'reply_optout', 'instantly_reply']]);
+    const after = await eligibilityOf(asPostgres, 'a');
+    assert.equal(after.eligible, false);
+    assert.ok((await n8n.get('/leads/approved')).leads.every((l) => ![domainOf('a'), domainOf('d')].includes(l.domain)));
+    const list = await n8n.get('/suppressions');
+    assert.ok(list.suppression_list.some((s) => s.email === `owner@${domainOf('a')}`), 'Workflow 04 pushes it to Instantly');
+  });
+});
+
 test('the workflow code holds no review IDs, enables nothing and reads no other node it does not name', () => {
   const uuid = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
   for (const file of ['02-route-review-answer.js', '03-authorize-batch-import.js', '03-confirm-final-check.js']) {
     assert.deepEqual(source(file).match(uuid), null, `${file} has no hard-coded IDs`);
   }
-  assert.deepEqual(source('02-build-review-payload.js').match(uuid), [F.CAMPAIGN], 'only the campaign ID');
-  for (const file of ['02-build-review-payload.js', '02-route-review-answer.js', '03-authorize-batch-import.js', '03-confirm-final-check.js']) {
+  for (const file of ['02-build-review-payload.js', '06-detect-reply-optout.js']) {
+    assert.deepEqual(source(file).match(uuid), [F.CAMPAIGN], `${file}: only the campaign ID`);
+  }
+  for (const file of ['02-build-review-payload.js', '02-route-review-answer.js', '03-authorize-batch-import.js', '03-confirm-final-check.js',
+    '06-detect-reply-optout.js']) {
     assert.doesNotMatch(source(file), /sending_enabled:\s*true|activate|resume|launch/i, file);
     assert.doesNotMatch(source(file), /\$\(['"]/, `${file} depends only on its own input`);
   }

@@ -5,6 +5,7 @@
 //   node scripts/outreach-drift-check.mjs --through admin      after it is applied
 //   node scripts/outreach-drift-check.mjs --through recovery   after 20261215120000 (reservation recovery)
 //   node scripts/outreach-drift-check.mjs --through b2b        after 20261216120000 (B2B eligibility)
+//   node scripts/outreach-drift-check.mjs --through reply      after 20261216130000 (reply opt-outs)
 //   node scripts/outreach-drift-check.mjs --live-json f.json   compare a saved live fingerprint
 //
 // Covers the email_outreach schema (owner, ACL), the n8n role, tables and columns, constraints,
@@ -21,6 +22,7 @@ const THROUGH = {
   admin: '20261214120101', // ... and 20261214120100_outreach_manager_admin
   recovery: '20261215120001', // ... and 20261215120000_outreach_reservation_recovery
   b2b: '20261216120001', // ... and 20261216120000_outreach_b2b_eligibility
+  reply: '20261216130001', // ... and 20261216130000_outreach_reply_optout
 };
 
 function arg(name, fallback) {

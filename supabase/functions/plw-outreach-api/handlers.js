@@ -33,6 +33,7 @@ const ROUTES = {
   '/import/validate': ['POST', 'plw_outreach_validate_import', 'Final eligibility check failed'],
   '/import/result': ['POST', 'plw_outreach_record_import_result', 'Import result recording failed'],
   '/suppressions/unsubscribe': ['POST', 'plw_outreach_record_unsubscribe', 'Unsubscribe recording failed'],
+  '/suppressions/reply-optout': ['POST', 'plw_outreach_record_reply_optout', 'Reply opt-out recording failed'],
   '/suppressions': ['GET', 'plw_outreach_get_suppressions', 'Suppression retrieval failed'],
 };
 
@@ -44,16 +45,24 @@ export function routeFor(pathname) {
   return Object.hasOwn(ROUTES, suffix) ? suffix : null;
 }
 
+// An opt-out body: exactly { event_type, campaign_id, email, event_timestamp }, or null.
+function optOutArgs(p, eventType) {
+  if (!isObject(p) || Object.keys(p).length !== 4 || p.event_type !== eventType || p.campaign_id !== CAMPAIGN_ID
+    || typeof p.email !== 'string' || p.email.length > 254 || !EMAIL.test(p.email.trim())
+    || typeof p.event_timestamp !== 'string' || !Number.isFinite(Date.parse(p.event_timestamp))
+    || Date.parse(p.event_timestamp) > Date.now() + 300000) return null;
+  return { p_email: p.email.trim().toLowerCase(), p_campaign_id: p.campaign_id, p_event_timestamp: new Date(p.event_timestamp).toISOString() };
+}
+
 // Each POST route: the validated database arguments for a parsed body, or an error answer.
 const BUILD = {
   '/suppressions/unsubscribe': (p) => {
-    if (!isObject(p) || Object.keys(p).length !== 4 || p.event_type !== 'lead_unsubscribed' || p.campaign_id !== CAMPAIGN_ID
-      || typeof p.email !== 'string' || p.email.length > 254 || !EMAIL.test(p.email.trim())
-      || typeof p.event_timestamp !== 'string' || !Number.isFinite(Date.parse(p.event_timestamp))
-      || Date.parse(p.event_timestamp) > Date.now() + 300000) return error('Invalid unsubscribe payload', 400);
-    return { p_email: p.email.trim().toLowerCase(), p_campaign_id: p.campaign_id, p_event_type: p.event_type,
-      p_event_timestamp: new Date(p.event_timestamp).toISOString() };
+    const args = optOutArgs(p, 'lead_unsubscribed');
+    if (!args) return error('Invalid unsubscribe payload', 400);
+    return { p_email: args.p_email, p_campaign_id: args.p_campaign_id, p_event_type: p.event_type, p_event_timestamp: args.p_event_timestamp };
   },
+  // A reply asking to stop (Workflow 06, n8n/06-detect-reply-optout.js). Same effect as an unsubscribe.
+  '/suppressions/reply-optout': (p) => optOutArgs(p, 'reply_optout') ?? error('Invalid reply opt-out payload', 400),
   '/import/result': (p) => {
     if (!isObject(p) || Object.keys(p).length !== 5 || !isUuid(p.review_id) || !isUuid(p.reservation_id)
       || !['imported', 'import_failed'].includes(p.outcome)
@@ -227,6 +236,7 @@ const ANSWER = {
   },
 };
 ANSWER['/health'] = ANSWER[''];
+ANSWER['/suppressions/reply-optout'] = ANSWER['/suppressions/unsubscribe'];
 
 /**
  * One authenticated request. `rpc(name, args)` → { ok, data }.

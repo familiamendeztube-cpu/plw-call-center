@@ -80,6 +80,22 @@ test('reservation and validation identifiers are normalized; the unsubscribe con
   assert.equal((await call('/suppressions/unsubscribe', { body: { ...unsub, event_type: 'reply' }, rpc: answering({}) })).status, 400);
 });
 
+test('reply opt-out: exactly four fields, its own event type, and the same answer check as an unsubscribe', async () => {
+  const optout = { email: ' Owner@Fixture.test ', campaign_id: CAMPAIGN_ID, event_type: 'reply_optout', event_timestamp: '2026-12-15T10:00:00Z' };
+  const calls = [];
+  await call('/suppressions/reply-optout', { body: optout, rpc: answering({}, calls) });
+  assert.deepEqual(calls[0], { name: 'plw_outreach_record_reply_optout',
+    args: { p_email: 'owner@fixture.test', p_campaign_id: CAMPAIGN_ID, p_event_timestamp: '2026-12-15T10:00:00.000Z' } });
+  for (const bad of [{ ...optout, extra: 1 }, { ...optout, event_type: 'lead_unsubscribed' }, { ...optout, campaign_id: CONTACT },
+    { ...optout, email: 'not-an-email' }, { ...optout, event_timestamp: new Date(Date.now() + 3600000).toISOString() }]) {
+    const none = [];
+    assert.equal((await call('/suppressions/reply-optout', { body: bad, rpc: answering({}, none) })).status, 400, JSON.stringify(bad));
+    assert.equal(none.length, 0);
+  }
+  assert.equal((await call('/suppressions/reply-optout', { body: optout, rpc: answering({ status: 'success', email: 'owner@fixture.test' }) })).status,
+    502, 'an answer that does not confirm the suppression is refused');
+});
+
 test('a lead is stored with approved_for_outreach forced false and a low score demoted', async () => {
   const calls = [];
   await call('/leads', {

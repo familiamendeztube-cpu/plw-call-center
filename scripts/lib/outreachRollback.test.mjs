@@ -16,6 +16,21 @@ const DATA = `SELECT (SELECT count(*) FROM email_outreach.suppressions) AS suppr
   (SELECT string_agg(id || status || approved_for_outreach, ',' ORDER BY id) FROM email_outreach.leads) AS lead_states`;
 const B2B_OBJECTS = /policy_checks|import_batch|phone_suppressions|append_only|import_batches_guard|admin_events_action_check/;
 
+test('the reply opt-out rollback removes only its function and keeps the suppressions', async () => {
+  const b2b = await localFingerprint('b2b', { stripCr: true });
+  const db = await createTestDatabase({ stripCr: true });
+  try {
+    await seedOutreachFixtures(db);
+    await db.query(`SELECT public.plw_outreach_record_reply_optout('owner@fixture-rollback.test', '3ca4788a-d636-477d-af93-c67ae4425700', now())`);
+    const before = (await db.query(DATA)).rows[0];
+    await db.exec(sql('outreach_reply_optout_rollback.sql'));
+    assert.deepEqual(diffFingerprints(b2b, await fingerprintOf(db)), [], 'back to the B2B state exactly');
+    assert.deepEqual((await db.query(DATA)).rows[0], before, 'the recorded opt-out is kept');
+  } finally {
+    await db.close();
+  }
+});
+
 test('the B2B rollback restores the consent-only rules and keeps every record and decision', async () => {
   const recovery = await localFingerprint('recovery', { stripCr: true });
   const db = await createTestDatabase({ stripCr: true });
@@ -27,6 +42,7 @@ test('the B2B rollback restores the consent-only rules and keeps every record an
     await db.query(`INSERT INTO email_outreach.admin_events (actor_id, action, outcome) VALUES ('admin-1', 'policy.decide', 'success')`);
     const before = (await db.query(DATA)).rows[0];
 
+    await db.exec(sql('outreach_reply_optout_rollback.sql'));
     await db.exec(sql('outreach_b2b_rollback.sql'));
     const left = diffFingerprints(recovery, await fingerprintOf(db));
     assert.ok(left.length > 0 && left.every((line) => B2B_OBJECTS.test(line)),
@@ -45,7 +61,7 @@ test('the B2B rollback restores the consent-only rules and keeps every record an
   }
 });
 
-test('the full rollback (B2B first, then the admin module) removes only the additions and keeps every record', async () => {
+test('the full rollback (reply opt-outs, B2B, then the admin module) removes only the additions and keeps every record', async () => {
   const baseline = await localFingerprint('baseline', { stripCr: true });
   const db = await createTestDatabase({ stripCr: true });
   try {
@@ -54,6 +70,7 @@ test('the full rollback (B2B first, then the admin module) removes only the addi
                     VALUES ('admin-1', 'lead.approve', gen_random_uuid(), 'rejected', '{"code":"consent_required"}')`);
     const before = (await db.query(DATA)).rows[0];
 
+    await db.exec(sql('outreach_reply_optout_rollback.sql'));
     await db.exec(sql('outreach_b2b_rollback.sql'));
     await db.exec(sql('outreach_b2b_rollback_drop_tables.sql'));
     await db.exec(sql('outreach_admin_rollback.sql'));

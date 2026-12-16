@@ -1,4 +1,6 @@
 *.sh text eol=lf
 # New outreach SQL is LF, so a live function body matches the file byte for byte (the baseline mirror keeps CR).
 supabase/migrations/20261216120000_outreach_b2b_eligibility.sql text eol=lf
+supabase/migrations/20261216130000_outreach_reply_optout.sql text eol=lf
 scripts/sql/outreach_b2b_rollback*.sql text eol=lf
+scripts/sql/outreach_reply_optout_rollback.sql text eol=lf
