@@ -1,13 +1,14 @@
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ComplianceTab } from '@/features/outreach/components/ComplianceTab';
 import { ContentTab, EmailPreview, ImportsTab } from '@/features/outreach/components/ContentTab';
+import { FunnelTab } from '@/features/outreach/components/FunnelTab';
 import { LeadsTab } from '@/features/outreach/components/LeadsTab';
 import { ConsentDialog, RevokeDialog } from '@/features/outreach/components/shared';
 import { OutreachManagerPage } from '@/features/outreach/pages/OutreachManagerPage';
-import type { ContentReview, LeadDetail } from '@/features/outreach/services/outreachAdminService';
+import type { ContentReview, FunnelRow, LeadDetail } from '@/features/outreach/services/outreachAdminService';
 
 const api = vi.hoisted(() => ({
   overview: vi.fn(),
@@ -31,6 +32,9 @@ const api = vi.hoisted(() => ({
   createBatch: vi.fn(),
   revokeBatch: vi.fn(),
   recordDoNotCall: vi.fn(),
+  listFunnel: vi.fn(),
+  setFunnelStage: vi.fn(),
+  createCallback: vi.fn(),
 }));
 vi.mock('@/features/outreach/services/outreachAdminService', () => ({ outreachAdmin: api }));
 
@@ -579,6 +583,77 @@ describe('import batches', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Revoke batch' }));
     await user.click(within(dialog).getByRole('button', { name: 'Confirm: stop this batch now' }));
     expect(api.revokeBatch).toHaveBeenCalledExactlyOnceWith('bbbbbbbb-0000-4000-8000-000000000001', 'A reply asked us to stop.');
+  });
+});
+
+describe('funnel', () => {
+  const reply = { received_at: '2026-12-16T17:00:00Z', subject: 'Re: Quick question', snippet: 'Yes, call me tomorrow at 10.',
+    unibox_url: 'https://app.instantly.ai/app/unibox?thread=1', signal: 'reply' as const };
+  const checks = ['has_valid_us_phone', 'us_business', 'not_internal_test', 'not_on_do_not_call', 'not_on_call_center_do_not_call'];
+  const funnelRow = (extra: Partial<FunnelRow> = {}): FunnelRow => ({
+    contact_id: CONTACT, lead_id: LEAD, business_name: 'Fixture Roofing', email: 'owner@fixture-roofing.test', full_name: 'Dana',
+    city: 'Tampa', state: 'FL', stage: 'replied', needs_decision: true, is_internal_test: false, emailed: true, suppressed: false,
+    opted_out: false, reply_count: 1, replies: [reply], decisions: [],
+    call: { eligible: true, phone: '8135550100', channel: 'manual_call_only', checks: checks.map((key) => ({ key, ok: true })) },
+    callback: null, ...extra,
+  });
+  const page = (rows: FunnelRow[], unmatched: (typeof reply & { email: string })[] = []) => ({
+    total: rows.length, rows, unmatched,
+    counts: { needs_decision: 1, replied: 1, interested: 0, qualifying: 0, not_interested: 0, call_agreed: 0 },
+  });
+
+  it('shows replies with only Instantly links; "not interested" warns it is an email opt-out and needs a confirmation', async () => {
+    const user = userEvent.setup();
+    api.listFunnel.mockResolvedValue(page([funnelRow()], [{ ...reply, email: 'stranger@elsewhere.test', snippet: 'Who is this?',
+      unibox_url: 'https://evil.test/?app.instantly.ai' }]));
+    api.setFunnelStage.mockResolvedValue({ status: 'success' });
+    render(<FunnelTab />);
+    expect(await screen.findByText('Yes, call me tomorrow at 10.')).toBeTruthy();
+    expect(api.listFunnel).toHaveBeenCalledWith({ stage: 'needs_decision', page: 1 });
+    expect(screen.getAllByRole('link', { name: 'Open in Instantly' })).toHaveLength(1);
+    expect(screen.getByText('stranger@elsewhere.test')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Add qualification note' })).toHaveProperty('disabled', true);
+    await user.click(screen.getByRole('button', { name: 'Not interested' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Not interested' });
+    expect(within(dialog).getByText(/records an email opt-out/)).toBeTruthy();
+    await user.type(within(dialog).getByLabelText('Notes'), 'Said they are all set.');
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect(api.setFunnelStage).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole('button', { name: 'Confirm: opt out of email' }));
+    expect(api.setFunnelStage).toHaveBeenCalledExactlyOnceWith(CONTACT, 'not_interested', 'Said they are all set.');
+  });
+
+  it('never continues by email with someone who opted out; an open callback cannot be doubled', async () => {
+    api.listFunnel.mockResolvedValue(page([funnelRow({ stage: 'interested', suppressed: true,
+      callback: { prospect_id: LEAD, followup_id: CONTACT, due_at: '2026-12-17T18:00:00Z', phone: '+18135550100', completed: false } })]));
+    render(<FunnelTab />);
+    expect(await screen.findByText('opted out of email')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Interested' })).toHaveProperty('disabled', true);
+    expect(screen.getByRole('button', { name: 'Add qualification note' })).toHaveProperty('disabled', true);
+    expect(screen.getByRole('button', { name: 'Agreed to a call' })).toHaveProperty('disabled', true);
+    expect(screen.getByText(/Callback for Alejandro: .* \+18135550100 \(open\)/)).toBeTruthy();
+  });
+
+  it('a callback needs the agreed Pacific time, notes and a confirmation; the server decides phone eligibility', async () => {
+    const user = userEvent.setup();
+    api.listFunnel.mockResolvedValue(page([funnelRow({
+      call: { eligible: false, phone: null, channel: 'manual_call_only', checks: checks.map((key) => ({ key, ok: key !== 'has_valid_us_phone' })) },
+    })]));
+    api.createCallback.mockRejectedValue(new Error('This number cannot be called: it must be a valid US number of a US business, not an internal test, and on neither do-not-call list.'));
+    render(<FunnelTab />);
+    expect(await screen.findByText(/Listed number cannot be called \(has valid us phone\)/)).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Agreed to a call' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Agreed to a call' });
+    const create = within(dialog).getByRole('button', { name: 'Create callback' });
+    await user.type(within(dialog).getByLabelText('Notes for Alejandro'), 'Wants a quote for a new website.');
+    expect(create).toHaveProperty('disabled', true);
+    fireEvent.change(within(dialog).getByLabelText('Agreed call time (US Pacific)'), { target: { value: '2026-12-20T10:00' } });
+    await user.type(within(dialog).getByLabelText('Number the prospect gave (optional)'), '(813) 555-0104');
+    await user.click(create);
+    await user.click(within(dialog).getByRole('button', { name: 'Confirm: callback for Alejandro' }));
+    expect(api.createCallback).toHaveBeenCalledExactlyOnceWith({ contactId: CONTACT, dueAt: '2026-12-20T18:00:00.000Z',
+      phone: '(813) 555-0104', notes: 'Wants a quote for a new website.' });
+    expect(await within(dialog).findByRole('alert')).toHaveProperty('textContent', expect.stringMatching(/cannot be called/));
   });
 });
 

@@ -2,7 +2,8 @@
 
 **Verdict (2026-12-16, late): not ready.** Backend live and matching `main` (B2B rules, reply opt-outs). Workflow 07
 (reply opt-outs) is published; Workflow 06 is mock-only; monitoring (Workflow 08) is written but not in n8n. The dashboard
-still waits for a Bolt publish. All nine policy checks are `unverified`, so no contact is email-eligible (live: 0). The
+still waits for a Bolt publish. The email-first funnel (Funnel tab, callbacks for Alejandro) is built and tested on
+`feat/outreach-email-funnel`, not deployed. All nine policy checks are `unverified`, so no contact is email-eligible (live: 0). The
 Instantly campaign is paused and must stay paused. No lead in the database would qualify even after every policy is
 verified (see 7). None may be marked verified without the evidence below.
 
@@ -13,11 +14,11 @@ review the template and the sources before the first send.
 
 | Check | Result |
 |---|---|
-| `node --test "scripts/**/*.test.mjs"` (PGlite, every migration replayed) | 628/628 (with reply opt-outs and the Workflow 07/08 monitoring nodes) |
-| `npx vitest run` | 168/168 (28 files) |
+| `node --test "scripts/**/*.test.mjs"` (PGlite, every migration replayed) | 637/637 (with reply opt-outs, the Workflow 07/08 monitoring nodes and the funnel) |
+| `npx vitest run` | 171/171 (28 files) |
 | `npm run test:concurrency` (Docker, Postgres 17) | 10/10, including 6 simultaneous batch creations, 6 simultaneous reservations, revocation during a reservation |
-| `scripts/lib/outreachWorkflows.test.mjs`: the `n8n/` node code run against the real API handlers and database | 01 → 02 → 03 end to end; revoked batch records `import_failed`; the v13 API imports nothing; 07 reply opt-outs reach Suppressions, other replies go to a person with a deadline; 08 alerts on failed runs and failed Instantly deliveries |
-| `npm run typecheck`, `npm run build`, ESLint | clean |
+| `scripts/lib/outreachWorkflows.test.mjs`: the `n8n/` node code run against the real API handlers and database | 01 → 02 → 03 end to end; revoked batch records `import_failed`; the v13 API imports nothing; 07 reply opt-outs reach Suppressions, other replies go to a person with a deadline; 08 alerts on failed runs and failed Instantly deliveries; non-opt-out replies stored once through `POST /replies` |
+| `npm run typecheck`, `npm run build`, ESLint on the outreach files | clean (`eslint .` reports 7 errors and 2 warnings in call-center files this work does not touch) |
 
 ## 2. Deploy
 
@@ -33,6 +34,7 @@ review the template and the sources before the first send.
 | `main` | 04bb7ec (reply opt-outs); monitoring on `feat/outreach-monitoring` |
 | Outreach Manager screen | **waiting for the Bolt publish** (the live bundle has no Compliance tab or batches yet) |
 | Reply opt-outs (20261216130000 + `plw-outreach-api` v15 with `/suppressions/reply-optout`) | **live 12-16**: migration applied and recorded, `--through reply` no drift, v15 code identical to `main`, requests without the token refused (401) |
+| Email-first funnel (20261217120000, `outreach-admin` funnel actions, `plw-outreach-api` `POST /replies`, Workflow 07 step 5, **Funnel** tab) | **not deployed**: branch `feat/outreach-email-funnel`; steps in OUTREACH-B2B-ELIGIBILITY.md (Deploy, step 11) |
 
 Never `supabase db push`. Records on live are unchanged: 1 consent record, 3 suppressions, 1 imported review, 0 batches.
 
@@ -80,6 +82,7 @@ Never `supabase db push`. Records on live are unchanged: 1 consent record, 3 sup
 | 7 | Fresh leads: no lead in the database qualifies; one Workflow 01 run (one trade, one city) | owner | yes (Outscraper and Anthropic spend) |
 | 8 | Compliance decisions with evidence, one per requirement and source | owner | yes |
 | 9 | First five-lead pilot (section 7), and later resuming the campaign | owner | **yes, each step** |
+| 10 | Email funnel: apply migration 20261217120000, deploy `outreach-admin` and `plw-outreach-api`, add Workflow 07 step 5, Bolt publish | Claude (database, functions) / owner (n8n, Bolt) | **yes** |
 
 ## 7. Controlled end-to-end test and first five-lead pilot (nothing here has been started)
 
@@ -123,6 +126,7 @@ This address is not an internal test contact, so it counts as one real suppressi
 | Batch | **one batch of exactly the 5 approved openings**, 24-hour expiry, notes naming the owner's approval |
 | Import | Workflow 03 run **once, by hand** (5 per run); the 5 leads checked in the **paused** campaign (custom variables `plw_review_id`, `personalizedOpening`) |
 | Sending | only after the owner resumes the campaign by hand; one mailbox; daily limit 5; first step only (no follow-ups) for the first week |
+| Replies | each one read by its date and decided in **Funnel**: interested and qualification notes by email; *not interested* = opt-out; a callback for Alejandro only when the prospect agreed to a call and the number passes phone eligibility |
 | Watch daily | Workflow 08 alerts, *Flag Reply For Person* alerts (each read by its date), bounces, spam complaints, Suppressions vs Instantly blocklist |
 | Stop at once if | any spam complaint, bounce rate over 3%, an opt-out missing from Suppressions or the blocklist, an URGENT alert not explained the same day, or an opening with a wrong fact. Stop = set any requirement to *unverified* in **Compliance** (blocks every listing, reservation and final check) and pause the campaign |
 | Pass | 0 complaints, bounces under 2%, every opt-out synced within 15 minutes, every opening factually correct |

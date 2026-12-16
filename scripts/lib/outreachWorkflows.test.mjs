@@ -243,19 +243,35 @@ test('workflow 07: a reply asking to stop is suppressed automatically; quoted fo
 test('workflow 07: every reply that is not an automatic opt-out goes to a person within 2 business days', async () => {
   const flag = codeNode('07-flag-reply-for-person.js');
   const friday = '2026-12-18T15:00:00.000Z';
-  const [plain, soft, unrecorded, unwrapped] = jsonOf(await flag(items([
-    { body: { lead_email: 'owner@fixture-wf01-a.test', timestamp: friday, reply_text_snippet: 'What does it cost?', unibox_url: 'https://app.instantly.ai/unibox/x' }, optout: false, needs_person: false },
-    { body: { lead_email: 'owner@fixture-wf01-d.test', timestamp: friday, reply_text: 'No thanks, we\u2019re all set.' }, optout: false, needs_person: false },
-    { body: { lead_email: null, timestamp: friday, reply_text: 'Remove me' }, optout: true, needs_person: true, request: null },
-    { lead_email: 'x@fixture.test', timestamp: 'not a time', reply_text: 'Sounds good' },
+  const [plain, soft, unrecorded, unwrapped, other] = jsonOf(await flag(items([
+    { body: { campaign_id: F.CAMPAIGN, lead_email: ' Owner@fixture-wf01-a.test', timestamp: friday, reply_subject: 'Re: Quick question',
+      reply_text_snippet: 'What does it cost?', unibox_url: 'https://app.instantly.ai/unibox/x' }, optout: false, needs_person: false },
+    { body: { campaign_id: F.CAMPAIGN, lead_email: 'owner@fixture-wf01-d.test', timestamp: friday, reply_text: 'No thanks, we\u2019re all set.',
+      unibox_url: 'https://elsewhere.test/x' }, optout: false, needs_person: false },
+    { body: { campaign_id: F.CAMPAIGN, lead_email: null, timestamp: friday, reply_text: 'Remove me' }, optout: true, needs_person: true, request: null },
+    { campaign_id: F.CAMPAIGN, lead_email: 'x@fixture.test', timestamp: 'not a time', reply_text: 'Sounds good' },
+    { campaign_id: '99999999-9999-4999-8999-999999999999', lead_email: 'x@fixture.test', timestamp: friday, reply_text: 'Sounds good' },
   ])));
   assert.deepEqual([plain.priority, plain.due, plain.needs_person], ['reply', '2026-12-22', true], 'Friday + 2 business days = Tuesday');
   assert.match(plain.text, /unibox\/x/);
+  assert.deepEqual(plain.record, { event_type: 'reply_received', campaign_id: F.CAMPAIGN, email: 'owner@fixture-wf01-a.test', event_timestamp: friday,
+    subject: 'Re: Quick question', snippet: 'What does it cost?', unibox_url: 'https://app.instantly.ai/unibox/x', signal: 'reply' });
   assert.equal(soft.priority, 'ambiguous');
+  assert.deepEqual([soft.record.signal, soft.record.unibox_url], ['ambiguous', null], 'only Instantly links are stored');
   assert.match(soft.subject, /^\[Ambiguous reply\] owner@fixture-wf01-d\.test: read by 2026-12-22$/);
-  assert.deepEqual([unrecorded.priority, unrecorded.lead_email], ['ambiguous', null]);
+  assert.deepEqual([unrecorded.priority, unrecorded.lead_email, unrecorded.record], ['ambiguous', null, null]);
   assert.match(unrecorded.text, /could not be recorded automatically/);
   assert.match(unwrapped.due, /^\d{4}-\d{2}-\d{2}$/, 'a bad timestamp still gets a deadline');
+  assert.deepEqual([unwrapped.record, other.record], [null, null], 'no usable time, or another campaign: alert only');
+
+  // POST /replies stores it once, through the real gateway and database; nothing about sending changes.
+  await inTransaction(db, async ({ service }) => {
+    const n8n = http(service);
+    const record = { ...plain.record, event_timestamp: new Date(Date.now() - 60000).toISOString() };
+    const stored = await n8n.post('/replies', record);
+    assert.deepEqual([stored.status, stored.matched, stored.sending_enabled], ['success', false, false]);
+    assert.equal((await n8n.post('/replies', record)).status, 'duplicate', 'a retried webhook is stored once');
+  });
 });
 
 test('workflow 08: failed runs and failed Instantly deliveries raise alerts; opt-out paths are urgent', async () => {
@@ -289,10 +305,10 @@ test('workflow 08: failed runs and failed Instantly deliveries raise alerts; opt
 test('the workflow code holds no review IDs, enables nothing and reads no other node it does not name', () => {
   const uuid = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
   const MONITORING = ['07-flag-reply-for-person.js', '08-format-workflow-error.js', '08-check-failed-webhooks.js'];
-  for (const file of ['02-route-review-answer.js', '03-authorize-batch-import.js', '03-confirm-final-check.js', ...MONITORING]) {
+  for (const file of ['02-route-review-answer.js', '03-authorize-batch-import.js', '03-confirm-final-check.js', ...MONITORING.slice(1)]) {
     assert.deepEqual(source(file).match(uuid), null, `${file} has no hard-coded IDs`);
   }
-  for (const file of ['02-build-review-payload.js', '07-detect-reply-optout.js']) {
+  for (const file of ['02-build-review-payload.js', '07-detect-reply-optout.js', '07-flag-reply-for-person.js']) {
     assert.deepEqual(source(file).match(uuid), [F.CAMPAIGN], `${file}: only the campaign ID`);
   }
   for (const file of ['02-build-review-payload.js', '02-route-review-answer.js', '03-authorize-batch-import.js', '03-confirm-final-check.js',

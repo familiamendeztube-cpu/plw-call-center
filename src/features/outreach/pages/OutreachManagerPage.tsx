@@ -27,6 +27,7 @@ import { TextField } from '@/components/ui/TextField';
 import { MetricCard } from '@/features/admin/components/MetricCard';
 import { ComplianceTab } from '@/features/outreach/components/ComplianceTab';
 import { ContentTab, ImportsTab } from '@/features/outreach/components/ContentTab';
+import { FunnelTab } from '@/features/outreach/components/FunnelTab';
 import { LeadsTab, Select } from '@/features/outreach/components/LeadsTab';
 import {
   ConsentDialog,
@@ -49,6 +50,7 @@ const TABS = [
   { id: 'consent', label: 'Consent' },
   { id: 'content', label: 'AI content' },
   { id: 'imports', label: 'Imports' },
+  { id: 'funnel', label: 'Funnel' },
   { id: 'suppressions', label: 'Suppressions' },
   { id: 'audit', label: 'Audit' },
 ] as const;
@@ -63,7 +65,7 @@ export function OutreachManagerPage() {
     <div className="flex flex-col gap-6 p-4 sm:p-6 lg:p-8" lang="en">
       <PageHeader
         title="Outreach Manager"
-        description="US B2B email outreach: verify policies, qualify leads, check AI openings and authorize small import batches. Nothing here sends email or launches a campaign."
+        description="US B2B email outreach: verify policies, qualify leads, check AI openings, authorize small import batches and work the replies. Nothing here sends email or launches a campaign."
       />
       <div role="tablist" aria-label="Outreach Manager sections" className="flex flex-wrap gap-2">
         {TABS.map((item) => (
@@ -93,6 +95,7 @@ export function OutreachManagerPage() {
           {tab === 'consent' ? <ConsentTab /> : null}
           {tab === 'content' ? <ContentTab /> : null}
           {tab === 'imports' ? <ImportsTab /> : null}
+          {tab === 'funnel' ? <FunnelTab /> : null}
           {tab === 'suppressions' ? <SuppressionsTab /> : null}
           {tab === 'audit' ? <AuditTab /> : null}
         </div>

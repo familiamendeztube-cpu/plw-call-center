@@ -23,6 +23,7 @@ const THROUGH = {
   recovery: '20261215120001', // ... and 20261215120000_outreach_reservation_recovery
   b2b: '20261216120001', // ... and 20261216120000_outreach_b2b_eligibility
   reply: '20261216130001', // ... and 20261216130000_outreach_reply_optout
+  funnel: '20261217120001', // ... and 20261217120000_outreach_email_funnel
 };
 
 function arg(name, fallback) {
@@ -86,7 +87,7 @@ export function diffFingerprints(live, local) {
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const through = arg('--through', 'admin');
-  if (!THROUGH[through]) throw new Error('--through must be baseline, admin, recovery or b2b');
+  if (!THROUGH[through]) throw new Error(`--through must be one of: ${Object.keys(THROUGH).join(', ')}`);
   const [live, local] = [liveFingerprint(), await localFingerprint(through)];
   const differences = diffFingerprints(live, local);
   const counted = (fp) =>

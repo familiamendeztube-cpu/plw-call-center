@@ -250,6 +250,51 @@ test('batch and policy refusals become fixed messages, with the refused openings
   assert.equal(odd.body.refused, undefined, 'refused ids must be UUIDs');
 });
 
+test('funnel: listed arguments only, a call time inside 45 days, and fixed messages for every refusal', async () => {
+  const due = new Date(Date.now() + 86_400_000);
+  const cases = [
+    [{ action: 'list_funnel' }, 'plw_outreach_admin_list_funnel', { p_stage: null, p_limit: 25, p_offset: 0 }],
+    [{ action: 'list_funnel', stage: 'needs_decision', page: 2 }, 'plw_outreach_admin_list_funnel', { p_stage: 'needs_decision', p_limit: 25, p_offset: 25 }],
+    [{ action: 'set_funnel_stage', contactId: CONTACT_ID, stage: 'qualifying', notes: ' Budget $1,500. ' },
+      'plw_outreach_admin_set_funnel_stage', { p_contact_id: CONTACT_ID, p_stage: 'qualifying', p_notes: 'Budget $1,500.' }],
+    [{ action: 'create_callback', contactId: CONTACT_ID, dueAt: due.toISOString().replace('Z', '+00:00'), phone: ' (813) 555-0104 ', notes: ' Call at 10. ' },
+      'plw_outreach_admin_create_callback', { p_contact_id: CONTACT_ID, p_due_at: due.toISOString(), p_phone: '(813) 555-0104', p_notes: 'Call at 10.' }],
+    [{ action: 'create_callback', contactId: CONTACT_ID, dueAt: due.toISOString(), phone: '', notes: 'Call at 10.' },
+      'plw_outreach_admin_create_callback', { p_contact_id: CONTACT_ID, p_due_at: due.toISOString(), p_phone: null, p_notes: 'Call at 10.' }],
+  ];
+  for (const [body, name, args] of cases) {
+    const { rpc, calls } = fakeRpc();
+    assert.equal((await run(body, { rpc })).status, 200, JSON.stringify(body));
+    assert.deepEqual(calls, [{ name, args }], JSON.stringify(body));
+  }
+  const callback = { action: 'create_callback', contactId: CONTACT_ID, dueAt: due.toISOString(), notes: 'Call at 10.' };
+  const bad = [
+    { action: 'list_funnel', stage: 'won' },
+    { action: 'set_funnel_stage', contactId: CONTACT_ID, stage: 'call_agreed', notes: 'Use create_callback.' },
+    { action: 'set_funnel_stage', contactId: CONTACT_ID, stage: 'interested', notes: 'ok' },
+    { action: 'set_funnel_stage', contactId: CONTACT_ID, stage: 'interested', notes: 'Fine.', decidedBy: 'admin-1' },
+    { ...callback, dueAt: new Date(Date.now() - 2 * 3_600_000).toISOString() },
+    { ...callback, dueAt: new Date(Date.now() + 46 * 86_400_000).toISOString() },
+    { ...callback, dueAt: '2026-12-20 10:00' },
+    { ...callback, phone: '813-555-0104; DROP TABLE' },
+    { ...callback, notes: '' },
+    { ...callback, agentId: 'agent-1' },
+  ];
+  for (const body of bad) {
+    const { rpc, calls } = fakeRpc();
+    assert.equal((await run(body, { rpc })).status, 400, JSON.stringify(body).slice(0, 120));
+    assert.equal(calls.length, 0, JSON.stringify(body).slice(0, 120));
+  }
+  for (const [code, status] of [['not_emailed', 422], ['no_reply', 422], ['contact_opted_out', 422], ['already_in_stage', 409],
+    ['mark_interested_first', 422], ['invalid_due_at', 422], ['callback_exists', 409], ['phone_not_eligible', 422],
+    ['agent_unavailable', 409], ['phone_belongs_to_other_customer', 409]]) {
+    const { rpc } = fakeRpc({ plw_outreach_admin_create_callback: { data: { status: 'rejected', code, detail: { checks: [] } } } });
+    const result = await run(callback, { rpc });
+    assert.deepEqual([result.status, result.body.code, result.body.detail], [status, code, undefined], code);
+    assert.doesNotMatch(result.body.error, /refused\.$/, `${code} has its own message`);
+  }
+});
+
 test('the contact refusal no longer asks for opt-in consent', async () => {
   const { rpc } = fakeRpc({ plw_outreach_admin_approve_lead: { data: { status: 'rejected', code: 'contact_not_eligible' } } });
   const result = await run({ action: 'approve_lead', leadId: LEAD_ID, contactId: CONTACT_ID, notes: 'Looks good.' }, { rpc });

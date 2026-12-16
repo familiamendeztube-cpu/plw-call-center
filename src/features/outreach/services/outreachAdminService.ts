@@ -291,6 +291,59 @@ export interface AuditRow {
   is_internal_test: boolean;
 }
 
+/** Funnel: replied (no decision yet) → the latest decision. A call is handed over only through createCallback. */
+export type FunnelStage = 'replied' | 'interested' | 'qualifying' | 'not_interested' | 'call_agreed';
+export type FunnelView = 'needs_decision' | FunnelStage;
+export type FunnelDecisionStage = 'interested' | 'qualifying' | 'not_interested';
+
+export interface FunnelReply {
+  received_at: string;
+  subject: string;
+  snippet: string;
+  unibox_url: string | null;
+  signal: 'reply' | 'ambiguous';
+}
+
+export interface FunnelRow {
+  contact_id: string;
+  lead_id: string;
+  business_name: string | null;
+  email: string;
+  full_name: string | null;
+  city: string | null;
+  state: string | null;
+  stage: FunnelStage;
+  /** A reply arrived after the last decision (or there is no decision yet). */
+  needs_decision: boolean;
+  is_internal_test: boolean;
+  emailed: boolean;
+  suppressed: boolean;
+  opted_out: boolean;
+  reply_count: number;
+  replies: FunnelReply[];
+  decisions: {
+    stage: Exclude<FunnelStage, 'replied'>;
+    notes: string;
+    decided_by: string;
+    decided_at: string;
+    callback_due_at: string | null;
+  }[];
+  /** Phone eligibility of the listed number, plus the call center's own do-not-call list. */
+  call: PhoneEligibility & { phone: string | null };
+  callback: {
+    prospect_id: string;
+    followup_id: string;
+    due_at: string;
+    phone: string;
+    completed: boolean;
+  } | null;
+}
+
+export interface FunnelPage extends Page<FunnelRow> {
+  counts: Record<FunnelView, number>;
+  unmatched: (FunnelReply & { email: string })[];
+}
+
 const call = <T>(action: string, body: Record<string, unknown> = {}) =>
   callStaffFunction('outreach-admin', { action, ...body }) as Promise<T>;
 
@@ -355,6 +408,12 @@ export const outreachAdmin = {
   revokeBatch: (batchId: string, reason: string) =>
     call<{ in_flight: number; imported: number }>('revoke_batch', { batchId, reason }),
   recordDoNotCall: (leadId: string, reason: string) => call('record_do_not_call', { leadId, reason }),
+  listFunnel: (filters: { stage?: FunnelView | ''; page: number }) =>
+    call<FunnelPage>('list_funnel', dropEmpty(filters)),
+  setFunnelStage: (contactId: string, stage: FunnelDecisionStage, notes: string) =>
+    call('set_funnel_stage', { contactId, stage, notes }),
+  createCallback: (input: { contactId: string; dueAt: string; phone?: string; notes: string }) =>
+    call<{ prospect_id: string; due_at: string; phone: string }>('create_callback', dropEmpty(input)),
   reconcileImport: (reviewId: string, instantlyLeadId: string) =>
     call('reconcile_import', { reviewId, instantlyLeadId: instantlyLeadId.trim().toLowerCase() }),
 };

@@ -91,6 +91,9 @@ const EVERY_WRAPPER = [
   ['SELECT public.plw_outreach_admin_create_import_batch($1,$2,$3)', [[F.OTHER_UUID], 4, 'First small batch.']],
   ['SELECT public.plw_outreach_admin_revoke_import_batch($1,$2)', [F.OTHER_UUID, 'Paused for a check.']],
   ['SELECT public.plw_outreach_admin_record_do_not_call($1,$2)', [F.leadReady, 'Asked not to be called.']],
+  ['SELECT public.plw_outreach_admin_list_funnel()', []],
+  ['SELECT public.plw_outreach_admin_set_funnel_stage($1,$2,$3)', [F.contactReady, 'interested', 'Asked for the price.']],
+  ['SELECT public.plw_outreach_admin_create_callback($1,$2,NULL,$3)', [F.contactReady, new Date(Date.now() + 86400000).toISOString(), 'Agreed to a call.']],
 ];
 const gatewayHeader = (value) => JSON.stringify({ 'x-plw-outreach-gateway': value });
 const BAD_GATEWAY = {
@@ -119,6 +122,8 @@ const sideEffects = (asPostgres) =>
     (SELECT count(*) FROM email_outreach.suppressions) AS suppressions,
     (SELECT count(*) FROM email_outreach.phone_suppressions) AS phone_suppressions,
     (SELECT count(*) FROM email_outreach.import_batches) AS batches,
+    (SELECT count(*) FROM email_outreach.funnel_events) AS funnel,
+    (SELECT count(*) FROM public.followups) AS followups,
     (SELECT string_agg(key || status, ',' ORDER BY key) FROM email_outreach.policy_checks) AS policies,
     (SELECT string_agg(id || status || approved_for_outreach, ',' ORDER BY id) FROM email_outreach.leads) AS leads,
     (SELECT string_agg(id || consent_status, ',' ORDER BY id) FROM email_outreach.contacts) AS contacts`);

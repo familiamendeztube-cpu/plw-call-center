@@ -15,6 +15,8 @@ const REVIEW_STATUSES = ['pending_review', 'approved', 'rejected'];
 const IMPORT_VIEWS = ['awaiting', 'authorized', 'reserved', 'imported', 'failed', 'reconciliation'];
 const POLICY_KEY = /^(requirement|lead_source|contact_source):[a-z0-9_]{1,40}$/;
 const POLICY_STATUSES = ['verified', 'rejected', 'unverified'];
+const FUNNEL_VIEWS = ['needs_decision', 'replied', 'interested', 'qualifying', 'not_interested', 'call_agreed'];
+const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
 const AUDIT_KINDS = ['lead_approval', 'content_review', 'consent_recorded', 'consent_revoked', 'import', 'suppression', 'admin_event'];
 
 export const GENERIC_ERROR = 'Could not complete the request. Try again.';
@@ -57,6 +59,16 @@ const REJECTIONS = {
   batch_already_revoked: [409, 'This batch was already revoked.'],
   no_valid_phone: [422, 'This lead has no valid US phone number.'],
   already_do_not_call: [409, 'This number is already on the do-not-call list.'],
+  not_emailed: [422, 'Only contacts this engine emailed (an imported opening) are in the funnel.'],
+  no_reply: [422, 'This contact has not replied yet.'],
+  contact_opted_out: [422, 'This contact opted out of email: do not continue by email.'],
+  already_in_stage: [409, 'The contact is already at that stage.'],
+  mark_interested_first: [422, 'Mark the contact interested before qualifying.'],
+  invalid_due_at: [422, 'The call time must be between one hour ago and 45 days from now.'],
+  callback_exists: [409, 'Alejandro already has an open callback for this contact.'],
+  phone_not_eligible: [422, 'This number cannot be called: it must be a valid US number of a US business, not an internal test, and on neither do-not-call list.'],
+  agent_unavailable: [409, 'Alejandro (agent-2) is not enabled. Nothing was created.'],
+  phone_belongs_to_other_customer: [409, 'This number is already a customer in the call center. Handle the call there; nothing was created.'],
   constraint: [422, 'The database refused this change.'],
 };
 
@@ -141,7 +153,7 @@ const ACTIONS = {
   record_consent: {
     fields: ['contactId', 'channel', 'statement', 'evidenceReference', 'consentGivenAt'],
     build: (b, now) => {
-      const at = typeof b.consentGivenAt === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/.test(b.consentGivenAt)
+      const at = typeof b.consentGivenAt === 'string' && ISO_TIME.test(b.consentGivenAt)
         ? Date.parse(b.consentGivenAt) : NaN;
       if (!isUuid(b.contactId) || !CHANNELS.includes(b.channel) || !text(b.statement, 10, 2000)
         || !text(b.evidenceReference, 3, 500) || !Number.isFinite(at) || at > now + 60_000 || at < Date.parse('2000-01-01T00:00:00Z')) return null;
@@ -213,6 +225,31 @@ const ACTIONS = {
     build: (b) => (isUuid(b.leadId) && text(b.reason, 3, 1000)
       ? ['plw_outreach_admin_record_do_not_call', { p_lead_id: b.leadId, p_reason: b.reason.trim() }]
       : null),
+  },
+  list_funnel: {
+    fields: ['stage', 'page', 'pageSize'],
+    build: (b) => {
+      const paging = page(b);
+      if (!paging || !optionalOneOf(b.stage, FUNNEL_VIEWS)) return null;
+      return ['plw_outreach_admin_list_funnel', { p_stage: b.stage ?? null, ...paging }];
+    },
+  },
+  set_funnel_stage: {
+    fields: ['contactId', 'stage', 'notes'],
+    build: (b) => (isUuid(b.contactId) && ['interested', 'qualifying', 'not_interested'].includes(b.stage) && text(b.notes, 3, 2000)
+      ? ['plw_outreach_admin_set_funnel_stage', { p_contact_id: b.contactId, p_stage: b.stage, p_notes: b.notes.trim() }]
+      : null),
+  },
+  // The prospect agreed to a call: a callback for Alejandro, if the number passes phone eligibility (checked by the database).
+  create_callback: {
+    fields: ['contactId', 'dueAt', 'phone', 'notes'],
+    build: (b, now) => {
+      const at = typeof b.dueAt === 'string' && ISO_TIME.test(b.dueAt) ? Date.parse(b.dueAt) : NaN;
+      if (!isUuid(b.contactId) || !text(b.notes, 3, 2000) || !Number.isFinite(at) || at < now - 3_600_000 || at > now + 45 * 86_400_000
+        || !(b.phone === undefined || b.phone === null || (typeof b.phone === 'string' && /^[0-9 ()+.-]{0,40}$/.test(b.phone)))) return null;
+      return ['plw_outreach_admin_create_callback', { p_contact_id: b.contactId, p_due_at: new Date(at).toISOString(),
+        p_phone: blank(b.phone), p_notes: b.notes.trim() }];
+    },
   },
   reconcile_import: { fields: ['reviewId', 'instantlyLeadId'], build: (b) => (isUuid(b.reviewId) && isUuid(b.instantlyLeadId) ? ['plw_outreach_admin_get_review', { p_review_id: b.reviewId }] : null) },
 };

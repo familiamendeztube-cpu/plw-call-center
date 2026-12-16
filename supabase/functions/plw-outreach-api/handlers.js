@@ -1,4 +1,4 @@
-// plw-outreach-api request logic (n8n Workflows 01–04 and 06). Pure module: index.ts checks the n8n
+// plw-outreach-api request logic (n8n Workflows 01–04 and 07). Pure module: index.ts checks the n8n
 // token and injects `rpc` (PostgREST with the server key), so scripts/lib/outreachApi*.test.mjs can
 // run it with fakes or against the real database functions.
 //
@@ -35,6 +35,7 @@ const ROUTES = {
   '/suppressions/unsubscribe': ['POST', 'plw_outreach_record_unsubscribe', 'Unsubscribe recording failed'],
   '/suppressions/reply-optout': ['POST', 'plw_outreach_record_reply_optout', 'Reply opt-out recording failed'],
   '/suppressions': ['GET', 'plw_outreach_get_suppressions', 'Suppression retrieval failed'],
+  '/replies': ['POST', 'plw_outreach_record_reply', 'Reply recording failed'],
 };
 
 export function routeFor(pathname) {
@@ -61,8 +62,18 @@ const BUILD = {
     if (!args) return error('Invalid unsubscribe payload', 400);
     return { p_email: args.p_email, p_campaign_id: args.p_campaign_id, p_event_type: p.event_type, p_event_timestamp: args.p_event_timestamp };
   },
-  // A reply asking to stop (Workflow 06, n8n/06-detect-reply-optout.js). Same effect as an unsubscribe.
+  // A reply asking to stop (Workflow 07, n8n/07-detect-reply-optout.js). Same effect as an unsubscribe.
   '/suppressions/reply-optout': (p) => optOutArgs(p, 'reply_optout') ?? error('Invalid reply opt-out payload', 400),
+  // Any other reply, for the funnel (Workflow 07, the `record` of n8n/07-flag-reply-for-person.js). Stored only.
+  '/replies': (p) => {
+    const keys = ['event_type', 'campaign_id', 'email', 'event_timestamp', 'subject', 'snippet', 'unibox_url', 'signal'];
+    const args = isObject(p) && Object.keys(p).length === keys.length && keys.every((k) => Object.hasOwn(p, k))
+      && optOutArgs({ event_type: p.event_type, campaign_id: p.campaign_id, email: p.email, event_timestamp: p.event_timestamp }, 'reply_received');
+    if (!args || typeof p.subject !== 'string' || p.subject.length > 300 || typeof p.snippet !== 'string' || p.snippet.length > 2000
+      || !(p.unibox_url === null || (typeof p.unibox_url === 'string' && p.unibox_url.length <= 500 && p.unibox_url.startsWith('https://app.instantly.ai/')))
+      || !['reply', 'ambiguous'].includes(p.signal)) return error('Invalid reply payload', 400);
+    return { ...args, p_subject: p.subject, p_snippet: p.snippet, p_unibox_url: p.unibox_url, p_signal: p.signal };
+  },
   '/import/result': (p) => {
     if (!isObject(p) || Object.keys(p).length !== 5 || !isUuid(p.review_id) || !isUuid(p.reservation_id)
       || !['imported', 'import_failed'].includes(p.outcome)
@@ -234,6 +245,11 @@ const ANSWER = {
     return reply({ status: r.status, lead_id: r.lead_id, business_name: r.business_name, contacts_saved: r.contacts_saved,
       approved_for_outreach: qualified, auto_qualified: qualified });
   },
+};
+ANSWER['/replies'] = (r, args) => {
+  if (!['success', 'duplicate'].includes(r?.status) || r.email !== args.p_email || typeof r.matched !== 'boolean' || r.sending_enabled !== false
+    || (r.status === 'success' ? !isUuid(r.reply_id) : r.reply_id !== null)) return unexpected('Unexpected reply response');
+  return reply({ status: r.status, reply_id: r.reply_id, email: r.email, matched: r.matched, sending_enabled: false });
 };
 ANSWER['/health'] = ANSWER[''];
 ANSWER['/suppressions/reply-optout'] = ANSWER['/suppressions/unsubscribe'];

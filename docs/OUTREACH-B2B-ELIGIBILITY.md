@@ -42,6 +42,7 @@ every request and answer. Routes, auth and limits are unchanged.
 | `POST /import/validate` | | also `batch_id`, `batch_authorized`, `eligibility_basis` |
 | `/import/result`, `/suppressions`, `/suppressions/unsubscribe`, `/leads/check`, health | | **unchanged** (Workflow 04 needs no change) |
 | `POST /suppressions/reply-optout` (migration `20261216130000`) | | **new**: exactly `{ event_type: "reply_optout", campaign_id, email, event_timestamp }`. Same effect as an unsubscribe (suppress, opt out, revoke consent; Workflow 04 blocklists it), recorded as reason `reply_optout`, source `instantly_reply` |
+| `POST /replies` (migration `20261217120000`) | | **new**: exactly `{ event_type: "reply_received", campaign_id, email, event_timestamp, subject (≤300), snippet (≤2000), unibox_url (null or `https://app.instantly.ai/…`), signal ("reply" or "ambiguous") }`. Stores the reply for the funnel, once per address and time (`duplicate` on a retry). Stores only: changes no consent, suppression or eligibility |
 
 ## n8n changes
 
@@ -97,6 +98,9 @@ webhook; 4/4 live safety tests reported. Its export is not in this repo, so chec
    (`{{ $json.subject }}`, `{{ $json.text }}`). Every reply that is not an automatic opt-out is read by a person
    within 2 business days; a soft no ("no thanks", "we're all set") is marked **ambiguous**: if in doubt, it is an
    opt-out (**Record opt-out**).
+5. After *Flag Reply For Person*: an IF node on `{{ $json.record }}` (is not empty) → HTTP Request `POST /replies` with
+   body `{{ $json.record }}` and the usual token. The reply then shows in **Funnel**. `record` is null for another
+   campaign, no usable address or time, and for an opt-out that could not be recorded (that one stays an alert).
 
 `requirement:reply_optout_tested` stays unverified until a real "please stop" reply has gone through Workflow 07 in a
 test campaign and the address shows in **Suppressions** with source `instantly_reply`.
@@ -126,6 +130,20 @@ test campaign and the address shows in **Suppressions** with source `instantly_r
 - **AI content**: *automatic* and *flagged* badges, and why an opening needs a person.
 - **Imports**: *Awaiting batch* (select up to 25, then **Authorize batch**), *Authorized*, the batch list and
   **Revoke batch**.
+- **Funnel** (migration `20261217120000`): the email-first sales funnel. Replies stored by Workflow 07, for contacts this
+  engine emailed (an imported opening; nothing enters from outside the gated pipeline). A person reads each reply and
+  decides, with notes, audited (`funnel.stage`):
+  - **Interested**, then **Add qualification note** for each step of the email qualification (need, budget, timing, who
+    decides). Refused when the address is suppressed or opted out: the funnel never continues by email after an opt-out.
+  - **Not interested**: the same email opt-out as **Record opt-out** (suppress, opt out, revoke consent).
+  - **Agreed to a call**, only when the prospect agreed in a reply: the agreed time (US Pacific), an optional number the
+    prospect gave, notes. The database checks the number first: a valid US number of a US business, not an internal
+    test, not on PLW's outreach do-not-call list nor the call center's (`ai_outbound_do_not_call`). Then it creates, for
+    Alejandro (`agent-2`, must be enabled): the customer (source `lista_agente`, which neither AI dialer calls), a
+    briefing note, a **callback** at that time and a notification. Audited (`funnel.callback`). Refused when he already
+    has an open callback for the contact, or the number is already another call-center customer (handle it there).
+    An email opt-out does not cancel a call the prospect asked for; a do-not-call does.
+  - *New reply* marks contacts with a reply after the last decision. Replies from unknown addresses are listed apart.
 
 ## Deploy (proposed: each step needs the owner's approval)
 
@@ -144,6 +162,7 @@ There is no staging project.
 | 8 | n8n edits above, with Workflow 03 deactivated. | in n8n | workflows |
 | 9 | Screen: merge to `main`, publish through Bolt. | | the web app |
 | 10 | Reply opt-outs: apply, record, check (`--through reply`), redeploy `plw-outreach-api`. | `npx supabase db query --linked -f supabase/migrations/20261216130000_outreach_reply_optout.sql`, then `migration repair --linked --status applied 20261216130000`, `node scripts/outreach-drift-check.mjs --through reply`, `npx supabase functions deploy plw-outreach-api --use-api` | one function, one route |
+| 11 | Funnel: apply, record, check (`--through funnel`), deploy both functions, then Workflow 07 step 5. | `npx supabase db query --linked -f supabase/migrations/20261217120000_outreach_email_funnel.sql`, then `migration repair --linked --status applied 20261217120000`, `node scripts/outreach-drift-check.mjs --through funnel`, `npx supabase functions deploy outreach-admin --use-api`, `npx supabase functions deploy plw-outreach-api --use-api` | two tables, seven functions, one route, three actions |
 
 Between steps 2 and 6 the live API still runs v13. It rejects the new answers as "Unexpected database response" (502), so
 Workflows 02 and 03 stop rather than act. Deploy step 6 right after step 4. Right after step 2, every requirement is
@@ -173,6 +192,10 @@ ask the owner before resuming anything.
 ## Roll back
 
 - **Fastest stop** (keeps everything): set any requirement to *unverified* in Compliance, or revoke the active batch.
+- **Funnel only**: `scripts/sql/outreach_funnel_rollback.sql` drops its functions (keeps the stored replies, decisions and
+  every customer and callback already given to Alejandro); remove Workflow 07 step 5 and redeploy both previous
+  functions. `scripts/sql/outreach_funnel_rollback_drop_tables.sql` also deletes the replies and decisions. Run the funnel
+  rollback first, before any other.
 - **Reply opt-outs only**: `scripts/sql/outreach_reply_optout_rollback.sql` drops the function (keeps every suppression);
   redeploy the previous `plw-outreach-api`. Run it before the B2B rollback.
 - **Full rollback**: `scripts/sql/outreach_b2b_rollback.sql` restores the previous function bodies (consent-only rules,
@@ -189,5 +212,8 @@ ask the owner before resuming anything.
 - `scripts/lib/outreachWorkflows.test.mjs`: the `n8n/` Code nodes run as n8n runs them, wired to the same handlers and
   database: Workflow 01 fail-closed fields, 02 auto-approval and review routing, 03 batch-only import and revocation,
   07 reply opt-outs and person review, 08 alerts.
-- `scripts/lib/outreachRollback.test.mjs`: both rollbacks restore the previous state and keep every record.
+- `scripts/lib/outreachFunnelDb.test.mjs`: the funnel: replies stored once and only by the n8n API, stage rules, opt-outs,
+  callbacks only after an agreement and with every phone check (including the call center's do-not-call), one open
+  callback at a time, numbers owned by another customer, audit (PGlite).
+- `scripts/lib/outreachRollback.test.mjs`: every rollback restore the previous state and keep every record.
 - `scripts/outreach-concurrency.mjs`: real PostgreSQL races, including batch creation and revocation against reservations.

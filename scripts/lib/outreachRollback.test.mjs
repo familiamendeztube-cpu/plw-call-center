@@ -16,6 +16,36 @@ const DATA = `SELECT (SELECT count(*) FROM email_outreach.suppressions) AS suppr
   (SELECT string_agg(id || status || approved_for_outreach, ',' ORDER BY id) FROM email_outreach.leads) AS lead_states`;
 const B2B_OBJECTS = /policy_checks|import_batch|phone_suppressions|append_only|import_batches_guard|admin_events_action_check/;
 
+const FUNNEL_DATA = `SELECT (SELECT count(*) FROM email_outreach.replies) AS replies,
+  (SELECT count(*) FROM email_outreach.funnel_events) AS decisions, (SELECT count(*) FROM public.prospects) AS customers`;
+
+test('the funnel rollback removes only its functions; replies, decisions and call-center customers are kept', async () => {
+  const reply = await localFingerprint('reply', { stripCr: true });
+  const db = await createTestDatabase({ stripCr: true });
+  try {
+    await seedOutreachFixtures(db);
+    await db.query(`SELECT public.plw_outreach_record_reply('owner@fixture-roofing.test', '3ca4788a-d636-477d-af93-c67ae4425700', now(),
+      'Re: Quick question', 'Call me.', NULL, 'reply')`);
+    await db.query(`INSERT INTO email_outreach.funnel_events (contact_id, stage, notes, decided_by)
+                    SELECT contact_id, 'interested', 'Asked for the price.', 'admin-1' FROM email_outreach.replies`);
+    await db.query(`INSERT INTO email_outreach.admin_events (actor_id, action, outcome) VALUES ('admin-1', 'funnel.stage', 'success')`);
+    const before = [(await db.query(DATA)).rows[0], (await db.query(FUNNEL_DATA)).rows[0]];
+    await db.exec(sql('outreach_funnel_rollback.sql'));
+    const left = diffFingerprints(reply, await fingerprintOf(db));
+    assert.ok(left.length > 0 && left.every((line) => /replies|funnel_events|admin_events_action_check/.test(line)),
+      `only the kept tables and the widened audit check differ:\n${left.join('\n')}`);
+    assert.deepEqual([(await db.query(DATA)).rows[0], (await db.query(FUNNEL_DATA)).rows[0]], before, 'records are untouched');
+
+    await db.exec(sql('outreach_funnel_rollback_drop_tables.sql'));
+    const after = diffFingerprints(reply, await fingerprintOf(db));
+    assert.ok(after.length > 0 && after.every((line) => /admin_events_action_check/.test(line)),
+      `only the widened audit check is left:\n${after.join('\n')}`);
+    assert.deepEqual((await db.query(DATA)).rows[0], before[0]);
+  } finally {
+    await db.close();
+  }
+});
+
 test('the reply opt-out rollback removes only its function and keeps the suppressions', async () => {
   const b2b = await localFingerprint('b2b', { stripCr: true });
   const db = await createTestDatabase({ stripCr: true });
@@ -23,8 +53,12 @@ test('the reply opt-out rollback removes only its function and keeps the suppres
     await seedOutreachFixtures(db);
     await db.query(`SELECT public.plw_outreach_record_reply_optout('owner@fixture-rollback.test', '3ca4788a-d636-477d-af93-c67ae4425700', now())`);
     const before = (await db.query(DATA)).rows[0];
+    await db.exec(sql('outreach_funnel_rollback.sql'));
+    await db.exec(sql('outreach_funnel_rollback_drop_tables.sql'));
     await db.exec(sql('outreach_reply_optout_rollback.sql'));
-    assert.deepEqual(diffFingerprints(b2b, await fingerprintOf(db)), [], 'back to the B2B state exactly');
+    // The funnel's widened audit check stays (audit rows may use it), as after the B2B rollback.
+    const left = diffFingerprints(b2b, await fingerprintOf(db));
+    assert.ok(left.every((line) => /admin_events_action_check/.test(line)), `back to the B2B state:\n${left.join('\n')}`);
     assert.deepEqual((await db.query(DATA)).rows[0], before, 'the recorded opt-out is kept');
   } finally {
     await db.close();
@@ -42,6 +76,8 @@ test('the B2B rollback restores the consent-only rules and keeps every record an
     await db.query(`INSERT INTO email_outreach.admin_events (actor_id, action, outcome) VALUES ('admin-1', 'policy.decide', 'success')`);
     const before = (await db.query(DATA)).rows[0];
 
+    await db.exec(sql('outreach_funnel_rollback.sql'));
+    await db.exec(sql('outreach_funnel_rollback_drop_tables.sql'));
     await db.exec(sql('outreach_reply_optout_rollback.sql'));
     await db.exec(sql('outreach_b2b_rollback.sql'));
     const left = diffFingerprints(recovery, await fingerprintOf(db));
@@ -70,6 +106,8 @@ test('the full rollback (reply opt-outs, B2B, then the admin module) removes onl
                     VALUES ('admin-1', 'lead.approve', gen_random_uuid(), 'rejected', '{"code":"consent_required"}')`);
     const before = (await db.query(DATA)).rows[0];
 
+    await db.exec(sql('outreach_funnel_rollback.sql'));
+    await db.exec(sql('outreach_funnel_rollback_drop_tables.sql'));
     await db.exec(sql('outreach_reply_optout_rollback.sql'));
     await db.exec(sql('outreach_b2b_rollback.sql'));
     await db.exec(sql('outreach_b2b_rollback_drop_tables.sql'));
