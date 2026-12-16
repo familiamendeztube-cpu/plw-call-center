@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Live smoke test of the Outreach Manager gateway, after deploy. READ-ONLY: it reads only the
-// overview, one row of the funnel, one review and its email preview (Instantly is only read), plus two write functions called directly WITHOUT the gateway key
-// (which the database must refuse before reading anything) on IDs that do not exist. Nothing is sent,
-// imported or changed.
+// overview, one row of the funnel, one review and its email preview (Instantly is only read), plus two
+// write functions called directly WITHOUT the gateway key (which the database must refuse before reading
+// anything) on IDs that do not exist. Nothing is sent, imported or changed.
 //
 // 1. In your own terminal (it asks for the admin passcode and an agent PIN without echoing them):
 //      node --env-file=.env scripts/outreach-smoke-test.mjs --login
@@ -112,7 +112,11 @@ export async function runSmoke({ url, anonKey, adminJwt, agentJwt, fetchImpl = g
       && (template?.status !== 'available' || (Array.isArray(template.steps) && Array.isArray(template.checks)))));
   if (template?.status === 'available' && Array.isArray(template.checks)) {
     const open = template.checks.filter((c) => c.state !== 'ok').map((c) => `${c.state === 'attention' ? 'FIX' : 'advice'} ${c.key}=${c.value}`);
-    checks.at(-1).detail = `Instantly: campaign ${template.campaignStatus}, ${template.steps.length} step(s), values from ${template.valuesFrom}; `
+    // Lead variables with no value (sender ones are filled by Instantly): for an imported lead, a field Workflow 03 did not map.
+    const missing = [...new Set(template.steps.flatMap((s) => (s.variants ?? []).flatMap((v) => v.unavailable ?? [])))]
+      .filter((name) => !name.startsWith('sendingAccount'));
+    checks.at(-1).detail = `Instantly: campaign ${template.campaignStatus}, ${template.steps.length} step(s), values from ${template.valuesFrom}`
+      + `, lead variables without a value: ${missing.join(', ') || 'none'}; `
       + (open.length ? open.join('; ') : 'every campaign check OK');
   }
   check('agent through outreach-admin is refused', '403', await fn(agentJwt), (r) => r.status === 403);

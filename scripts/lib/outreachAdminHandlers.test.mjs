@@ -570,11 +570,11 @@ test('the smoke test tells the new email preview from an old deployment and summ
   const old = await smoke(answering({ status: 'available', campaignStatus: 'paused', variants: [] }));
   assert.deepEqual(old.filter((c) => !c.pass).map((c) => c.name), ['admin previews the campaign email']);
   const current = await smoke(answering({ status: 'available', campaignStatus: 'paused', variants: [], valuesFrom: 'instantly_lead',
-    steps: [{}, {}], checks: [{ key: 'sending_accounts', value: 'none', state: 'attention' }, { key: 'stop_on_reply', value: 'on', state: 'ok' },
+    steps: [{ variants: [{ unavailable: ['sendingAccountFirstName', 'companyName'] }] }, { variants: [{ unavailable: ['companyName'] }] }], checks: [{ key: 'sending_accounts', value: 'none', state: 'attention' }, { key: 'stop_on_reply', value: 'on', state: 'ok' },
       { key: 'open_tracking', value: 'on', state: 'advice' }] }));
   const preview = current.find((c) => c.name === 'admin previews the campaign email');
   assert.equal(preview.pass, true);
-  assert.equal(preview.detail, 'Instantly: campaign paused, 2 step(s), values from instantly_lead; FIX sending_accounts=none; advice open_tracking=on');
+  assert.equal(preview.detail, 'Instantly: campaign paused, 2 step(s), values from instantly_lead, lead variables without a value: companyName; FIX sending_accounts=none; advice open_tracking=on');
 });
 
 test('the smoke-test sign-in accepts only a token for the requested staff member and role', async () => {
