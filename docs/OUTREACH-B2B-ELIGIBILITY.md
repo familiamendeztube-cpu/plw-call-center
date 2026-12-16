@@ -65,6 +65,8 @@ export, saved inactive; not in the repo because it holds credential references),
   `requires_manual_review` to the boolean line in that file: any warning sends the opening to a person).
 - After it: `n8n/02-route-review-answer.js`. Send the items with `needs_person: true` to your notification; a person
   reviews them in **AI content**.
+- The Claude step that writes the opening: the prompt in `n8n/02-opening-prompt.md` (after migration `20261218120000`,
+  which sends verified `facts` about each business and no longer sends Workflow 01's PLW pitch).
 
 **Workflow 03 (Import)**
 1. Replace *Authorize Production Import* (the hard-coded review ID) with `n8n/03-authorize-batch-import.js`. It passes
@@ -163,6 +165,7 @@ There is no staging project.
 | 9 | Screen: merge to `main`, publish through Bolt. | | the web app |
 | 10 | Reply opt-outs: apply, record, check (`--through reply`), redeploy `plw-outreach-api`. | `npx supabase db query --linked -f supabase/migrations/20261216130000_outreach_reply_optout.sql`, then `migration repair --linked --status applied 20261216130000`, `node scripts/outreach-drift-check.mjs --through reply`, `npx supabase functions deploy plw-outreach-api --use-api` | one function, one route |
 | 11 | Funnel: apply, record, check (`--through funnel`), deploy both functions, then Workflow 07 step 5. | `npx supabase db query --linked -f supabase/migrations/20261217120000_outreach_email_funnel.sql`, then `migration repair --linked --status applied 20261217120000`, `node scripts/outreach-drift-check.mjs --through funnel`, `npx supabase functions deploy outreach-admin --use-api`, `npx supabase functions deploy plw-outreach-api --use-api` | two tables, seven functions, one route, three actions |
+| 12 | Opening facts: check (`--through funnel`), apply, record, check (`--through facts`), then paste `n8n/02-opening-prompt.md` into Workflow 02. No function deploy: the API passes the lead list through. | `node scripts/outreach-drift-check.mjs --through funnel`, `npx supabase db query --linked -f supabase/migrations/20261218120000_outreach_opening_facts.sql`, then `migration repair --linked --status applied 20261218120000`, `node scripts/outreach-drift-check.mjs --through facts` | two functions replaced |
 
 Between steps 2 and 6 the live API still runs v13. It rejects the new answers as "Unexpected database response" (502), so
 Workflows 02 and 03 stop rather than act. Deploy step 6 right after step 4. Right after step 2, every requirement is
@@ -192,6 +195,8 @@ ask the owner before resuming anything.
 ## Roll back
 
 - **Fastest stop** (keeps everything): set any requirement to *unverified* in Compliance, or revoke the active batch.
+- **Opening facts only**: `scripts/sql/outreach_opening_facts_rollback.sql` restores the previous lead list and content
+  check (keeps every record); put the old Workflow 02 prompt back. Run it first, before any other rollback.
 - **Funnel only**: `scripts/sql/outreach_funnel_rollback.sql` drops its functions (keeps the stored replies, decisions and
   every customer and callback already given to Alejandro); remove Workflow 07 step 5 and redeploy both previous
   functions. `scripts/sql/outreach_funnel_rollback_drop_tables.sql` also deletes the replies and decisions. Run the funnel

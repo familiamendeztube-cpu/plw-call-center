@@ -6,3 +6,5 @@ scripts/sql/outreach_b2b_rollback*.sql text eol=lf
 scripts/sql/outreach_reply_optout_rollback.sql text eol=lf
 supabase/migrations/20261217120000_outreach_email_funnel.sql text eol=lf
 scripts/sql/outreach_funnel_rollback*.sql text eol=lf
+supabase/migrations/20261218120000_outreach_opening_facts.sql text eol=lf
+scripts/sql/outreach_opening_facts_rollback.sql text eol=lf

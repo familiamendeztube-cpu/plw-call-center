@@ -181,6 +181,31 @@ test('approved leads list the basis and stay de-duplicated and capped', async ()
   });
 });
 
+test('approved leads give Workflow 02 facts about the business, never the PLW pitch', async () => {
+  await inTx(async ({ admin, service, asPostgres }) => {
+    await F.verifyPolicies(asPostgres);
+    await asPostgres(`UPDATE email_outreach.leads SET rating = 4.8, review_count = 143, has_online_booking = true,
+      personalized_pitch = 'Our 24/7 AI virtual receptionist could help you.',
+      ai_analysis = '{"qualification": {"reasoning": "PLW bilingual offering fits."},
+        "company_details": {"industry": ["roofing", "gutters"], "address": "1 Fixture St"},
+        "service_options": {"Language assistance": "English, Spanish", "Onsite services": true},
+        "working_hours": {"Saturday": ["9AM-5PM"], "Sunday": ["Closed"]},
+        "site_data": {"title": "Roof repair in Tampa | Fixture Roofing", "description": "Same-day leak repair.", "generator": "WordPress"}}'
+      WHERE id = $1`, [F.leadReady]);
+    await qualify(admin, F.leadReady, F.contactReady);
+    await qualify(admin, F.leadNoConsent, F.contactNoConsent);
+    const leads = (await approvedLeads(service)).leads;
+    const ready = leads.find((l) => l.contact_id === F.contactReady);
+    assert.deepEqual(ready.facts, {
+      google_rating: 4.8, google_review_count: 143, online_booking: true, industry: ['roofing', 'gutters'],
+      languages_offered: 'English, Spanish', opening_hours: { Saturday: ['9AM-5PM'], Sunday: ['Closed'] },
+      website_title: 'Roof repair in Tampa | Fixture Roofing', website_description: 'Same-day leak repair.',
+    });
+    assert.equal(JSON.stringify(leads).match(/receptionist|PLW|personalized_pitch|reasoning|WordPress/), null);
+    assert.deepEqual(leads.find((l) => l.contact_id === F.contactNoConsent).facts, {}, 'a field with no data is left out');
+  });
+});
+
 // --- Automated business qualification -----------------------------------------------------------
 
 const leadPayload = (n, { score = 75, email, verified = 'SMTP validated', status = 'pending_review', source } = {}) => {
@@ -247,11 +272,20 @@ test('the content rules flag anything that needs a person', async () => {
   const cases = [
     [F.READY_OPENING, ev, [], []],
     ['Your free estimate page stands out among Tampa roofers.', ev, [], ['promotional_language']],
-    ['We can guarantee faster jobs for your crew.', ev, [], ['promotional_language']],
+    ['We can guarantee faster jobs for your crew.', ev, [], ['repeated_pitch', 'promotional_language']],
     ['Loved your emergency roof repair page!', ev, [], ['promotional_language']],
     ['Crews like yours save 40% with us.', ev, [], ['promotional_language', 'unsupported_number']],
     ['Saw your team has finished 300 roofs in Tampa.', ev, [], ['unsupported_number']],
     ['Saw PLW mentioned on your emergency roof repair page.', ev, [], ['repeated_pitch']],
+    // The one live opening (12-16): PLW's services, without naming PLW, citing PLW's own offering as evidence.
+    ['We help businesses streamline customer communications with 24/7 AI virtual receptionists, bilingual support, appointment scheduling, and integrated web presence.',
+      ['PLW service offerings: 24/7 AI virtual receptionists, English and Spanish assistance, appointment scheduling'], [], ['repeated_pitch']],
+    ['Your Tampa office could use a bilingual receptionist after hours.', ev, [], ['repeated_pitch']],
+    ['Our team noticed your emergency roof repair page.', ev, [], ['repeated_pitch']],
+    ['Saw your crew posts promotional videos about roof repair.', ev, [], ['repeated_pitch']],
+    // Facts about the business pass, including words that only contain "ai" or "our".
+    ['Saw your crew repaired hail damage across Tampa and offers Spanish assistance on Saturdays.', ev, [], []],
+    ['Noticed your four-hour emergency window is posted right on your Tampa contact page.', ev, [], []],
     ['Saw your page at www.fixture-roofing.test about roof repair.', ev, [], ['disallowed_content']],
     ['Saw your emergency roof repair page.', [], [], ['evidence_missing']],
     ['Saw your emergency roof repair page.', ev, ['Model was unsure'], ['has_warnings']],
