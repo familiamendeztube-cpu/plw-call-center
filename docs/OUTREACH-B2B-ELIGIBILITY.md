@@ -1,5 +1,10 @@
 # Outreach: US B2B email eligibility
 
+> **Superseded in part (2026-12-17, migration `20261219120000_outreach_no_policy_gate`).** The Compliance requirements
+> and source decisions no longer decide eligibility, and the Compliance tab is gone: a contact is eligible on documented
+> consent or as a US business, plus every other check below. Read the Compliance sections as history. To stop sending,
+> revoke the active batch and pause the campaign in Instantly.
+
 Migration `20261216120000_outreach_b2b_eligibility.sql` turns the opt-in-only engine into a US B2B outreach engine that
 **fails closed**. Production sending stays off: Instantly stays paused, `sending_enabled` is always `false`, and nothing here
 launches or resumes a campaign.
@@ -194,7 +199,10 @@ ask the owner before resuming anything.
 
 ## Roll back
 
-- **Fastest stop** (keeps everything): set any requirement to *unverified* in Compliance, or revoke the active batch.
+- **Fastest stop** (keeps everything): revoke the active batch (Imports) and pause the campaign in Instantly. Setting a
+  requirement to *unverified* no longer stops anything (since 20261219120000).
+- **Compliance gate back**: `scripts/sql/outreach_no_policy_gate_rollback.sql` restores the checklist gate exactly. Run
+  it first, before any other rollback.
 - **Opening facts only**: `scripts/sql/outreach_opening_facts_rollback.sql` restores the previous lead list and content
   check (keeps every record); put the old Workflow 02 prompt back. Run it first, before any other rollback.
 - **Funnel only**: `scripts/sql/outreach_funnel_rollback.sql` drops its functions (keeps the stored replies, decisions and
