@@ -1,9 +1,13 @@
 # Workflow 02: the prompt that writes `personalizedOpening`
 
 Paste into the Claude step of Workflow 02 that writes the opening, replacing its current prompt. Keep the model, the
-parsing and the rest of the workflow as they are. Works only after migration `20261218120000` is applied: from then on
-`GET /leads/approved` sends `facts` and no longer sends `personalized_pitch` (Workflow 01's PLW sales pitch). Delete any
+parsing and the rest of the workflow as they are. Migration `20261218120000` is live (2026-12-16): `GET /leads/approved`
+sends `facts` and no longer sends `personalized_pitch` (Workflow 01's PLW sales pitch). Delete any
 `{{ $json.personalized_pitch }}` left in the old prompt.
+
+2026-12-17: rule 8 changed. It used to ask for an empty opening, which the database refuses (`Invalid personalized
+opening`, HTTP 502): the business then stayed in the queue, was sent to Claude again on every run, and never reached a
+person. Now the line is written from the name, category and city only, with a warning, so it is stored for a person.
 
 Why: the one live opening (12-16) was "We help businesses streamline customer communications with 24/7 AI virtual
 receptionists, bilingual support, appointment scheduling, and integrated web presence." The email's next paragraph
@@ -28,8 +32,9 @@ Rules:
 6. No links, email addresses, "@", "<", ">", curly braces, exclamation marks, "$", "%" or "#1". No promotional words:
    free, guarantee, discount, deal, best price, limited time, urgent.
 7. Write numbers exactly as they appear in the facts, and only numbers that appear there.
-8. If the facts say nothing specific beyond the name, category and city, return an empty opening with the warning
-   "insufficient_facts". A person will handle it.
+8. If the facts say nothing specific beyond the name, category and city, write one plain sentence from the name,
+   category and city only (for example: "Saw that Fixture Plumbing is a plumbing company in Tampa."), use those as
+   evidence, and add the warning "insufficient_facts". A person will review it. Never return an empty opening.
 
 Reply with JSON only, no other text:
 {"personalizedOpening": "...", "evidence_used": ["<fact name>: <value copied from the facts>"], "validation_warnings": []}

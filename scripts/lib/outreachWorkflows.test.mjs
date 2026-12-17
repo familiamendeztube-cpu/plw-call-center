@@ -88,6 +88,18 @@ async function runWorkflow01(n8n) {
   return { normalized: jsonOf(normalized), merged: jsonOf(merged), qualified: jsonOf(qualified), stored };
 }
 
+test('workflow 01: an address Outscraper found on Facebook is never offered for selection (Meta terms)', async () => {
+  const normalized = await codeNode('01-normalize-businesses.js')(items([{ data: [[{ place_id: 'fixture-fb-place', name: 'Fixture FB Plumbing',
+    business_status: 'OPERATIONAL', website: 'https://fixture-fb.test', country_code: 'US' }]] }]));
+  const emails = [['office', 'fb'], ['owner', 'https://fixture-fb.test/contact'], ['info', 'https://www.facebook.com/fixturefb'], ['help', ' FB ']];
+  const contacts = items([{ data: [[{ query: 'fixture-fb.test', emails: emails.map(([user, source]) => ({ value: `${user}@fixture-fb.test`, source })) }]] }]);
+  const verified = items([{ data: [emails.map(([user]) => ({ query: `${user}@fixture-fb.test`, status: 'RECEIVING', status_details: 'Verified' }))] }]);
+  const [lead] = jsonOf(await codeNode('01-merge-lead-data.js')(verified, { 'Normalize Businesses': normalized, 'Fetch Business Contacts': contacts }));
+  assert.deepEqual(lead.contacts.map((c) => [c.email, c.eligible_for_review]),
+    [['office@fixture-fb.test', false], ['owner@fixture-fb.test', true], ['info@fixture-fb.test', false], ['help@fixture-fb.test', false]]);
+  assert.equal(lead.verified_emails, 1);
+});
+
 const eligibilityOf = async (asPostgres, key) =>
   (await asPostgres(`SELECT email_outreach.email_eligibility(c.id) AS e FROM email_outreach.contacts c WHERE c.email = $1`,
     [`owner@${domainOf(key)}`]))[0].e;

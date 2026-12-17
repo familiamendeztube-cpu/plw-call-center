@@ -1,6 +1,6 @@
 // n8n Code node "Merge Lead Data" (Workflow 01, mode: Run Once for All Items).
 // From the Dec 9 export; B2B change: an address with no reported source keeps source null (was "outscraper").
-// The database treats a missing source as unknown, which can never be allowed.
+// 2026-12-17: addresses found on Facebook are not eligible_for_review (see below).
 const businesses = $('Normalize Businesses')
   .all().map(i => i.json);
 
@@ -39,7 +39,13 @@ return businesses.map(b => {
       const v = verification.get(email) || {};
       const details = v.status_details || "";
 
+      // Provider restriction: Meta's terms forbid automated collection from Facebook without its written
+      // permission, so an address Outscraper found there ("fb") is never offered for selection and can never
+      // become the primary (emailed) contact. Since 2026-12-17 the database no longer checks sources itself.
+      const fromFacebook = /^fb$|facebook\.com/i.test(String(c.source || "").trim());
+
       const eligible =
+        !fromFacebook &&
         v.status === "RECEIVING" &&
         ["smtp validated", "verified"]
           .includes(details.trim().toLowerCase());

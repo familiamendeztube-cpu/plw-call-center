@@ -88,18 +88,30 @@ Never `supabase db push`. Records on live (12-16): 1 consent record, 4 suppressi
 | 4 | Outscraper Global Services Agreement (legal@outscraper.com) before verifying `lead_source:outscraper` | owner | — |
 | 5 | Put Workflow 08 and *Flag Reply For Person* into n8n, then the two monitoring tests | owner / ChatGPT | yes (n8n change) |
 | 6 | Controlled end-to-end test (section 7): test A needs no send; test B resumes the campaign for one email | owner | **B: yes** |
-| 7 | Fresh leads: no lead in the database qualifies; one Workflow 01 run (one trade, one city) | owner | yes (Outscraper and Anthropic spend) |
+| 7 | Fresh leads: 1 Tampa plumber qualifies (click **Run qualification**); the five-plumber pilot needs one Workflow 01 run (section 7) | owner | yes (Outscraper and Anthropic spend) |
 | 8 | ~~Compliance decisions with evidence~~ removed 2026-12-17 (no longer gates eligibility) | — | — |
 | 9 | First five-lead pilot (section 7), and later resuming the campaign | owner | **yes, each step** |
 | 10 | Email funnel: add Workflow 07 step 5 in n8n, Bolt publish, then the signed-in smoke test (12 checks). Backend done 12-16 | owner / ChatGPT | yes (n8n change) |
 | 11 | Branded templates: deploy `outreach-admin` from `feat/outreach-premium-email`, merge, Bolt publish; paste both templates and set the campaign options (OUTREACH-EMAIL-TEMPLATES.md); every *Fix before sending* in the preview cleared except the sending account | owner | yes (deploy) |
 
-## 7. Controlled end-to-end test and first five-lead pilot (nothing here has been started)
+## 7. Controlled end-to-end test and first five-lead pilot (prepared 2026-12-17; nothing started)
 
-**Today no pilot is possible.** On live, 17 leads and 116 contacts; 8 primary contacts. Even with every policy verified,
-none would be eligible: the 7 real leads all fail business qualification (6 `low_priority`, 1 `pending_review`, scores
-under 60), and the 8th is the internal test lead. Only 13 contacts came from the business's own website; 71 came from
-Facebook, which stays unverified.
+**State on 2026-12-17.** One real lead can be emailed after **Leads → Run qualification**: a Tampa plumber, score 72,
+verified address on its own domain (found via DuckDuckGo), eight business facts for Workflow 02. A rolled-back dry run on
+live confirmed: it auto-qualifies and becomes eligible (US B2B); `GET /leads/approved` returns it with `facts` and no pitch;
+a facts-only opening is stored and auto-approved; an empty opening is refused (`Invalid personalized opening`, the reason
+the Workflow 02 prompt's rule 8 changed); the import queue stays empty without a batch. Every other stored lead fails
+a real check (score under 60, or no verified address on the business domain). Plumber yield so far: 1 of 4 (scores 35, 35,
+52, 72).
+
+**Five-plumber pilot: Workflow 01 settings** (owner, in n8n; nothing else in the workflow changes)
+1. *Merge Lead Data*: paste `n8n/01-merge-lead-data.js` (2026-12-17: addresses Outscraper found on Facebook, `fb`, are
+   never offered to Claude, so they can never be the emailed contact; Meta's terms forbid automated collection).
+2. *Search Configuration*: business_type `Plumbers`, city `Tampa`, state `Florida`, country `USA`, limit `30`. The 4
+   Tampa plumbers already stored come back first and are refused as duplicates (`status: duplicate`, nothing changes).
+3. Run once by hand. Expect roughly 3 to 7 qualified plumbers (the yield above is from 4 businesses). If fewer than 5
+   qualify with the one already stored, run again with a nearby city (Brandon, Clearwater or St. Petersburg), same settings.
+4. Workflow 02: paste the prompt in `n8n/02-opening-prompt.md` first, then run it; it takes at most 5 leads per run.
 
 The API accepts opt-outs only for the production campaign (`3ca4788a…`), so the end-to-end test must use that campaign. A
 separate test campaign's unsubscribes and replies would be refused (Workflow 04) or only flagged for a person
@@ -127,11 +139,11 @@ lead, already suppressed and blocklisted by Workflow 04 on 12-14.
    blocklist within 15 minutes → `unsubscribe_tested`.
 This address is not an internal test contact, so it counts as one real suppression in the metrics.
 
-**The pilot** (only after test A or B passes, every requirement and the sources used are verified, and the owner approves)
+**The pilot** (only after test A or B passes, the provider questions in section 6 are answered, and the owner approves)
 | Item | Value |
 |---|---|
-| Leads | one fresh Workflow 01 run: one trade, one US city (owner picks), about 25 businesses |
-| Who can be emailed | US businesses, score 60+, one verified address on the business's own domain, found on its own website (`contact_source:business_website`); everything else stays ineligible |
+| Leads | Workflow 01 as above: plumbers, Tampa, limit 30 (a nearby city if fewer than 5 qualify) |
+| Who can be emailed | US businesses, score 60+, one verified address on the business's own domain, not suppressed or opted out; never an address found on Facebook (Workflow 01) |
 | Openings | Workflow 02; every flagged opening reviewed by a person; owner spot-checks every opening in the batch |
 | Batch | **one batch of exactly the 5 approved openings**, 24-hour expiry, notes naming the owner's approval |
 | Import | Workflow 03 run **once, by hand** (5 per run); the 5 leads checked in the **paused** campaign (custom variables `plw_review_id`, `personalizedOpening`) |
