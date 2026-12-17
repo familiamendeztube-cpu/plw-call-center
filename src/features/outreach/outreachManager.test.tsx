@@ -2,7 +2,6 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ComplianceTab } from '@/features/outreach/components/ComplianceTab';
 import { ContentTab, ImportsTab } from '@/features/outreach/components/ContentTab';
 import { EmailPreview } from '@/features/outreach/components/EmailPreview';
 import { EMAIL_FRAME_CSP, emailFrameDocument, sanitizeEmailHtml } from '@/features/outreach/emailHtml';
@@ -27,8 +26,6 @@ const api = vi.hoisted(() => ({
   reviewContent: vi.fn(),
   reconcileImport: vi.fn(),
   markForReconciliation: vi.fn(),
-  policyChecks: vi.fn(),
-  decidePolicy: vi.fn(),
   runQualification: vi.fn(),
   listBatches: vi.fn(),
   createBatch: vi.fn(),
@@ -93,7 +90,7 @@ function detail(failing: string[] = []): LeadDetail {
         contact_source_class: 'business_website',
         checks: [
           { key: 'lead_qualified', ok: false },
-          { key: 'policy_requirements_verified', ok: false },
+          { key: 'us_business', ok: true },
         ],
       },
       phone: {
@@ -527,63 +524,6 @@ describe('imports', () => {
   });
 });
 
-describe('compliance', () => {
-  const row = {
-    key: 'requirement:instantly_policy',
-    kind: 'requirement' as const,
-    label: 'Instantly acceptable use and cold-email policy',
-    status: 'unverified' as const,
-    required: true,
-    decidable: true,
-    records: 0,
-    evidence_reference: null,
-    notes: null,
-    decided_by: null,
-    decided_at: null,
-  };
-
-  it('says outreach is blocked and verifying needs evidence, notes and a confirmation', async () => {
-    const user = userEvent.setup();
-    api.policyChecks.mockResolvedValue({
-      ready: false,
-      rows: [row, { ...row, key: 'contact_source:unknown', kind: 'contact_source', label: 'Unknown source', decidable: false, records: 3 }],
-    });
-    api.decidePolicy.mockResolvedValue({ requirements_ready: false });
-    render(<ComplianceTab />);
-    expect(await screen.findByText('Email outreach is blocked')).toBeTruthy();
-    expect(screen.getByText('Never allowed')).toBeTruthy();
-    await user.click(screen.getByRole('button', { name: 'Decide' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Policy decision' });
-    const save = within(dialog).getByRole('button', { name: 'Save decision' });
-    await user.type(within(dialog).getByLabelText('Notes'), 'Read the AUP.');
-    expect(save).toHaveProperty('disabled', true);
-    await user.type(within(dialog).getByLabelText('Evidence reference'), 'Instantly AUP, 2026-12-15');
-    await user.click(save);
-    expect(api.decidePolicy).not.toHaveBeenCalled();
-    await user.click(within(dialog).getByRole('button', { name: 'Confirm: mark verified' }));
-    expect(api.decidePolicy).toHaveBeenCalledExactlyOnceWith({
-      key: 'requirement:instantly_policy',
-      status: 'verified',
-      evidenceReference: 'Instantly AUP, 2026-12-15',
-      notes: 'Read the AUP.',
-    });
-  });
-
-  it('un-verifying (the emergency stop) needs notes but no evidence', async () => {
-    const user = userEvent.setup();
-    api.policyChecks.mockResolvedValue({ ready: true, rows: [{ ...row, status: 'verified' }] });
-    api.decidePolicy.mockResolvedValue({ requirements_ready: false });
-    render(<ComplianceTab />);
-    await user.click(await screen.findByRole('button', { name: 'Decide' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Policy decision' });
-    await user.click(within(dialog).getByLabelText(/unverified/));
-    await user.type(within(dialog).getByLabelText('Notes'), 'Provider changed terms.');
-    await user.click(within(dialog).getByRole('button', { name: 'Save decision' }));
-    await user.click(within(dialog).getByRole('button', { name: 'Confirm: mark unverified' }));
-    expect(api.decidePolicy).toHaveBeenCalledWith(expect.objectContaining({ status: 'unverified', evidenceReference: '' }));
-  });
-});
-
 describe('lead email and phone decisions', () => {
   it('shows the separate email and phone checklists and records a do-not-call only with a reason and confirmation', async () => {
     const user = userEvent.setup();
@@ -591,7 +531,7 @@ describe('lead email and phone decisions', () => {
     api.recordDoNotCall.mockResolvedValue({ status: 'success' });
     const drawer = await openLead(user);
     expect(within(drawer).getByRole('list', { name: 'Email eligibility' })).toBeTruthy();
-    expect(within(drawer).getByText(/Every provider and legal requirement verified/)).toBeTruthy();
+    expect(within(drawer).getByText(/US business \(B2B basis\)/)).toBeTruthy();
     expect(within(drawer).getByRole('list', { name: 'Phone eligibility' })).toBeTruthy();
     const dnc = within(drawer).getByRole('button', { name: 'Record do-not-call' });
     expect(dnc).toHaveProperty('disabled', true);

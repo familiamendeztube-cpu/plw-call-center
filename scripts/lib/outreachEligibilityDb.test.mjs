@@ -43,9 +43,8 @@ const approvedLeads = (service) => one(service('SELECT public.plw_outreach_get_a
 const unsubscribe = (service, email) =>
   one(service('SELECT public.plw_outreach_record_unsubscribe($1, $2, $3, now()) AS r', [email, F.CAMPAIGN, 'lead_unsubscribed']));
 
-/** Policies verified, leadReady qualified and its opening auto-approved: returns the review id. */
-async function readyReview({ admin, service, asPostgres }) {
-  await F.verifyPolicies(asPostgres);
+/** leadReady qualified and its opening auto-approved, with every policy left unverified: returns the review id. */
+async function readyReview({ admin, service }) {
   await qualify(admin, F.leadReady, F.contactReady);
   const stored = await storeContent(service, content(F.contactReady));
   assert.equal(stored.review_status, 'approved');
@@ -59,71 +58,43 @@ async function secondReview({ admin, service }) {
   return (await storeContent(service, content(F.contactNoConsent, opening))).review_id;
 }
 
-// --- Fail closed on provider requirements and source rights ---------------------------------------
+// --- The Compliance checklist is informational: it never decides eligibility -----------------------
 
-test('nothing is email-eligible until every provider requirement is verified, on either basis', async () => {
-  await inTx(async ({ admin, asPostgres }) => {
-    await qualify(admin, F.leadReady, F.contactReady);
-    await admin('SELECT public.plw_outreach_admin_record_consent($1, $2, $3, $4, $5)', [
-      F.contactReady, 'phone_call', 'Owner agreed on the phone to receive emails.', 'Call recording #A17', '2026-12-01T15:00:00Z',
-    ]);
-    let e = await eligibility(asPostgres, F.contactReady);
-    assert.deepEqual([e.eligible, failing(e)], [false, ['policy_requirements_verified', 'lead_source_permitted', 'contact_source_permitted']]);
-
-    await F.verifyPolicies(asPostgres, F.REQUIREMENTS.slice(1));
-    assert.equal((await eligibility(asPostgres, F.contactReady)).eligible, false, 'five of six is not enough');
-
-    await F.verifyPolicies(asPostgres, F.REQUIREMENTS);
-    e = await eligibility(asPostgres, F.contactReady);
-    assert.deepEqual([e.eligible, e.basis], [true, 'documented_consent'], 'genuine consent needs no source permission');
-  });
-});
-
-test('the B2B basis needs a permitted lead source, a permitted contact source and a US business, and writes no consent', async () => {
+test('with every policy unverified, or even rejected, a qualified US business is eligible and no consent is written', async () => {
   await inTx(async ({ admin, asPostgres }) => {
     await qualify(admin, F.leadNoConsent, F.contactNoConsent);
-    await F.verifyPolicies(asPostgres, F.REQUIREMENTS);
-    assert.equal((await eligibility(asPostgres, F.contactNoConsent)).basis, null);
-    await F.verifyPolicies(asPostgres, ['lead_source:outscraper']);
-    assert.equal((await eligibility(asPostgres, F.contactNoConsent)).eligible, false, 'the contact source is still unresolved');
-    await F.verifyPolicies(asPostgres, ['contact_source:business_website']);
-    const e = await eligibility(asPostgres, F.contactNoConsent);
-    assert.deepEqual([e.eligible, e.basis, e.contact_source_class], [true, 'b2b_policy', 'business_website']);
+    let e = await eligibility(asPostgres, F.contactNoConsent);
+    assert.deepEqual([e.eligible, e.basis, e.contact_source_class, failing(e)], [true, 'b2b_policy', 'business_website', ['documented_consent']]);
+    for (const key of [...F.REQUIREMENTS, ...F.SOURCES]) await decide(admin, key, 'rejected');
+    assert.equal((await eligibility(asPostgres, F.contactNoConsent)).eligible, true, 'a rejected policy no longer blocks');
 
     const [contact] = await asPostgres('SELECT consent_status FROM email_outreach.contacts WHERE id = $1', [F.contactNoConsent]);
     assert.equal(contact.consent_status, 'unknown');
     assert.deepEqual(await asPostgres('SELECT id FROM email_outreach.consent_evidence WHERE contact_id = $1', [F.contactNoConsent]), []);
 
-    await decide(admin, 'contact_source:business_website', 'rejected', 'Provider terms forbid it');
-    assert.equal((await eligibility(asPostgres, F.contactNoConsent)).eligible, false, 'a rejected source stops the basis');
+    await qualify(admin, F.leadReady, F.contactReady);
+    await admin('SELECT public.plw_outreach_admin_record_consent($1, $2, $3, $4, $5)', [
+      F.contactReady, 'phone_call', 'Owner agreed on the phone to receive emails.', 'Call recording #A17', '2026-12-01T15:00:00Z',
+    ]);
+    e = await eligibility(asPostgres, F.contactReady);
+    assert.deepEqual([e.eligible, e.basis], [true, 'documented_consent'], 'genuine consent is still reported first');
   });
 });
 
-test('a Facebook-found address waits for its own source decision; unknown sources never qualify', async () => {
+test('where the address was found is reported, but does not decide eligibility', async () => {
   await inTx(async ({ admin, asPostgres }) => {
-    await F.verifyPolicies(asPostgres);
     await qualify(admin, F.leadFacebook, F.contactFacebook);
-    let e = await eligibility(asPostgres, F.contactFacebook);
-    assert.deepEqual([e.eligible, e.contact_source_class, failing(e)],
-      [false, 'fb', ['documented_consent', 'contact_source_permitted', 'eligibility_basis']]);
-    await F.verifyPolicies(asPostgres, ['contact_source:fb']);
-    assert.equal((await eligibility(asPostgres, F.contactFacebook)).basis, 'b2b_policy');
-
-    // A page on another site is its own class; a blank or odd source is unknown and cannot be allowed.
     const classOf = async (source) => {
       await asPostgres('UPDATE email_outreach.contacts SET source = $2 WHERE id = $1', [F.contactFacebook, source]);
-      return eligibility(asPostgres, F.contactFacebook);
+      const x = await eligibility(asPostgres, F.contactFacebook);
+      return [x.contact_source_class, x.eligible];
     };
-    assert.deepEqual(await classOf('https://directory.example/listing/12').then((x) => [x.contact_source_class, x.eligible]), ['other_website', false]);
-    assert.deepEqual(await classOf('https://www.fixture-electric.test/about').then((x) => [x.contact_source_class, x.eligible]), ['business_website', true]);
+    assert.deepEqual(await classOf('fb'), ['fb', true]);
+    assert.deepEqual(await classOf('https://directory.example/listing/12'), ['other_website', true]);
+    assert.deepEqual(await classOf('https://www.fixture-electric.test/about'), ['business_website', true]);
     for (const source of [null, '', '  ', 'javascript:alert(1)', 'Some Site!', 'a'.repeat(41)]) {
-      const x = await classOf(source);
-      assert.deepEqual([x.contact_source_class, x.eligible], ['unknown', false], JSON.stringify(source));
+      assert.deepEqual(await classOf(source), ['unknown', true], JSON.stringify(source));
     }
-    assert.equal((await decide(admin, 'contact_source:unknown', 'verified')).code, 'invalid_request');
-    await asPostgres(`INSERT INTO email_outreach.policy_checks (key, label, status, evidence_reference, decided_by, decided_at)
-                      VALUES ('contact_source:unknown', 'Forced row', 'verified', 'forced', 'admin-1', now())`);
-    assert.equal((await classOf(null)).eligible, false, 'even a forced decision cannot allow unknown sources');
   });
 });
 
@@ -319,10 +290,9 @@ test('flagged openings and manual-review requests stay pending for a person, who
 });
 
 test('content for an ineligible contact, a non-boolean manual flag or a second opening is refused', async () => {
-  await inTx(async ({ admin, service, asPostgres }) => {
+  await inTx(async ({ admin, service }) => {
+    await assert.rejects(storeContent(service, content(F.contactReady)), /Contact is not eligible/, 'lead not qualified yet');
     await qualify(admin, F.leadReady, F.contactReady);
-    await assert.rejects(storeContent(service, content(F.contactReady)), /Contact is not eligible/, 'requirements not verified');
-    await F.verifyPolicies(asPostgres);
     await assert.rejects(storeContent(service, content(F.contactReady, F.READY_OPENING, { requires_manual_review: 'false' })), /Content safety checks failed/);
     await assert.rejects(storeContent(service, content(F.contactReady, F.READY_OPENING, { requires_manual_review: null })), /Content safety checks failed/);
     assert.equal((await storeContent(service, content(F.contactReady))).status, 'success');
@@ -449,7 +419,7 @@ test('an expired batch authorizes nothing', async () => {
   });
 });
 
-test('losing eligibility after batching blocks the import; un-verifying a requirement is an emergency stop', async () => {
+test('losing eligibility after batching blocks the import, even once reserved', async () => {
   await inTx(async (ctx) => {
     const { admin, service } = ctx;
     const first = await readyReview(ctx);
@@ -459,8 +429,7 @@ test('losing eligibility after batching blocks the import; un-verifying a requir
     await unsubscribe(service, 'owner@fixture-plumbing.test');
     assert.deepEqual(await reserve(service, second).then((r) => [r.status, r.batch_authorized]), ['not_reserved', true]);
 
-    const stop = await decide(admin, 'requirement:mailbox_policy', 'unverified', null, 'Mailbox provider changed terms; stop.');
-    assert.deepEqual([stop.status, stop.previous_status, stop.requirements_ready], ['success', 'verified', false]);
+    await unsubscribe(service, 'owner@fixture-roofing.test');
     assert.equal((await validate(service, first, reserved.reservation_id)).status, 'blocked');
     assert.equal((await approvedLeads(service)).total_leads, 0);
   });

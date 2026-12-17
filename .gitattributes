@@ -8,3 +8,5 @@ supabase/migrations/20261217120000_outreach_email_funnel.sql text eol=lf
 scripts/sql/outreach_funnel_rollback*.sql text eol=lf
 supabase/migrations/20261218120000_outreach_opening_facts.sql text eol=lf
 scripts/sql/outreach_opening_facts_rollback.sql text eol=lf
+supabase/migrations/20261219120000_outreach_no_policy_gate.sql text eol=lf
+scripts/sql/outreach_no_policy_gate_rollback.sql text eol=lf

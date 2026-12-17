@@ -275,15 +275,19 @@ test('workflows 01→03: a stored lead is qualified, its clean opening approved,
   });
 });
 
-test('fail closed: with requirements unverified, a lead still qualifies but nothing can be emailed', async () => {
+test('no Compliance gate: with every policy unverified, a qualified US lead gets an opening; a non-US one does not', async () => {
   await inTransaction(db, async ({ service }) => {
     const n8n = api(service);
-    const stored = await n8n('/leads', { body: workflowLead(2) });
-    assert.equal(stored.body.auto_qualified, true, 'business qualification does not depend on email policy');
-    assert.equal((await n8n('/leads/approved', { method: 'GET' })).body.total_leads, 0);
-    const [{ r }] = await service(`SELECT jsonb_build_object('id', c.id) AS r FROM email_outreach.contacts c WHERE c.email = 'owner@fixture-wf-2.test'`);
-    const content = await n8n('/content/reviews', { body: contentBody({ contact_id: r.id }) });
-    assert.deepEqual([content.status, content.body.error], [502, 'Content review storage failed']);
+    assert.equal((await n8n('/leads', { body: workflowLead(2) })).body.auto_qualified, true);
+    assert.equal((await n8n('/leads', { body: { ...workflowLead(5), country: 'CA' } })).body.auto_qualified, true);
+    const leads = (await n8n('/leads/approved', { method: 'GET' })).body.leads;
+    assert.equal(leads.find((l) => l.domain === 'fixture-wf-2.test')?.eligibility_basis, 'b2b_policy');
+    assert.equal(leads.some((l) => l.domain === 'fixture-wf-5.test'), false, 'outside the US the B2B basis does not apply');
+    const contactOf = async (n) => (await service(`SELECT jsonb_build_object('id', id) AS r FROM email_outreach.contacts WHERE email = $1`, [`owner@fixture-wf-${n}.test`]))[0].r.id;
+    const content = await n8n('/content/reviews', { body: contentBody({ contact_id: await contactOf(2) }) });
+    assert.deepEqual([content.status, content.body.review_status], [200, 'approved']);
+    const refused = await n8n('/content/reviews', { body: contentBody({ contact_id: await contactOf(5) }) });
+    assert.deepEqual([refused.status, refused.body.error], [502, 'Content review storage failed']);
   });
 });
 

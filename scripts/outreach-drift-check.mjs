@@ -8,6 +8,7 @@
 //   node scripts/outreach-drift-check.mjs --through reply      after 20261216130000 (reply opt-outs)
 //   node scripts/outreach-drift-check.mjs --through funnel     after 20261217120000 (email funnel)
 //   node scripts/outreach-drift-check.mjs --through facts      after 20261218120000 (opening facts)
+//   node scripts/outreach-drift-check.mjs --through nogate     after 20261219120000 (no Compliance gate)
 //   node scripts/outreach-drift-check.mjs --live-json f.json   compare a saved live fingerprint
 //
 // Covers the email_outreach schema (owner, ACL), the n8n role, tables and columns, constraints,
@@ -27,6 +28,7 @@ const THROUGH = {
   reply: '20261216130001', // ... and 20261216130000_outreach_reply_optout
   funnel: '20261217120001', // ... and 20261217120000_outreach_email_funnel
   facts: '20261218120001', // ... and 20261218120000_outreach_opening_facts
+  nogate: '20261219120001', // ... and 20261219120000_outreach_no_policy_gate
 };
 
 function arg(name, fallback) {

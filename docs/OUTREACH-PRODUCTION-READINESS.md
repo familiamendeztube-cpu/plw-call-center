@@ -1,5 +1,12 @@
 # Outreach: production readiness
 
+**2026-12-17: the Compliance checklist no longer blocks sending (owner decision).** Migration
+`20261219120000_outreach_no_policy_gate` removed the policy checks from `email_eligibility()`: a contact is eligible on
+documented consent, or as a US business. Still required: qualification, a verified address on the business domain, one
+primary contact, not suppressed, not opted out, not an internal test, and an administrator batch for every import. The
+Compliance tab is gone from the dashboard; `policy_checks` is kept as history. Emergency stop is now: revoke the active
+batch (Imports tab) and pause the campaign in Instantly. Sections 3 and 6 row 8 below are history.
+
 **Verdict (2026-12-16, late): not ready.** Backend live and matching `main` (B2B rules, reply opt-outs). Workflow 07
 (reply opt-outs) is published; Workflow 06 is mock-only; monitoring (Workflow 08) is written but not in n8n. The dashboard
 still waits for a Bolt publish. The email-first funnel backend is live (2026-12-16); Workflow 07 step 5 and the Bolt publish
@@ -40,7 +47,7 @@ review the template and the sources before the first send.
 
 Never `supabase db push`. Records on live (12-16): 1 consent record, 4 suppressions, 1 imported review, 1 stored reply, 0 batches.
 
-## 3. Required policy checks (Compliance tab)
+## 3. Policy checks (history: no longer required since 2026-12-17)
 
 | Key | Status | What the sources say | What closes it |
 |---|---|---|---|
@@ -82,7 +89,7 @@ Never `supabase db push`. Records on live (12-16): 1 consent record, 4 suppressi
 | 5 | Put Workflow 08 and *Flag Reply For Person* into n8n, then the two monitoring tests | owner / ChatGPT | yes (n8n change) |
 | 6 | Controlled end-to-end test (section 7): test A needs no send; test B resumes the campaign for one email | owner | **B: yes** |
 | 7 | Fresh leads: no lead in the database qualifies; one Workflow 01 run (one trade, one city) | owner | yes (Outscraper and Anthropic spend) |
-| 8 | Compliance decisions with evidence, one per requirement and source | owner | yes |
+| 8 | ~~Compliance decisions with evidence~~ removed 2026-12-17 (no longer gates eligibility) | — | — |
 | 9 | First five-lead pilot (section 7), and later resuming the campaign | owner | **yes, each step** |
 | 10 | Email funnel: add Workflow 07 step 5 in n8n, Bolt publish, then the signed-in smoke test (12 checks). Backend done 12-16 | owner / ChatGPT | yes (n8n change) |
 | 11 | Branded templates: deploy `outreach-admin` from `feat/outreach-premium-email`, merge, Bolt publish; paste both templates and set the campaign options (OUTREACH-EMAIL-TEMPLATES.md); every *Fix before sending* in the preview cleared except the sending account | owner | yes (deploy) |
@@ -131,7 +138,7 @@ This address is not an internal test contact, so it counts as one real suppressi
 | Sending | only after the owner resumes the campaign by hand; one mailbox; daily limit 5; first step only (no follow-ups) for the first week |
 | Replies | each one read by its date and decided in **Funnel**: interested and qualification notes by email; *not interested* = opt-out; a callback for Alejandro only when the prospect agreed to a call and the number passes phone eligibility |
 | Watch daily | Workflow 08 alerts, *Flag Reply For Person* alerts (each read by its date), bounces, spam complaints, Suppressions vs Instantly blocklist |
-| Stop at once if | any spam complaint, bounce rate over 3%, an opt-out missing from Suppressions or the blocklist, an URGENT alert not explained the same day, or an opening with a wrong fact. Stop = set any requirement to *unverified* in **Compliance** (blocks every listing, reservation and final check) and pause the campaign |
+| Stop at once if | any spam complaint, bounce rate over 3%, an opt-out missing from Suppressions or the blocklist, an URGENT alert not explained the same day, or an opening with a wrong fact. Stop = revoke the active batch in **Imports** (blocks every reservation and final check at once) and pause the campaign in Instantly |
 | Pass | 0 complaints, bounces under 2%, every opt-out synced within 15 minutes, every opening factually correct |
 
 Only after a passing pilot, and again with the owner's approval: a second batch, still at most 25.

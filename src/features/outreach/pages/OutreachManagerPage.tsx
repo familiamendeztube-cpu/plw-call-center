@@ -9,7 +9,6 @@ import {
   Inbox,
   Mail,
   Phone,
-  Scale,
   ShieldCheck,
   Store,
   UserCheck,
@@ -25,7 +24,6 @@ import { Panel } from '@/components/ui/Panel';
 import { StatusMessage } from '@/components/ui/StatusMessage';
 import { TextField } from '@/components/ui/TextField';
 import { MetricCard } from '@/features/admin/components/MetricCard';
-import { ComplianceTab } from '@/features/outreach/components/ComplianceTab';
 import { ContentTab, ImportsTab } from '@/features/outreach/components/ContentTab';
 import { FunnelTab } from '@/features/outreach/components/FunnelTab';
 import { LeadsTab, Select } from '@/features/outreach/components/LeadsTab';
@@ -45,7 +43,6 @@ import {
 
 const TABS = [
   { id: 'overview', label: 'Overview' },
-  { id: 'compliance', label: 'Compliance' },
   { id: 'leads', label: 'Leads' },
   { id: 'consent', label: 'Consent' },
   { id: 'content', label: 'AI content' },
@@ -65,7 +62,7 @@ export function OutreachManagerPage() {
     <div className="flex flex-col gap-6 p-4 sm:p-6 lg:p-8" lang="en">
       <PageHeader
         title="Outreach Manager"
-        description="US B2B email outreach: verify policies, qualify leads, check AI openings, authorize small import batches and work the replies. Nothing here sends email or launches a campaign."
+        description="US B2B email outreach: qualify leads, check AI openings, authorize small import batches and work the replies. Nothing here sends email or launches a campaign."
       />
       <div role="tablist" aria-label="Outreach Manager sections" className="flex flex-wrap gap-2">
         {TABS.map((item) => (
@@ -90,7 +87,6 @@ export function OutreachManagerPage() {
       ) : (
         <div role="tabpanel">
           {tab === 'overview' ? <OverviewTab /> : null}
-          {tab === 'compliance' ? <ComplianceTab /> : null}
           {tab === 'leads' ? <LeadsTab /> : null}
           {tab === 'consent' ? <ConsentTab /> : null}
           {tab === 'content' ? <ContentTab /> : null}
@@ -148,15 +144,9 @@ function OverviewTab() {
               icon={<UserCheck size={18} />}
             />
             <MetricCard
-              label="Policy checks"
-              value={`${o.policy.verified}/${o.policy.required}`}
-              hint={o.policy.ready ? 'All verified' : 'Email blocked until all verified'}
-              icon={<Scale size={18} />}
-            />
-            <MetricCard
               label="Email-eligible"
               value={o.email_eligible}
-              hint={`${o.eligible_by_basis.b2b_policy} B2B policy · ${o.eligible_by_basis.documented_consent} consent`}
+              hint={`${o.eligible_by_basis.b2b_policy} US B2B · ${o.eligible_by_basis.documented_consent} consent`}
               icon={<Mail size={18} />}
             />
             <MetricCard

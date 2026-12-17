@@ -7,9 +7,8 @@ export type ConsentStatus = 'opted_in' | 'opted_out' | 'unknown';
 export type ConsentChannel =
   'website_form' | 'phone_call' | 'email_request' | 'written_agreement' | 'other';
 export type ImportView = 'awaiting' | 'authorized' | 'reserved' | 'imported' | 'failed' | 'reconciliation';
-/** Why a contact may be emailed: genuine recorded consent, or the verified B2B policy rules. */
+/** Why a contact may be emailed: genuine recorded consent, or a US business (B2B; the value keeps its old name). */
 export type EmailBasis = 'documented_consent' | 'b2b_policy';
-export type PolicyStatus = 'unverified' | 'verified' | 'rejected';
 export type AuditKind =
   | 'lead_approval'
   | 'content_review'
@@ -28,7 +27,6 @@ export interface Overview {
   email_eligible: number;
   eligible_by_basis: Record<EmailBasis, number>;
   phone_eligible_leads: number;
-  policy: { ready: boolean; required: number; verified: number };
   active_batch: { id: string; created_by: string; expires_at: string; items: number } | null;
   approved_leads: number;
   content_pending: number;
@@ -275,20 +273,6 @@ export interface SuppressionRow {
   revoked_consent: ConsentEvidence[];
 }
 
-export interface PolicyCheck {
-  key: string;
-  kind: 'requirement' | 'lead_source' | 'contact_source';
-  label: string;
-  status: PolicyStatus;
-  required: boolean;
-  decidable: boolean;
-  records: number;
-  evidence_reference: string | null;
-  notes: string | null;
-  decided_by: string | null;
-  decided_at: string | null;
-}
-
 export interface ImportBatch {
   id: string;
   created_by: string;
@@ -417,9 +401,6 @@ export const outreachAdmin = {
     reason: string;
     executionStopped: boolean;
   }) => call('mark_for_reconciliation', input),
-  policyChecks: () => call<{ ready: boolean; rows: PolicyCheck[] }>('policy_checks'),
-  decidePolicy: (input: { key: string; status: PolicyStatus; evidenceReference?: string; notes: string }) =>
-    call<{ requirements_ready: boolean }>('decide_policy', dropEmpty(input)),
   runQualification: () => call<{ checked: number; qualified: number }>('run_qualification'),
   listBatches: async () => {
     const rows: unknown = await call<unknown>('list_batches');

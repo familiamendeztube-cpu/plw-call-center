@@ -92,7 +92,7 @@ const eligibilityOf = async (asPostgres, key) =>
   (await asPostgres(`SELECT email_outreach.email_eligibility(c.id) AS e FROM email_outreach.contacts c WHERE c.email = $1`,
     [`owner@${domainOf(key)}`]))[0].e;
 
-test('workflow 01: an unknown country or source stays unknown, and only the fully known lead becomes email-eligible', async () => {
+test('workflow 01: an unknown country stays unknown and is never emailed; an unknown address source is only reported', async () => {
   await inTransaction(db, async ({ service, asPostgres }) => {
     const n8n = http(service);
     const run = await runWorkflow01(n8n);
@@ -103,7 +103,6 @@ test('workflow 01: an unknown country or source stays unknown, and only the full
     assert.deepEqual(run.stored.map((s) => [s.status, s.auto_qualified]), Array(4).fill(['success', true]),
       'business qualification does not depend on email policy');
 
-    await F.verifyPolicies(asPostgres);
     const decided = {};
     for (const { key } of BUSINESSES) {
       const e = await eligibilityOf(asPostgres, key);
@@ -112,21 +111,20 @@ test('workflow 01: an unknown country or source stays unknown, and only the full
     assert.deepEqual(decided, {
       a: [true, 'b2b_policy', 'business_website'],
       b: [false, null, 'business_website'],
-      c: [false, null, 'unknown'],
+      c: [true, 'b2b_policy', 'unknown'],
       d: [true, 'b2b_policy', 'business_website'],
     });
   });
 });
 
 test('workflows 02 and 03: clean openings are approved, flagged ones wait, and only a batch lets an import through', async () => {
-  await inTransaction(db, async ({ service, admin, asPostgres }) => {
+  await inTransaction(db, async ({ service, admin }) => {
     const n8n = http(service);
-    await F.verifyPolicies(asPostgres);
     await runWorkflow01(n8n);
 
     // Workflow 02: the openings Claude wrote (fictional) for the eligible leads.
     const approvedLeads = await n8n.get('/leads/approved');
-    assert.deepEqual(approvedLeads.leads.map((l) => l.domain).sort(), [domainOf('a'), domainOf('d')]);
+    assert.deepEqual(approvedLeads.leads.map((l) => l.domain).sort(), [domainOf('a'), domainOf('c'), domainOf('d')]);
     const generated = approvedLeads.leads.map((l) => ({
       contact_id: l.contact_id,
       personalizedOpening: l.domain === domainOf('a') ? F.READY_OPENING : 'Saw your crew lists 24/7 emergency roof repair on the site.',

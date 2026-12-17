@@ -36,7 +36,7 @@ const CONDITION_LABELS: Record<string, string> = {
 };
 
 // The database's email decision (email_outreach.email_eligibility). Consent is shown, not required:
-// either documented consent or the B2B policy basis is enough, and every requirement must be verified.
+// documented consent, or a US business (B2B), is enough.
 const EMAIL_LABELS: Record<string, string> = {
   lead_qualified: 'Lead is qualified',
   not_internal_test: 'Not an internal test record',
@@ -45,12 +45,9 @@ const EMAIL_LABELS: Record<string, string> = {
   email_domain_matches: 'Email is on the business domain',
   not_suppressed: 'Not suppressed',
   not_opted_out: 'Not opted out',
-  policy_requirements_verified: 'Every provider and legal requirement verified (Compliance)',
   documented_consent: 'Documented consent on file (optional basis)',
-  lead_source_permitted: 'Lead source verified (B2B basis)',
-  contact_source_permitted: 'Contact source verified (B2B basis)',
   us_business: 'US business (B2B basis)',
-  eligibility_basis: 'Has a basis: documented consent, or all three B2B checks',
+  eligibility_basis: 'Has a basis: documented consent, or a US business',
 };
 const PHONE_LABELS: Record<string, string> = {
   has_valid_us_phone: 'Valid US phone number',

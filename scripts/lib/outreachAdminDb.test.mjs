@@ -512,11 +512,9 @@ test('lead detail shows the nine business conditions plus separate email and pho
     assert.equal(before.eligibility.conditions.length, 9);
     assert.deepEqual(failing(before.eligibility.conditions), []);
     assert.equal(before.eligibility.email.eligible, false);
-    assert.deepEqual(failing(before.eligibility.email.checks),
-      ['lead_qualified', 'policy_requirements_verified', 'documented_consent', 'lead_source_permitted', 'contact_source_permitted', 'eligibility_basis']);
+    assert.deepEqual(failing(before.eligibility.email.checks), ['lead_qualified', 'documented_consent']);
     assert.equal(before.eligibility.phone.eligible, true, 'the phone decision does not wait for email rules');
 
-    await F.verifyPolicies(asPostgres);
     await admin(...approve(F.leadReady, F.contactReady, 'Checked website: active roofing business.'));
     const after = await detail();
     assert.deepEqual([after.eligibility.email.eligible, after.eligibility.email.basis], [true, 'b2b_policy']);
