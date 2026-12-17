@@ -307,7 +307,8 @@ export interface FunnelReply {
   subject: string;
   snippet: string;
   unibox_url: string | null;
-  signal: 'reply' | 'ambiguous';
+  /** What Workflow 07's rules read in it; 'demo' and 'interested' are handed to Alejandro when the phone allows. */
+  signal: 'reply' | 'ambiguous' | 'interested' | 'demo';
 }
 
 export interface FunnelRow {

@@ -100,21 +100,25 @@ test('replies: exactly eight fields, an Instantly Unibox link or none, and an an
   const body = { event_type: 'reply_received', campaign_id: CAMPAIGN_ID, email: ' Owner@Fixture.test ', event_timestamp: '2026-12-15T10:00:00Z',
     subject: 'Re: Quick question', snippet: 'Yes, tell me more.', unibox_url: 'https://app.instantly.ai/app/unibox?thread=x', signal: 'reply' };
   const calls = [];
-  const ok = { status: 'success', reply_id: REVIEW, email: 'owner@fixture.test', matched: true, sending_enabled: false };
+  const ok = { status: 'success', reply_id: REVIEW, email: 'owner@fixture.test', matched: true, handoff: { status: 'not_applicable', code: null },
+    sending_enabled: false };
   assert.deepEqual((await call('/replies', { body, rpc: answering(ok, calls) })).body, ok);
   assert.deepEqual(calls[0], { name: 'plw_outreach_record_reply', args: { p_email: 'owner@fixture.test', p_campaign_id: CAMPAIGN_ID,
     p_event_timestamp: '2026-12-15T10:00:00.000Z', p_subject: body.subject, p_snippet: body.snippet, p_unibox_url: body.unibox_url, p_signal: 'reply' } });
-  assert.equal((await call('/replies', { body: { ...body, unibox_url: null, signal: 'ambiguous' }, rpc: answering(ok) })).status, 200);
+  for (const signal of ['ambiguous', 'interested', 'demo']) {
+    assert.equal((await call('/replies', { body: { ...body, unibox_url: null, signal }, rpc: answering(ok) })).status, 200, signal);
+  }
   const { signal: _signal, ...missing } = body;
   for (const bad of [{ ...body, extra: 1 }, missing, { ...body, event_type: 'reply_optout' }, { ...body, campaign_id: CONTACT },
-    { ...body, unibox_url: 'https://evil.test/app.instantly.ai/' }, { ...body, signal: 'interested' }, { ...body, snippet: 'x'.repeat(2001) },
+    { ...body, unibox_url: 'https://evil.test/app.instantly.ai/' }, { ...body, signal: 'optout' }, { ...body, snippet: 'x'.repeat(2001) },
     { ...body, subject: null }, { ...body, email: 'not-an-email' }]) {
     const none = [];
     assert.equal((await call('/replies', { body: bad, rpc: answering(ok, none) })).status, 400, JSON.stringify(bad).slice(0, 120));
     assert.equal(none.length, 0);
   }
   for (const wrong of [{ ...ok, sending_enabled: true }, { ...ok, email: 'other@fixture.test' }, { ...ok, status: 'duplicate' },
-    { ...ok, matched: 'yes' }]) {
+    { ...ok, matched: 'yes' }, { ...ok, handoff: undefined }, { ...ok, handoff: { status: 'maybe', code: null } },
+    { ...ok, status: 'duplicate', reply_id: null, handoff: { status: 'success', code: null } }]) {
     assert.equal((await call('/replies', { body, rpc: answering(wrong) })).status, 502, JSON.stringify(wrong));
   }
 });

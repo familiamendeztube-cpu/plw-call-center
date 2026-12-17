@@ -219,6 +219,29 @@ test('workflow 07 reads the replies the email templates ask for: "Demo" and one-
   assert.deepEqual(detected.map((d) => d.optout), words.flatMap((w) => quotes.map(() => /unsubscribe/i.test(w))));
 });
 
+test('workflow 07 sorts every reply: a no opts out, a mixed answer goes to a person, demo and interest go to Alejandro', async () => {
+  const cases = [
+    ['Demo', 'demo'], ['Demo please, Tuesday works', 'demo'], ['Can you show me how it works?', 'demo'], ['Quiero una demostración', 'demo'],
+    ['Yes', 'interested'], ['Sure, how does it work?', 'interested'], ['What does it cost?', 'interested'],
+    ['Call me at 813-555-0100', 'interested'], ['Me interesa, ¿cuánto cuesta?', 'interested'], ['Sí, llámame', 'interested'],
+    ['No thanks, we\u2019re all set.', 'optout'], ['No', 'optout'], ['We already have an answering service.', 'optout'],
+    ['Not right now.', 'optout'], ['We are not really interested.', 'optout'], ['No gracias', 'optout'], ['Unsubscribe', 'optout'],
+    ['Not interested in a demo', 'optout'], ['Yes, remove me', 'optout'],
+    ['No thanks, but send me pricing for next year', 'ambiguous'], ['Who is this?', 'ambiguous'], ['Maybe, not sure yet.', 'ambiguous'],
+    ['¿Quién es?', 'ambiguous'], ['Quizá más adelante', 'ambiguous'],
+    ['Thanks for reaching out.', 'reply'], ['Out of office until Monday.', 'reply'],
+  ];
+  const reply = (text, subject = 'Re: Quick question about Fixture Roofing') => ({ body: { event_type: 'reply_received',
+    campaign_id: F.CAMPAIGN, timestamp: new Date().toISOString(), lead_email: 'owner@fixture.invalid', reply_subject: subject, reply_text: text } });
+  const detected = jsonOf(await codeNode('07-detect-reply-optout.js')(items(cases.map(([text]) => reply(text)))));
+  assert.deepEqual(detected.map((d, i) => [cases[i][0], d.category]), cases);
+  assert.deepEqual(detected.map((d) => d.optout), cases.map(([, c]) => c === 'optout'), 'the IF node opts out exactly the no answers');
+  // Our own subject names the business: "Sure Plumbing" or "All Set Electric" says nothing about the reply.
+  const named = jsonOf(await codeNode('07-detect-reply-optout.js')(items([reply('Thanks', 'RE: Quick question about All Set Electric'),
+    reply('Thanks', 'Re: Quick question about Sure Plumbing'), reply('', 'Not interested')])));
+  assert.deepEqual(named.map((d) => d.category), ['reply', 'reply', 'optout']);
+});
+
 test('workflow 07: a reply asking to stop is suppressed automatically; quoted footers and other replies are not', async () => {
   await inTransaction(db, async ({ service, asPostgres }) => {
     const n8n = http(service);
@@ -267,14 +290,16 @@ test('workflow 07: a reply asking to stop is suppressed automatically; quoted fo
   });
 });
 
-test('workflow 07: every reply that is not an automatic opt-out goes to a person within 2 business days', async () => {
+test('workflow 07: every reply that is not an automatic opt-out is stored with its category and a deadline', async () => {
   const flag = codeNode('07-flag-reply-for-person.js');
   const friday = '2026-12-18T15:00:00.000Z';
-  const [plain, soft, unrecorded, unwrapped, other] = jsonOf(await flag(items([
+  const [plain, soft, demo, unrecorded, unwrapped, other] = jsonOf(await flag(items([
     { body: { campaign_id: F.CAMPAIGN, lead_email: ' Owner@fixture-wf01-a.test', timestamp: friday, reply_subject: 'Re: Quick question',
-      reply_text_snippet: 'What does it cost?', unibox_url: 'https://app.instantly.ai/unibox/x' }, optout: false, needs_person: false },
-    { body: { campaign_id: F.CAMPAIGN, lead_email: 'owner@fixture-wf01-d.test', timestamp: friday, reply_text: 'No thanks, we\u2019re all set.',
-      unibox_url: 'https://elsewhere.test/x' }, optout: false, needs_person: false },
+      reply_text_snippet: 'Thanks, got it.', unibox_url: 'https://app.instantly.ai/unibox/x' }, optout: false, needs_person: false },
+    { body: { campaign_id: F.CAMPAIGN, lead_email: 'owner@fixture-wf01-d.test', timestamp: friday, reply_text: 'Who is this?',
+      unibox_url: 'https://elsewhere.test/x' }, optout: false, needs_person: false, category: 'ambiguous' },
+    { body: { campaign_id: F.CAMPAIGN, lead_email: 'owner@fixture-wf01-a.test', timestamp: friday, reply_text: 'Demo' },
+      optout: false, needs_person: false, category: 'demo' },
     { body: { campaign_id: F.CAMPAIGN, lead_email: null, timestamp: friday, reply_text: 'Remove me' }, optout: true, needs_person: true, request: null },
     { campaign_id: F.CAMPAIGN, lead_email: 'x@fixture.test', timestamp: 'not a time', reply_text: 'Sounds good' },
     { campaign_id: '99999999-9999-4999-8999-999999999999', lead_email: 'x@fixture.test', timestamp: friday, reply_text: 'Sounds good' },
@@ -282,10 +307,13 @@ test('workflow 07: every reply that is not an automatic opt-out goes to a person
   assert.deepEqual([plain.priority, plain.due, plain.needs_person], ['reply', '2026-12-22', true], 'Friday + 2 business days = Tuesday');
   assert.match(plain.text, /unibox\/x/);
   assert.deepEqual(plain.record, { event_type: 'reply_received', campaign_id: F.CAMPAIGN, email: 'owner@fixture-wf01-a.test', event_timestamp: friday,
-    subject: 'Re: Quick question', snippet: 'What does it cost?', unibox_url: 'https://app.instantly.ai/unibox/x', signal: 'reply' });
+    subject: 'Re: Quick question', snippet: 'Thanks, got it.', unibox_url: 'https://app.instantly.ai/unibox/x', signal: 'reply' });
   assert.equal(soft.priority, 'ambiguous');
   assert.deepEqual([soft.record.signal, soft.record.unibox_url], ['ambiguous', null], 'only Instantly links are stored');
   assert.match(soft.subject, /^\[Ambiguous reply\] owner@fixture-wf01-d\.test: read by 2026-12-22$/);
+  assert.deepEqual([demo.record.signal, demo.due, demo.subject], ['demo', '2026-12-21', '[Demo request] owner@fixture-wf01-a.test: follow up by 2026-12-21'],
+    'a demo request: 1 business day');
+  assert.match(demo.text, /Alejandro gets it automatically/);
   assert.deepEqual([unrecorded.priority, unrecorded.lead_email, unrecorded.record], ['ambiguous', null, null]);
   assert.match(unrecorded.text, /could not be recorded automatically/);
   assert.match(unwrapped.due, /^\d{4}-\d{2}-\d{2}$/, 'a bad timestamp still gets a deadline');
@@ -296,7 +324,7 @@ test('workflow 07: every reply that is not an automatic opt-out goes to a person
     const n8n = http(service);
     const record = { ...plain.record, event_timestamp: new Date(Date.now() - 60000).toISOString() };
     const stored = await n8n.post('/replies', record);
-    assert.deepEqual([stored.status, stored.matched, stored.sending_enabled], ['success', false, false]);
+    assert.deepEqual([stored.status, stored.matched, stored.handoff, stored.sending_enabled], ['success', false, { status: 'not_applicable', code: null }, false]);
     assert.equal((await n8n.post('/replies', record)).status, 'duplicate', 'a retried webhook is stored once');
   });
 });

@@ -71,7 +71,7 @@ const BUILD = {
       && optOutArgs({ event_type: p.event_type, campaign_id: p.campaign_id, email: p.email, event_timestamp: p.event_timestamp }, 'reply_received');
     if (!args || typeof p.subject !== 'string' || p.subject.length > 300 || typeof p.snippet !== 'string' || p.snippet.length > 2000
       || !(p.unibox_url === null || (typeof p.unibox_url === 'string' && p.unibox_url.length <= 500 && p.unibox_url.startsWith('https://app.instantly.ai/')))
-      || !['reply', 'ambiguous'].includes(p.signal)) return error('Invalid reply payload', 400);
+      || !['reply', 'ambiguous', 'interested', 'demo'].includes(p.signal)) return error('Invalid reply payload', 400);
     return { ...args, p_subject: p.subject, p_snippet: p.snippet, p_unibox_url: p.unibox_url, p_signal: p.signal };
   },
   '/import/result': (p) => {
@@ -246,10 +246,16 @@ const ANSWER = {
       approved_for_outreach: qualified, auto_qualified: qualified });
   },
 };
+// handoff: a demo request or interest from a contact this engine emailed goes to Alejandro (success), or stays in
+// the Funnel tab for a person (refused, with the reason); not_applicable for other replies and duplicates.
 ANSWER['/replies'] = (r, args) => {
+  const h = r?.handoff;
   if (!['success', 'duplicate'].includes(r?.status) || r.email !== args.p_email || typeof r.matched !== 'boolean' || r.sending_enabled !== false
-    || (r.status === 'success' ? !isUuid(r.reply_id) : r.reply_id !== null)) return unexpected('Unexpected reply response');
-  return reply({ status: r.status, reply_id: r.reply_id, email: r.email, matched: r.matched, sending_enabled: false });
+    || (r.status === 'success' ? !isUuid(r.reply_id) : r.reply_id !== null)
+    || !['success', 'refused', 'not_applicable'].includes(h?.status) || (h.code !== null && typeof h.code !== 'string')
+    || (r.status === 'duplicate' && h.status !== 'not_applicable')) return unexpected('Unexpected reply response');
+  return reply({ status: r.status, reply_id: r.reply_id, email: r.email, matched: r.matched,
+    handoff: { status: h.status, code: h.code }, sending_enabled: false });
 };
 ANSWER['/health'] = ANSWER[''];
 ANSWER['/suppressions/reply-optout'] = ANSWER['/suppressions/unsubscribe'];

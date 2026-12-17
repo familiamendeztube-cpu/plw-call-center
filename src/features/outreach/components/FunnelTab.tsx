@@ -1,7 +1,9 @@
 // Funnel: replies from contacts this engine emailed (stored by Workflow 07). A person reads each one and
 // decides: continue qualifying by email, stop (an email opt-out), or hand a call to Alejandro. The callback
 // is created only when the prospect agreed to a call and the number passes phone eligibility, checked by
-// the database. Nothing here sends email.
+// the database. A reply Workflow 07 reads as a demo request or interest is handed to Alejandro by the database
+// itself (decided by system:reply_rules); a reply it could not hand over waits here for a decision.
+// Nothing here sends email.
 import { useState } from 'react';
 import { useAsync } from '@/app/useAsync';
 import { appLocalInputToIso } from '@/app/dates';
@@ -199,6 +201,8 @@ function ReplyText({ reply }: { reply: FunnelReply }) {
       <div className="flex flex-wrap items-center gap-2 text-xs text-neutral-500">
         <span>{fmt(reply.received_at)}</span>
         {reply.signal === 'ambiguous' ? <Badge tone="warning">may be a no</Badge> : null}
+        {reply.signal === 'demo' ? <Badge tone="gold">asked for a demo</Badge> : null}
+        {reply.signal === 'interested' ? <Badge tone="success">interested</Badge> : null}
         {reply.unibox_url?.startsWith('https://app.instantly.ai/') ? (
           <a href={reply.unibox_url} target="_blank" rel="noopener noreferrer nofollow" className="text-plw-navy underline">
             Open in Instantly
