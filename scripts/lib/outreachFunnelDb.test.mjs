@@ -230,50 +230,61 @@ test('funnel list: needs a decision after every new reply; replies from unknown 
   });
 });
 
-test('workflow 07 hand-off: a demo request or interest reaches Alejandro once; anything it cannot hand over waits for a person', async () => {
+test('workflow 07 hand-off, email first: only an explicit agreement to a call reaches Alejandro, once; demo and interest wait for a person', async () => {
   await inTx(async ({ service, admin, asPostgres }) => {
     await enableAlejandro(asPostgres);
     const ago = (min) => new Date(Date.now() - min * 60_000).toISOString();
+    const customers = async () => (await asPostgres(`SELECT count(*)::int AS n FROM public.prospects WHERE idempotency_key = $1`,
+      [`email_outreach:${F.contactReady}`]))[0].n;
     // Not emailed by this engine, or an unknown address: stored, never handed over.
-    assert.deepEqual((await reply(service, EMAIL[F.contactReady], 'Demo', ago(9), 'demo')).handoff, { status: 'refused', code: 'not_emailed' });
-    assert.deepEqual((await reply(service, 'stranger@elsewhere.test', 'Demo', ago(9), 'demo')).handoff, { status: 'refused', code: 'contact_not_found' });
+    assert.deepEqual((await reply(service, EMAIL[F.contactReady], 'Call me', ago(9), 'call')).handoff, { status: 'refused', code: 'not_emailed' });
+    assert.deepEqual((await reply(service, 'stranger@elsewhere.test', 'Call me', ago(9), 'call')).handoff, { status: 'refused', code: 'contact_not_found' });
     await markEmailed(asPostgres, F.contactReady);
-    assert.deepEqual((await reply(service, EMAIL[F.contactReady], 'Thanks', ago(8))).handoff, { status: 'not_applicable', code: null });
+
+    // A demo request or interest is stored for a person and creates no callback.
+    for (const [text, signal, min] of [['Thanks', 'reply', 8], ['Demo', 'demo', 7], ['How much is it?', 'interested', 6]]) {
+      assert.deepEqual((await reply(service, EMAIL[F.contactReady], text, ago(min), signal)).handoff, { status: 'not_applicable', code: null }, signal);
+    }
+    assert.equal(await customers(), 0);
+    const waiting = (await funnel(admin, 'needs_decision')).rows[0];
+    assert.deepEqual([waiting.stage, waiting.reply_count], ['replied', 4]);
 
     const at = ago(5);
-    const demo = await reply(service, EMAIL[F.contactReady], 'Demo', at, 'demo');
-    assert.deepEqual([demo.status, demo.handoff, demo.sending_enabled], ['success', { status: 'success', code: null }, false]);
+    const call = await reply(service, EMAIL[F.contactReady], 'Yes, call me tomorrow at 10.', at, 'call');
+    assert.deepEqual([call.status, call.handoff, call.sending_enabled], ['success', { status: 'success', code: null }, false]);
     const [p] = await asPostgres(`SELECT id, owner_id, source, stage, created_by FROM public.prospects WHERE idempotency_key = $1`,
       [`email_outreach:${F.contactReady}`]);
     assert.deepEqual([p.owner_id, p.source, p.stage, p.created_by], ['agent-2', 'lista_agente', 'interested', null]);
     const handed = (await asPostgres(`SELECT
         (SELECT count(*)::int FROM public.followups WHERE prospect_id = $1 AND agent_id = 'agent-2' AND kind = 'callback'
-           AND NOT completed AND title LIKE 'Llamar (pidió demostración)%') AS callbacks,
-        (SELECT count(*)::int FROM public.private_notes WHERE prospect_id = $1 AND body LIKE '%pidiendo una demostración%') AS notes,
+           AND NOT completed AND title LIKE 'Llamar (pidió llamada por correo)%') AS callbacks,
+        (SELECT count(*)::int FROM public.private_notes WHERE prospect_id = $1 AND body LIKE '%pidiendo una llamada%'
+           AND body LIKE '%call me tomorrow at 10%') AS notes,
         (SELECT count(*)::int FROM public.notifications WHERE prospect_id = $1 AND staff_id = 'agent-2') AS notifications,
         (SELECT count(*)::int FROM public.assignment_history WHERE prospect_id = $1 AND actor_id IS NULL) AS history,
         (SELECT count(*)::int FROM email_outreach.funnel_events WHERE decided_by = 'system:reply_rules') AS decisions`, [p.id]))[0];
     assert.deepEqual(handed, { callbacks: 1, notes: 1, notifications: 1, history: 1, decisions: 1 });
 
-    // The same webhook again stores nothing and hands nothing; a later interested reply finds the open callback.
-    const again = await reply(service, EMAIL[F.contactReady], 'Demo', at, 'demo');
+    // The same webhook again stores nothing and hands nothing; a later call request finds the open callback.
+    const again = await reply(service, EMAIL[F.contactReady], 'Yes, call me tomorrow at 10.', at, 'call');
     assert.deepEqual([again.status, again.handoff.status], ['duplicate', 'not_applicable']);
-    const later = await reply(service, EMAIL[F.contactReady], 'How much is it?', ago(-1), 'interested'); // after the hand-off (now() is frozen in a transaction)
+    const later = await reply(service, EMAIL[F.contactReady], 'Call me at 3 instead.', ago(-1), 'call'); // after the hand-off (now() is frozen in a transaction)
     assert.deepEqual(later.handoff, { status: 'refused', code: 'callback_exists' });
     assert.equal((await asPostgres(`SELECT count(*)::int AS n FROM public.followups WHERE prospect_id = $1`, [p.id]))[0].n, 1);
+    assert.equal(await customers(), 1);
     const row = (await funnel(admin, 'call_agreed')).rows[0];
     assert.deepEqual([row.stage, row.needs_decision, row.decisions[0].decided_by], ['call_agreed', true, 'system:reply_rules'],
       'the newer reply waits for a person');
 
     // No valid US phone, or Alejandro off: the reply waits in the Funnel tab.
     await markEmailed(asPostgres, F.contactNoConsent, 2);
-    assert.deepEqual((await reply(service, EMAIL[F.contactNoConsent], 'Interested', ago(4), 'interested')).handoff,
+    assert.deepEqual((await reply(service, EMAIL[F.contactNoConsent], 'Call me', ago(4), 'call')).handoff,
       { status: 'refused', code: 'phone_not_eligible' });
     await enableAlejandro(asPostgres, false);
     await markEmailed(asPostgres, F.contactForeign, 3);
-    assert.equal((await reply(service, EMAIL[F.contactForeign], 'Demo', ago(4), 'demo')).handoff.status, 'refused');
+    assert.equal((await reply(service, EMAIL[F.contactForeign], 'Call me', ago(4), 'call')).handoff.status, 'refused');
     assert.equal((await funnel(admin, 'needs_decision')).total, 3);
-    await assert.rejects(service(`SELECT email_outreach.hand_to_agent($1, now(), NULL, 'x', 'n8n', 'demo')`, [F.contactReady]),
+    await assert.rejects(service(`SELECT email_outreach.hand_to_agent($1, now(), NULL, 'x', 'n8n', 'reply_call')`, [F.contactReady]),
       /permission denied/, 'only the database functions call the hand-off');
   });
 });

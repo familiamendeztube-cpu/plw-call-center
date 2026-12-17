@@ -1,7 +1,7 @@
 -- Rollback of supabase/migrations/20261220120000_outreach_reply_handoff.sql: replies take only 'reply' and
 -- 'ambiguous' again, POST /replies stores the reply without a hand-off, and Create callback is its 20261217120000
 -- self (definitions copied unchanged). Stored replies, funnel decisions and call-center customers are kept; if
--- 'interested' or 'demo' replies exist, the old signal check applies to new rows only (NOT VALID).
+-- 'interested', 'demo' or 'call' replies exist, the old signal check applies to new rows only (NOT VALID).
 -- Redeploy plw-outreach-api from before this change first, then run, only with the owner's approval:
 -- npx supabase db query --linked -f scripts/sql/outreach_reply_handoff_rollback.sql
 BEGIN;

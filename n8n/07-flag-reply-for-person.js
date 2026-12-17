@@ -3,21 +3,25 @@
 //   - your notification node (email or chat to the owner) using {{ $json.subject }} and {{ $json.text }};
 //   - an IF node on {{ $json.record }} (not empty) → HTTP POST {{ $json.record }} to plw-outreach-api /replies,
 //     which stores the reply for the funnel in Outreach Manager (Funnel tab). Storing it sends nothing.
-// The reply is stored with the category "Detect Reply Opt-out" gave it. demo and interested: the database hands
-// the prospect to Alejandro (customer, callback due now, briefing note, notification) when the business has a valid
-// US phone; otherwise it waits in the Funnel tab as "needs decision". ambiguous: a person decides (if it asks to stop
-// in any way, Record opt-out). Deadlines: 1 business day for demo and interested, 2 for the rest, well inside
-// CAN-SPAM's 10 business days for honouring an opt-out.
+// The reply is stored with the category "Detect Reply Opt-out" gave it (email first). call: the database hands the
+// prospect to Alejandro (customer, callback due now, briefing note, notification) when the business has a valid US
+// phone; otherwise it waits in the Funnel tab as "needs decision". demo (a priority) and interested: a person continues
+// by email; nothing is handed over. ambiguous: a person decides (if it asks to stop in any way, Record opt-out).
+// Deadlines: 1 business day for call, demo and interested, 2 for the rest, well inside CAN-SPAM's 10 business days for
+// honouring an opt-out.
 const CAMPAIGN_ID = '3ca4788a-d636-477d-af93-c67ae4425700';
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const CATEGORIES = ['ambiguous', 'demo', 'interested', 'reply'];
-const TAG = { ambiguous: '[Ambiguous reply]', demo: '[Demo request]', interested: '[Interested]', reply: '[Reply]' };
+const CATEGORIES = ['ambiguous', 'call', 'demo', 'interested', 'reply'];
+const TAG = { ambiguous: '[Ambiguous reply]', call: '[Call agreed]', demo: '[Priority: demo request]', interested: '[Interested]',
+  reply: '[Reply]' };
 const ASK = {
   ambiguous: 'This reply may be a no. If it asks to stop in any way, use Record opt-out in Outreach Manager.',
-  demo: 'Asked for the demo. Alejandro gets it automatically when the business has a valid US phone: if the Funnel tab '
-    + 'still shows it under "needs decision", reply by email to set a time, or use "Agreed to a call".',
-  interested: 'Replied with interest. Alejandro gets it automatically when the business has a valid US phone: if the '
-    + 'Funnel tab still shows it under "needs decision", answer by email or use "Agreed to a call".',
+  call: 'Agreed to a phone call. Alejandro gets the callback automatically when the business has a valid US phone: if '
+    + 'the Funnel tab still shows it under "needs decision", use "Agreed to a call" there or answer by email.',
+  demo: 'Asked for the demo: a priority. Reply by email to coordinate the demonstration. If they agree to a call, use '
+    + '"Agreed to a call" in the Funnel tab and Alejandro gets the callback.',
+  interested: 'Replied with interest. Continue the conversation by email (Instantly Unibox). If they agree to a call, '
+    + 'use "Agreed to a call" in the Funnel tab.',
   reply: 'Read this reply. If it asks to stop in any way, use Record opt-out in Outreach Manager. If interested, continue in the Funnel tab.',
 };
 
@@ -36,7 +40,7 @@ return $input.all().map(({ json }) => {
   const said = String(e.reply_text_snippet || e.reply_text || '').replace(/[‘’]/g, "'");
   const words = said.slice(0, 500);
   const category = json.needs_person ? 'ambiguous' : CATEGORIES.includes(json.category) ? json.category : 'reply';
-  const quick = category === 'demo' || category === 'interested';
+  const quick = ['call', 'demo', 'interested'].includes(category);
   const timed = Number.isFinite(Date.parse(e.timestamp));
   const received = timed ? new Date(e.timestamp) : new Date();
   const due = addBusinessDays(received, quick ? 1 : 2).toISOString().slice(0, 10);

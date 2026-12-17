@@ -1,12 +1,14 @@
 -- Workflow 07 finishes the reply loop (owner, 2026-12-17).
--- - A stored reply now carries what Workflow 07's rules read in it: 'demo' (asked for the demo), 'interested' (a yes
---   or a question about the service), 'ambiguous' (may be a no: a person reads it) or 'reply'. Opt-outs never get
---   here: Workflow 07 records them as suppressions first (POST /suppressions/reply-optout).
--- - A 'demo' or 'interested' reply from a contact this engine emailed goes straight to Alejandro (agent-2): the same
---   customer, briefing note, callback and notification as an administrator's "Create callback", through one shared
---   function, email_outreach.hand_to_agent, with the same checks (emailed by this engine, a valid US number, not an
---   internal test, on neither do-not-call list, no open callback, not another customer's number). A refusal leaves
---   the reply in the Funnel tab for a person and never stops the reply from being stored.
+-- - A stored reply now carries what Workflow 07's rules read in it: 'call' (explicitly agreed to a phone call),
+--   'demo' (asked for the demo: a priority for a person), 'interested' (a yes or a question about the service: a person
+--   continues by email), 'ambiguous' (may be a no: a person reads it) or 'reply'. Opt-outs never get here: Workflow 07
+--   records them as suppressions first (POST /suppressions/reply-optout).
+-- - Email first (owner, 12-17): only a 'call' reply from a contact this engine emailed goes straight to Alejandro
+--   (agent-2): the same customer, briefing note, callback and notification as an administrator's "Create callback",
+--   through one shared function, email_outreach.hand_to_agent, with the same checks (emailed by this engine, a valid
+--   US number, not an internal test, on neither do-not-call list, no open callback, not another customer's number).
+--   Interest or a demo request never creates a callback by itself. A refusal leaves the reply in the Funnel tab for a
+--   person and never stops the reply from being stored.
 -- - Duplicate webhook events stay harmless: a reply is stored once per (email, received_at), the hand-off runs only
 --   for a newly stored reply, and a second open callback for the same contact is refused.
 -- Rollback: scripts/sql/outreach_reply_handoff_rollback.sql.
@@ -15,7 +17,7 @@ BEGIN;
 
 ALTER TABLE email_outreach.replies
   DROP CONSTRAINT replies_signal_check,
-  ADD CONSTRAINT replies_signal_check CHECK (signal IN ('reply', 'ambiguous', 'interested', 'demo'));
+  ADD CONSTRAINT replies_signal_check CHECK (signal IN ('reply', 'ambiguous', 'interested', 'demo', 'call'));
 
 -- The body of plw_outreach_admin_create_callback (20261217120000), shared. p_actor is the administrator's staff id
 -- or 'system:reply_rules'; only a staff id is written where the call center expects staff (created_by, actor_id).
@@ -52,16 +54,12 @@ BEGIN
       'first', 'Respondió a nuestro correo y aceptó una llamada.', 'when', 'Hora acordada',
       'task', 'Llamar (aceptó por correo): ', 'alert', 'Un negocio que respondió por correo aceptó una llamada: ',
       'event', 'Llamada aceptada por correo: ')
-    WHEN 'demo' THEN jsonb_build_object('interest', 'Pidió una demostración por correo',
-      'action', 'Llamar: pidió una demostración', 'why', 'Pidió una demostración por correo (automático)',
-      'first', 'Respondió a nuestro correo pidiendo una demostración.', 'when', 'Llamar desde',
-      'task', 'Llamar (pidió demostración): ', 'alert', 'Un negocio pidió una demostración por correo: ',
-      'event', 'Demostración pedida por correo: ')
-    WHEN 'interested' THEN jsonb_build_object('interest', 'Respondió al correo con interés',
-      'action', 'Llamar: respondió con interés', 'why', 'Respondió con interés por correo (automático)',
-      'first', 'Respondió a nuestro correo con interés.', 'when', 'Llamar desde',
-      'task', 'Llamar (interesado por correo): ', 'alert', 'Un negocio respondió con interés a nuestro correo: ',
-      'event', 'Interés por correo: ')
+    -- Workflow 07: the reply itself says to call; the time they asked for, if any, is in their reply below the note.
+    WHEN 'reply_call' THEN jsonb_build_object('interest', 'Respondió al correo pidiendo una llamada',
+      'action', 'Llamar: pidió una llamada por correo', 'why', 'Pidió una llamada al responder el correo (automático)',
+      'first', 'Respondió a nuestro correo pidiendo una llamada. Lea su respuesta abajo: puede indicar la hora.',
+      'when', 'Llamar desde', 'task', 'Llamar (pidió llamada por correo): ',
+      'alert', 'Un negocio respondió por correo pidiendo una llamada: ', 'event', 'Llamada pedida por correo: ')
   END;
   IF v_t IS NULL THEN
     RAISE EXCEPTION 'Invalid hand-off reason';
@@ -201,7 +199,7 @@ BEGIN
 END;
 $$;
 
--- Workflow 07 (POST /replies): store the reply, then hand a demo request or an interested reply to Alejandro.
+-- Workflow 07 (POST /replies): store the reply, then hand an explicit agreement to a call to Alejandro.
 CREATE OR REPLACE FUNCTION public.plw_outreach_record_reply(
   p_email text, p_campaign_id uuid, p_event_timestamp timestamptz, p_subject text, p_snippet text,
   p_unibox_url text, p_signal text
@@ -234,16 +232,14 @@ BEGIN
   ON CONFLICT (email, received_at) DO NOTHING
   RETURNING id INTO v_id;
 
-  IF v_id IS NULL OR p_signal NOT IN ('demo', 'interested') THEN
+  IF v_id IS NULL OR p_signal <> 'call' THEN
     v_handoff := jsonb_build_object('status', 'not_applicable');
   ELSIF v_contact IS NULL THEN
     v_handoff := jsonb_build_object('status', 'refused', 'code', 'contact_not_found');
   ELSE
     BEGIN -- a failed hand-off never loses the reply
       v_handoff := email_outreach.hand_to_agent(v_contact, now(), NULL,
-        CASE p_signal WHEN 'demo' THEN 'Pidió la demostración al responder el correo (traspaso automático).'
-                      ELSE 'Respondió con interés al correo (traspaso automático).' END,
-        'system:reply_rules', p_signal);
+        'Pidió una llamada al responder el correo (traspaso automático).', 'system:reply_rules', 'reply_call');
     EXCEPTION WHEN OTHERS THEN
       v_handoff := jsonb_build_object('status', 'refused', 'code', 'handoff_failed');
     END;

@@ -105,7 +105,7 @@ test('replies: exactly eight fields, an Instantly Unibox link or none, and an an
   assert.deepEqual((await call('/replies', { body, rpc: answering(ok, calls) })).body, ok);
   assert.deepEqual(calls[0], { name: 'plw_outreach_record_reply', args: { p_email: 'owner@fixture.test', p_campaign_id: CAMPAIGN_ID,
     p_event_timestamp: '2026-12-15T10:00:00.000Z', p_subject: body.subject, p_snippet: body.snippet, p_unibox_url: body.unibox_url, p_signal: 'reply' } });
-  for (const signal of ['ambiguous', 'interested', 'demo']) {
+  for (const signal of ['ambiguous', 'interested', 'demo', 'call']) {
     assert.equal((await call('/replies', { body: { ...body, unibox_url: null, signal }, rpc: answering(ok) })).status, 200, signal);
   }
   const { signal: _signal, ...missing } = body;

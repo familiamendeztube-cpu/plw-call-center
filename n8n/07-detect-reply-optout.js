@@ -5,8 +5,9 @@
 //           consent; Workflow 04 adds the address to Instantly's blocklist on its schedule). If request is null
 //           (no usable lead email or time), needs_person is true: use Record opt-out in Outreach Manager.
 //   false → n8n/07-flag-reply-for-person.js, which stores the reply with its category for the Funnel tab.
-// category: optout (asked to stop, or a plain no), ambiguous (mixed or unclear: a person reads it), demo (asked
-// for the demo), interested (a yes or a question about the service), reply (anything else).
+// category: optout (asked to stop, or a plain no), ambiguous (mixed or unclear: a person reads it), call (explicitly
+// agreed to a phone call: the database gives Alejandro a callback), demo (asked for the demo: a priority for a person),
+// interested (a yes or a question about the service: a person continues by email), reply (anything else).
 // Errs toward opting out: a suppression costs one lead, a missed opt-out breaks the law (CAN-SPAM, 10 business days).
 const CAMPAIGN_ID = '3ca4788a-d636-477d-af93-c67ae4425700';
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -41,15 +42,21 @@ const NEGATIVE = [
 ];
 const AMBIGUOUS = [
   /\bwho (is this|are you)\b/, /\bhow did you get (my|this|our)\b/, /\bwhat is this( about)?\b/, /\bqui[eé]n (es|eres|habla)\b/,
-  /\bmaybe\b/, /\bperhaps\b/, /\bnot sure\b/, /\bnext (week|month|year|season|quarter)\b/, /\bcheck back\b/, /\bquiz[aá]/,
+  /\bmaybe\b/, /\bperhaps\b/, /\bnot sure\b/, /\b(rather|prefer)\b/, /\bnext (week|month|year|season|quarter)\b/, /\bcheck back\b/, /\bquiz[aá]/,
+];
+// Only an explicit "call me": a phone number in a signature is not an agreement to be called.
+const CALL = [
+  /\b(call|ring|phone) (me|us)\b/, /\bgive (me|us) a (call|ring)\b/, /\b(you can|feel free to|go ahead and|please) call\b/,
+  /\b(my|our) (cell|cell phone|phone|number|phone number|direct line) is\b/, /\bhere'?s my (cell|number|phone|direct)\b/,
+  /\b(hop|jump|get) on a (quick )?call\b/, /\b(set up|schedule|book) a (quick )?(phone )?call\b/,
+  /\bll[aá]m(ame|enme|eme|enos|anos)\b/, /\b(me|nos) (puede|pueden) llamar\b/, /\bmi (n[uú]mero|tel[eé]fono|celular|cel) es\b/,
 ];
 const DEMO = [/\bdemo\b/, /\bdemonstrat/, /\bdemostraci[oó]n\b/, /\bwalk ?(me |us )?through\b/, /\bshow (me|us)\b/];
 const INTERESTED = [
   /\b(yes|yeah|yep|yup|absolutely|definitely)\b/, /(?<!not )\bsure\b/, /(?<!(\bnot\b|\bnever\b|n't\b)[^.!?\n]{0,25})\binterest(ed|ing)\b/, /\btell me more\b/,
   /\b(more|some) (info|information|details)\b/, /\bsend (me|us|over)\b/, /\bhow (much|does (it|this|that) work)\b/,
-  /\b(price|prices|pricing|cost|costs|rates|quote)\b/, /\b(call|ring) me\b/, /\bgive (me|us) a call\b/,
-  /\bsounds (good|great)\b/, /\blet'?s (talk|chat|do it)\b/, /\bme interesa\b/, /\bm[aá]s informaci[oó]n\b/,
-  /\bcu[aá]nto (cuesta|cobran|vale)\b/, /\bll[aá]m(ame|enme|eme)\b/, /^\s*s[ií](\W|$)/m,
+  /\b(price|prices|pricing|cost|costs|rates|quote)\b/, /\bsounds (good|great)\b/, /\blet'?s (talk|chat|do it)\b/, /\bme interesa\b/, /\bm[aá]s informaci[oó]n\b/,
+  /\bcu[aá]nto (cuesta|cobran|vale)\b/, /^\s*s[ií](\W|$)/m,
 ];
 
 // Only what the person wrote: the quoted original (which carries our own unsubscribe footer) is cut off.
@@ -75,10 +82,11 @@ function categorize(words) {
   const found = (list) => list.find((re) => re.test(words));
   const hard = found(OPT_OUT);
   if (hard) return ['optout', hard];
-  const asks = found(DEMO) || found(INTERESTED);
+  const asks = found(CALL) || found(DEMO) || found(INTERESTED);
   const no = found(NEGATIVE);
   if (no) return asks ? ['ambiguous', null] : ['optout', no];
   if (found(AMBIGUOUS)) return ['ambiguous', null];
+  if (found(CALL)) return ['call', null];
   if (found(DEMO)) return ['demo', null];
   return asks ? ['interested', null] : ['reply', null];
 }

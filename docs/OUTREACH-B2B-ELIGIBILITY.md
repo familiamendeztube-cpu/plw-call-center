@@ -99,21 +99,23 @@ webhook; 4/4 live safety tests reported. Its export is not in this repo, so chec
    the Spanish equivalents. It works on the raw Webhook item (`body`) or an unwrapped one. Since 12-17 it also gives
    every reply a `category`: **optout** also covers a plain no ("no thanks", "we already have one", "not right now",
    "no gracias"); a no that also says yes or asks something is **ambiguous**, like "who is this?" or "maybe"; then
-   **demo**, **interested** (a yes, a price or how-it-works question, "call me") and **reply**. Our own subject line
+   **call** (an explicit "call me", "give me a call", "my cell is"; a number in a signature does not count),
+   **demo**, **interested** (a yes, a price or how-it-works question) and **reply**. Our own subject line
    ("Quick question about <business>") is ignored.
 3. An IF node on `{{ $json.optout }}`:
    - true: HTTP Request `POST /suppressions/reply-optout` with body `{{ $json.request }}` and the usual
      `X-PLW-Outreach-Token`. Items with `needs_person: true` (no usable lead email or time) also go to step 4;
    - false: step 4, then the existing reply handling.
 4. Code node *Flag Reply For Person* ← `n8n/07-flag-reply-for-person.js`, then a notification to the owner
-   (`{{ $json.subject }}`, `{{ $json.text }}`). Tagged [Demo request] or [Interested] (follow up within 1 business
-   day), [Ambiguous reply] or [Reply] (read within 2). An ambiguous reply waits for a person: if in doubt, it is an
+   (`{{ $json.subject }}`, `{{ $json.text }}`). Tagged [Call agreed], [Priority: demo request] or [Interested]
+   (follow up within 1 business day), [Ambiguous reply] or [Reply] (read within 2). Email first: a demo request or
+   interest is answered by email; only an agreement to a call goes to Alejandro. An ambiguous reply waits for a person: if in doubt, it is an
    opt-out (**Record opt-out**).
 5. After *Flag Reply For Person*: an IF node on `{{ $json.record }}` (is not empty) → HTTP Request `POST /replies` with
    body `{{ $json.record }}` and the usual token. The reply then shows in **Funnel** with its category. `record` is
    null for another campaign, no usable address or time, and for an opt-out that could not be recorded (that one stays
-   an alert). A **demo** or **interested** reply from a contact this engine emailed is handed to Alejandro by the
-   database (migration `20261220120000`): customer, callback due now, briefing note and notification, with the same
+   an alert). A **call** reply from a contact this engine emailed is handed to Alejandro by the database (migration
+   `20261220120000`): customer, callback due now, briefing note and notification, with the same
    checks as **Agreed to a call** (valid US phone, neither do-not-call list, no open callback). The answer's `handoff`
    says `success`, or `refused` with a `code`, and then the reply waits in **Funnel** under *needs decision*. A
    retried webhook is stored once and hands over nothing.

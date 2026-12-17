@@ -7,6 +7,11 @@ primary contact, not suppressed, not opted out, not an internal test, and an adm
 Compliance tab is gone from the dashboard; `policy_checks` is kept as history. Emergency stop is now: revoke the active
 batch (Imports tab) and pause the campaign in Instantly. Sections 3 and 6 row 8 below are history.
 
+**2026-12-17, providers:** Instantly support confirmed in writing that the described use is permitted under Instantly's
+sending policy: resolved (section 6 row 3). Google Workspace's own rules for the mailboxes remain a separate risk the owner
+accepts or not before activation (section 6 row 12). Reply handling is email first: only an explicit agreement to a call
+becomes a callback for Alejandro.
+
 **Verdict (2026-12-16, late): not ready.** Backend live and matching `main` (B2B rules, reply opt-outs). Workflow 07
 (reply opt-outs) is published; Workflow 06 is mock-only; monitoring (Workflow 08) is written but not in n8n. The dashboard
 still waits for a Bolt publish. The email-first funnel backend is live (2026-12-16); Workflow 07 step 5 and the Bolt publish
@@ -44,7 +49,7 @@ review the template and the sources before the first send.
 | Reply opt-outs (20261216130000 + `plw-outreach-api` v15 with `/suppressions/reply-optout`) | **live 12-16**: migration applied and recorded, `--through reply` no drift, v15 code identical to `main`, requests without the token refused (401) |
 | Email-first funnel (20261217120000 + `outreach-admin` v5 + `plw-outreach-api` v16 with `POST /replies`) | **live 12-16**: migration applied (sha256 e16c399a…) and recorded, `--through funnel` no drift (71 functions), live code identical to `main`, refusals without login or token pass (401), privileges checked, every existing record unchanged. **Pending**: Workflow 07 step 5 (n8n) and the **Funnel** tab (Bolt publish); the owner's signed-in smoke test now has 11 checks including the funnel |
 | Openings from verified facts (20261218120000) | **live 12-16** from 36c5a85: the lead list for Workflow 02 carries `facts` (rating, reviews, booking, industry, languages, hours, website title and description) and no longer Workflow 01's PLW pitch; the content check sends openings that describe PLW's services to a person. Applied (sha256 3ffef187…) and recorded, `--through facts` no drift (71 functions), every record table unchanged (15 tables, counts and hashes), lead list still callable by `service_role` only, unauthenticated requests refused. **Pending**: paste `n8n/02-opening-prompt.md` into Workflow 02 |
-| Reply hand-off to Alejandro (20261220120000 + `plw-outreach-api` v17) | **live 12-17** from cc1fb09: applied individually (sha256 686ae1b6…) and recorded, `--through handoff` no drift (72 functions), the shared hand-off callable only by the database owner, counts unchanged (replies 1, decisions 0, suppressions 4, customers 802); v17 refuses requests without the token (401). End to end untested: needs a contact the engine emailed (pilot reply test) |
+| Reply hand-off to Alejandro (20261220120000 + `plw-outreach-api` v18) | **live 12-17**, email first (owner): only a reply that explicitly agrees to a call is handed to Alejandro; demo requests (priority) and interest are stored for a person, who continues by email. The first version (demo and interest also handed over, never used) was rolled back with the tested script and the corrected migration applied individually (sha256 434a7a89…); `--through nogate` none after the rollback, `--through handoff` none after (72 functions); the shared hand-off callable only by the database owner; counts unchanged (replies 1, decisions 0, suppressions 4, customers 802, follow-ups 85); v18 code downloaded == repo, 401 without the token. End to end untested: needs a contact the engine emailed (pilot reply test) |
 
 Never `supabase db push`. Records on live (12-16): 1 consent record, 4 suppressions, 1 imported review, 1 stored reply, 0 batches.
 
@@ -85,7 +90,7 @@ Never `supabase db push`. Records on live (12-16): 1 consent record, 4 suppressi
 |---|---|---|---|
 | 1 | Bolt publish of the Outreach Manager, then the smoke test (`node --env-file=.env scripts/outreach-smoke-test.mjs --login` in the owner's terminal) | owner | — |
 | 2 | Anthropic: API key used by Workflows 01/02 valid and funded (console.anthropic.com → Billing; or the last Workflow 02 run: an answer "credit balance is too low" means unfunded) | owner | — |
-| 3 | Sender identity: the *Sender Name* of the sending account (Instantly DFY; Instantly support confirmed 12-17 that DFY accounts are meant for B2B outreach) must be a real person at PLW who answers the replies. SPF, DKIM, DMARC and domain age checked 12-16 | owner | yes |
+| 3 | Sender identity: the *Sender Name* of the sending account must be a real person at PLW who answers the replies. SPF, DKIM, DMARC and domain age checked 12-16. ~~Instantly's sending policy~~ **resolved 12-17**: Instantly support confirmed in writing to the owner, "The team has confirmed that the described use is permitted under our sending policy." | owner | yes |
 | 4 | ~~Outscraper terms~~ public Terms of Service (updated 10 July 2025) read 12-17: lawful use only, customer responsible; nothing specific to email. The Global Services Agreement is not published | — | — |
 | 5 | Put Workflow 08 and *Flag Reply For Person* into n8n, then the two monitoring tests | owner / ChatGPT | yes (n8n change) |
 | 6 | Controlled end-to-end test (section 7): test A needs no send; test B resumes the campaign for one email | owner | **B: yes** |
@@ -94,6 +99,7 @@ Never `supabase db push`. Records on live (12-16): 1 consent record, 4 suppressi
 | 9 | First five-lead pilot (section 7), and later resuming the campaign | owner | **yes, each step** |
 | 10 | Email funnel: add Workflow 07 step 5 in n8n, Bolt publish, then the signed-in smoke test (12 checks). Backend done 12-16 | owner / ChatGPT | yes (n8n change) |
 | 11 | Branded templates: deploy `outreach-admin` from `feat/outreach-premium-email`, merge, Bolt publish; paste both templates and set the campaign options (OUTREACH-EMAIL-TEMPLATES.md); every *Fix before sending* in the preview cleared except the sending account | owner | yes (deploy) |
+| 12 | Google Workspace suspension risk (separate from Instantly's confirmation, which covers Instantly's sending policy, not Google's terms). The DFY mailboxes on the sending domain are Google Workspace (MX smtp.google.com, Google DKIM; checked 12-17). Google's Workspace Acceptable Use Policy (last modified 13 Oct 2025) prohibits mass, unsolicited email ("spam"); Google's email sender guidelines say "Make sure recipients opt in to get messages from you" and "Don't send messages to people who didn't sign up to get messages from you." The risk is Google suspending the mailboxes or the domain, not a legal one (CAN-SPAM rules are covered by the template). Low volume does not change the rule. Already in place: 5 emails a day, verified business addresses only, one-click unsubscribe header and link, reply opt-outs, the stop rules in section 7. Owner decides whether to accept the risk before activation | owner | **yes** |
 
 ## 7. Controlled end-to-end test and first five-lead pilot (prepared 2026-12-17; nothing started)
 

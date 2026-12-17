@@ -219,16 +219,18 @@ test('workflow 07 reads the replies the email templates ask for: "Demo" and one-
   assert.deepEqual(detected.map((d) => d.optout), words.flatMap((w) => quotes.map(() => /unsubscribe/i.test(w))));
 });
 
-test('workflow 07 sorts every reply: a no opts out, a mixed answer goes to a person, demo and interest go to Alejandro', async () => {
+test('workflow 07 sorts every reply: a no opts out, a mixed answer goes to a person, only an explicit call goes to Alejandro', async () => {
   const cases = [
     ['Demo', 'demo'], ['Demo please, Tuesday works', 'demo'], ['Can you show me how it works?', 'demo'], ['Quiero una demostración', 'demo'],
     ['Yes', 'interested'], ['Sure, how does it work?', 'interested'], ['What does it cost?', 'interested'],
-    ['Call me at 813-555-0100', 'interested'], ['Me interesa, ¿cuánto cuesta?', 'interested'], ['Sí, llámame', 'interested'],
+    ['Me interesa, ¿cuánto cuesta?', 'interested'], ['Sounds good.\nJordan Fixture\nFixture Plumbing\n(813) 555-0100', 'interested'],
+    ['Call me at 813-555-0100', 'call'], ['Sí, llámame', 'call'], ['Yes, give me a call tomorrow at 10', 'call'],
+    ['Demo please, my cell is 813-555-0100', 'call'], ['Can we set up a quick call Tuesday?', 'call'],
     ['No thanks, we\u2019re all set.', 'optout'], ['No', 'optout'], ['We already have an answering service.', 'optout'],
     ['Not right now.', 'optout'], ['We are not really interested.', 'optout'], ['No gracias', 'optout'], ['Unsubscribe', 'optout'],
     ['Not interested in a demo', 'optout'], ['Yes, remove me', 'optout'],
     ['No thanks, but send me pricing for next year', 'ambiguous'], ['Who is this?', 'ambiguous'], ['Maybe, not sure yet.', 'ambiguous'],
-    ['¿Quién es?', 'ambiguous'], ['Quizá más adelante', 'ambiguous'],
+    ['¿Quién es?', 'ambiguous'], ['Quizá más adelante', 'ambiguous'], ['I\'d rather you email me than call me.', 'ambiguous'],
     ['Thanks for reaching out.', 'reply'], ['Out of office until Monday.', 'reply'],
   ];
   const reply = (text, subject = 'Re: Quick question about Fixture Roofing') => ({ body: { event_type: 'reply_received',
@@ -311,9 +313,9 @@ test('workflow 07: every reply that is not an automatic opt-out is stored with i
   assert.equal(soft.priority, 'ambiguous');
   assert.deepEqual([soft.record.signal, soft.record.unibox_url], ['ambiguous', null], 'only Instantly links are stored');
   assert.match(soft.subject, /^\[Ambiguous reply\] owner@fixture-wf01-d\.test: read by 2026-12-22$/);
-  assert.deepEqual([demo.record.signal, demo.due, demo.subject], ['demo', '2026-12-21', '[Demo request] owner@fixture-wf01-a.test: follow up by 2026-12-21'],
-    'a demo request: 1 business day');
-  assert.match(demo.text, /Alejandro gets it automatically/);
+  assert.deepEqual([demo.record.signal, demo.due, demo.subject],
+    ['demo', '2026-12-21', '[Priority: demo request] owner@fixture-wf01-a.test: follow up by 2026-12-21'], 'a demo request: 1 business day');
+  assert.match(demo.text, /coordinate the demonstration/);
   assert.deepEqual([unrecorded.priority, unrecorded.lead_email, unrecorded.record], ['ambiguous', null, null]);
   assert.match(unrecorded.text, /could not be recorded automatically/);
   assert.match(unwrapped.due, /^\d{4}-\d{2}-\d{2}$/, 'a bad timestamp still gets a deadline');
