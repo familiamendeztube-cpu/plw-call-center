@@ -84,8 +84,8 @@ Never `supabase db push`. Records on live (12-16): 1 consent record, 4 suppressi
 |---|---|---|---|
 | 1 | Bolt publish of the Outreach Manager, then the smoke test (`node --env-file=.env scripts/outreach-smoke-test.mjs --login` in the owner's terminal) | owner | — |
 | 2 | Anthropic: API key used by Workflows 01/02 valid and funded (console.anthropic.com → Billing; or the last Workflow 02 run: an answer "credit balance is too low" means unfunded) | owner | — |
-| 3 | Sending domain(s), mailbox provider, warm-up: give the domain names so SPF, DKIM, DMARC and domain age can be checked; decide the mailbox-policy risk in writing | owner | yes (risk decision) |
-| 4 | Outscraper Global Services Agreement (legal@outscraper.com) before verifying `lead_source:outscraper` | owner | — |
+| 3 | Sender identity: the *Sender Name* of the sending account (Instantly DFY; Instantly support confirmed 12-17 that DFY accounts are meant for B2B outreach) must be a real person at PLW who answers the replies. SPF, DKIM, DMARC and domain age checked 12-16 | owner | yes |
+| 4 | ~~Outscraper terms~~ public Terms of Service (updated 10 July 2025) read 12-17: lawful use only, customer responsible; nothing specific to email. The Global Services Agreement is not published | — | — |
 | 5 | Put Workflow 08 and *Flag Reply For Person* into n8n, then the two monitoring tests | owner / ChatGPT | yes (n8n change) |
 | 6 | Controlled end-to-end test (section 7): test A needs no send; test B resumes the campaign for one email | owner | **B: yes** |
 | 7 | Fresh leads: 1 Tampa plumber qualifies (click **Run qualification**); the five-plumber pilot needs one Workflow 01 run (section 7) | owner | yes (Outscraper and Anthropic spend) |
@@ -105,7 +105,8 @@ a real check (score under 60, or no verified address on the business domain). Pl
 52, 72).
 
 **Five-plumber pilot: Workflow 01 settings** (owner, in n8n; nothing else in the workflow changes)
-1. *Merge Lead Data*: paste `n8n/01-merge-lead-data.js` (2026-12-17: addresses Outscraper found on Facebook, `fb`, are
+1. *AI Lead Qualification*: paste the prompt in `n8n/01-qualification-prompt.md` (2026-12-17: scores fit with the ideal
+   customer, US home service businesses). *Merge Lead Data*: paste `n8n/01-merge-lead-data.js` (2026-12-17: addresses Outscraper found on Facebook, `fb`, are
    never offered to Claude, so they can never be the emailed contact; Meta's terms forbid automated collection).
 2. *Search Configuration*: business_type `Plumbers`, city `Tampa`, state `Florida`, country `USA`, limit `30`. The 4
    Tampa plumbers already stored come back first and are refused as duplicates (`status: duplicate`, nothing changes).
@@ -147,7 +148,7 @@ This address is not an internal test contact, so it counts as one real suppressi
 | Openings | Workflow 02; every flagged opening reviewed by a person; owner spot-checks every opening in the batch |
 | Batch | **one batch of exactly the 5 approved openings**, 24-hour expiry, notes naming the owner's approval |
 | Import | Workflow 03 run **once, by hand** (5 per run); the 5 leads checked in the **paused** campaign (custom variables `plw_review_id`, `personalizedOpening`) |
-| Sending | only after the owner resumes the campaign by hand; one mailbox; daily limit 5; first step only (no follow-ups) for the first week |
+| Sending | only after the single-email test passes and the owner resumes the campaign by hand; daily limit 5 for the whole campaign (Instantly counts follow-ups in it); both steps (follow-ups stop on reply); Monday to Friday, business hours, Eastern Time |
 | Replies | each one read by its date and decided in **Funnel**: interested and qualification notes by email; *not interested* = opt-out; a callback for Alejandro only when the prospect agreed to a call and the number passes phone eligibility |
 | Watch daily | Workflow 08 alerts, *Flag Reply For Person* alerts (each read by its date), bounces, spam complaints, Suppressions vs Instantly blocklist |
 | Stop at once if | any spam complaint, bounce rate over 3%, an opt-out missing from Suppressions or the blocklist, an URGENT alert not explained the same day, or an opening with a wrong fact. Stop = revoke the active batch in **Imports** (blocks every reservation and final check at once) and pause the campaign in Instantly |
