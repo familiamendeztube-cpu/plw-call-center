@@ -1,5 +1,22 @@
 # Outreach: hourly automation (Workflows 01, 02, 03)
 
+> **2026-12-18, owner decisions (migration `20261222120000_outreach_auto_batch`, applied on live the same day): no hand
+> steps remain between discovery and Instantly.** The two steps below that still needed a person now run by themselves:
+> - **Flagged openings**: pg_cron job `plw-outreach-auto-approve` (every hour at :33) approves every pending opening as
+>   written, through `email_outreach.review_content`, as `system:auto_approve_all`. An opening whose contact is no longer
+>   email-eligible stays pending; a person's rejection is never undone. Audited as `content.review`.
+> - **Import batches**: pg_cron job `plw-outreach-auto-batch` (every hour at :35) creates a 50-minute batch of up to 5
+>   approved, email-eligible openings when no batch is active, as `system:auto_batch`. An administrator's batch still
+>   wins. Audited as `batch.create`.
+> - The Instantly campaign is active (resumed by the owner). Workflow 01 is published. Workflow 04's scheduled
+>   reconciliation runs once a day at 18:00 (America/Guatemala); its Instantly opt-out webhook still runs in real time.
+> - Stop: `SELECT cron.unschedule('plw-outreach-auto-approve');`, `SELECT cron.unschedule('plw-outreach-auto-batch');`,
+>   **Imports → Revoke batch**, or pause the campaign in Instantly. Rollback: `scripts/sql/outreach_auto_batch_rollback.sql`
+>   (run it first, before any other outreach rollback). Drift check: `--through autobatch`.
+> - Tests: `scripts/lib/outreachAutoBatch.test.mjs`; the rollback chain in `scripts/lib/outreachRollback.test.mjs`.
+>
+> The rest of this page describes the state before that change.
+
 2026-12-17. Discovery, personalization and import now run every hour by themselves. People still decide the steps that
 matter:
 - An administrator authorizes every import batch.
