@@ -1,7 +1,9 @@
 // n8n Code node "Merge Lead Data" (Workflow 01, mode: Run Once for All Items).
 // From the Dec 9 export; B2B change: an address with no reported source keeps source null (was "outscraper").
 // 2026-12-17: addresses found on Facebook are not eligible_for_review (see below).
-const businesses = $('Normalize Businesses')
+// 2026-12-17 (hourly, two sources): reads "Keep New Businesses", the businesses not stored yet, so a business
+// already stored is never looked up or qualified again. Their `source` and `discovery` pass through to POST /leads.
+const businesses = $('Keep New Businesses')
   .all().map(i => i.json);
 
 const discoveries = $('Fetch Business Contacts')

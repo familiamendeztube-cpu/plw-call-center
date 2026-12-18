@@ -12,6 +12,8 @@ export const MAX_BODY_BYTES = 131072;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const BASES = ['documented_consent', 'b2b_policy'];
+const LEAD_SOURCES = ['outscraper', 'instantly_local_search'];
+const DOMAIN = /^(?=.{1,253}$)[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/;
 
 const reply = (body, status = 200) => ({ status, body });
 const error = (message, status) => reply({ status: 'error', error: message }, status);
@@ -108,12 +110,18 @@ const BUILD = {
       evidence_used: p.evidence_used, validation_warnings: p.validation_warnings, test_mode: false, content_validated: true,
       content_approved: false, sending_enabled: false, requires_manual_review: p.requires_manual_review, ready_for_import: false } };
   },
+  // domains (optional, migration 20261221120000): known website domains are reported too, so Workflow 01 skips a
+  // business another source already found before it pays for its contacts. Passed on only when given, so a request
+  // without domains still works against the previous database function.
   '/leads/check': (p) => {
     if (!isObject(p) || !Array.isArray(p.place_ids) || p.place_ids.length < 1 || p.place_ids.length > 100
       || p.place_ids.some((v) => typeof v !== 'string' || !/^[A-Za-z0-9_-]{1,256}$/.test(v))) {
       return error('Invalid place IDs (1 to 100 required)', 400);
     }
-    return { place_ids: [...new Set(p.place_ids)] };
+    if (p.domains !== undefined && (!Array.isArray(p.domains) || p.domains.length > 100
+      || p.domains.some((v) => typeof v !== 'string' || !DOMAIN.test(v)))) return error('Invalid domains (at most 100)', 400);
+    const placeIds = [...new Set(p.place_ids)];
+    return p.domains?.length ? { place_ids: placeIds, domains: [...new Set(p.domains.map((d) => d.toLowerCase()))] } : { place_ids: placeIds };
   },
   // Qualification is decided by the database (auto_qualify_lead), never by the workflow.
   '/leads': (p) => {
@@ -122,6 +130,9 @@ const BUILD = {
     if (p.lead_score != null && (!Number.isInteger(p.lead_score) || p.lead_score < 0 || p.lead_score > 100)) {
       return error('Invalid score', 400);
     }
+    // The discovery source is stored as sent (migration 20261221120000), so it must be one Workflow 01 really uses.
+    if (p.source != null && !LEAD_SOURCES.includes(p.source)) return error('Invalid lead source', 400);
+    if (p.discovery != null && (!isObject(p.discovery) || JSON.stringify(p.discovery).length > 2000)) return error('Invalid discovery', 400);
     p.approved_for_outreach = false;
     if (isObject(p.ai_analysis)) p.ai_analysis.approved_for_outreach = false;
     if (p.status === 'pending_review' && (p.lead_score == null || p.lead_score < 60)) p.status = 'low_priority';
@@ -236,14 +247,19 @@ const ANSWER = {
     return reply({ status: 'success', total_leads: r.leads.length, sending_enabled: false, leads: r.leads });
   },
   '/leads/check': (r) => {
-    if (r?.status !== 'success' || !Array.isArray(r.existing_place_ids) || r.existing_place_ids.some((v) => typeof v !== 'string')) return unexpected();
-    return reply({ status: 'success', existing_place_ids: r.existing_place_ids });
+    const domains = r?.existing_domains ?? [];
+    if (r?.status !== 'success' || !Array.isArray(r.existing_place_ids) || r.existing_place_ids.some((v) => typeof v !== 'string')
+      || !Array.isArray(domains) || domains.some((v) => typeof v !== 'string')) return unexpected();
+    return reply({ status: 'success', existing_place_ids: r.existing_place_ids, existing_domains: domains });
   },
+  // excluded: a barbershop or spa, never stored. duplicate_of: 'place_id', or 'domain' when another source (or another
+  // branch on the same website) was stored first.
   '/leads': (r) => {
-    if (!['success', 'duplicate'].includes(r?.status)) return unexpected();
+    if (!['success', 'duplicate', 'excluded'].includes(r?.status)) return unexpected();
     const qualified = r.status === 'success' && r.auto_qualified === true && r.approved_for_outreach === true;
-    return reply({ status: r.status, lead_id: r.lead_id, business_name: r.business_name, contacts_saved: r.contacts_saved,
-      approved_for_outreach: qualified, auto_qualified: qualified });
+    return reply({ status: r.status, lead_id: r.lead_id ?? null, business_name: r.business_name, contacts_saved: r.contacts_saved,
+      approved_for_outreach: qualified, auto_qualified: qualified,
+      duplicate_of: r.status === 'duplicate' && ['place_id', 'domain'].includes(r.duplicate_of) ? r.duplicate_of : null });
   },
 };
 // handoff: an explicit agreement to a call from a contact this engine emailed goes to Alejandro (success), or stays in

@@ -10,6 +10,7 @@
 //   node scripts/outreach-drift-check.mjs --through facts      after 20261218120000 (opening facts)
 //   node scripts/outreach-drift-check.mjs --through nogate     after 20261219120000 (no Compliance gate)
 //   node scripts/outreach-drift-check.mjs --through handoff    after 20261220120000 (reply hand-off to Alejandro)
+//   node scripts/outreach-drift-check.mjs --through discovery  after 20261221120000 (Instantly Local Business Search source)
 //   node scripts/outreach-drift-check.mjs --live-json f.json   compare a saved live fingerprint
 //
 // Covers the email_outreach schema (owner, ACL), the n8n role, tables and columns, constraints,
@@ -31,6 +32,7 @@ const THROUGH = {
   facts: '20261218120001', // ... and 20261218120000_outreach_opening_facts
   nogate: '20261219120001', // ... and 20261219120000_outreach_no_policy_gate
   handoff: '20261220120001', // ... and 20261220120000_outreach_reply_handoff
+  discovery: '20261221120001', // ... and 20261221120000_outreach_discovery_sources
 };
 
 function arg(name, fallback) {

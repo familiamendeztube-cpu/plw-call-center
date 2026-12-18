@@ -51,6 +51,9 @@ every request and answer. Routes, auth and limits are unchanged.
 
 ## n8n changes
 
+> **2026-12-17:** for the hourly schedule, the second lead source (Instantly Local Business Search) and the new nodes in
+> Workflows 01–03, follow [OUTREACH-AUTOMATION.md](OUTREACH-AUTOMATION.md). It supersedes the Workflow 01–03 steps below.
+
 Nothing in n8n has been changed. Each file in [`n8n/`](../n8n/) is the body of one Code node, ready to paste. They are
 tested end to end against the real API handlers and database in `scripts/lib/outreachWorkflows.test.mjs`. Make these
 edits after the database and function are deployed, with Workflow 03 and the campaign still paused.

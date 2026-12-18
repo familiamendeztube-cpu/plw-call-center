@@ -1,0 +1,212 @@
+# Outreach: hourly automation (Workflows 01, 02, 03)
+
+2026-12-17. Discovery, personalization and import now run every hour by themselves. People still decide the steps that
+matter:
+- An administrator authorizes every import batch.
+- A person reviews every flagged opening.
+- The owner alone resumes the Instantly campaign.
+
+| Hour mark | Workflow | What one run does | Stops by itself when |
+|---|---|---|---|
+| :05 | 01 Lead Generation | Searches one source for one trade in one US city, stores the new businesses, qualifies them | nothing new, or the day's lookup budget is used |
+| :25 | 02 Content | Writes and stores openings for up to 5 eligible leads | no eligible lead without an opening |
+| :45 | 03 Import | Imports up to 5 openings from the **active administrator batch** into the paused campaign | no active batch (the usual state) |
+
+**Nothing here sends email.** Workflow 02 never touches Instantly. Workflow 03 adds leads to the campaign only from an
+administrator's batch and never changes the campaign's state. Every API answer carries `sending_enabled: false`. The
+campaign stays paused until the owner resumes it in Instantly.
+
+## What changed
+
+**Workflow 01: second lead source, rotation, budget**
+- **Instantly Local Business Search** is the second source, next to Outscraper. Each run uses one source, alternating
+  every hour.
+  - Instantly's search and city lookup are free. A workspace may read 200 pages a day; this uses at most 24.
+  - The workflow **never** calls `/local-business-search/convert`. That call costs 2 credits per lead and writes leads
+    into the Instantly workspace before qualification and batch authorization.
+  - Instantly's search has no email addresses. Every business, from either source, gets its contacts from the
+    existing Outscraper lookup and verification. Same rules as before: verified (`RECEIVING` + `SMTP Validated`/
+    `Verified`), on the business's own domain, never an address found on Facebook.
+- **Rotation**: 31 US cities × 11 home-service trades × 2 sources. City = hour mod 31, trade = hour mod 11, source =
+  hour mod 2, so every combination comes up once every 682 hours (about 4 weeks).
+  - No barbershops or spas. They are not trades in the rotation. Workflow 01 drops any that a search returns, and the
+    database refuses to store them (status `excluded`). A pool and spa (hot tub) company is a home service and is kept.
+- **The real source is stored.** `leads.source` is `outscraper` or `instantly_local_search`; until now the database
+  wrote `outscraper` on every lead. Any other source is refused. The search that found a lead (trade, city, rotation
+  hour, Instantly business ID) is kept in `ai_analysis.discovery`.
+- **Duplicates**: a business is stored once per Google place ID (as before) and now also once per website domain,
+  whichever source found it first. Shared hosts (facebook.com, yelp.com, sites.google.com…) never count as a match.
+  Known businesses are dropped **before** any credit is spent: `POST /leads/check` now also takes `domains`.
+- **Budget**: at most 10 new businesses a run and 120 a day (one Outscraper contact lookup and one Claude qualification
+  each). Businesses with no website, or only a shared host, are dropped before any spend: they can never have an
+  address on their own domain.
+
+**Workflow 02: fact-checked openings, no import**
+- Up to 5 leads a run, from `GET /leads/approved` (the database's cap; only email-eligible contacts with no opening).
+- New *Validate Opening* node, after Claude. Claude writes both the opening and its evidence, and the database checks
+  only the opening's numbers against that evidence. This node checks the evidence against the business's **stored
+  facts**:
+  - each `<fact name>: <value>` must name a fact Claude was given;
+  - its value (every number, and most of its words) must appear in that fact;
+  - every number in the opening must appear in the facts.
+  Anything unproven becomes a warning, and any warning sends the opening to a person (**AI content**). The opening is
+  stored exactly as Claude wrote it.
+- An approved opening waits for a batch. Workflow 02 has no Instantly node and never starts Workflow 03.
+
+**Workflow 03: controlled import**
+- *Check Reservation* passes on only the openings the database reserved.
+- *Build Instantly Lead* builds the exact request:
+  - the production campaign, with `plw_review_id` and `personalizedOpening`;
+  - `skip_if_in_workspace` and `skip_if_in_campaign` on;
+  - Instantly's own verification off (it costs credits; the address was verified upstream).
+- *Build Import Result* records `imported` only when Instantly confirms exactly this lead (UUID, email, campaign,
+  `plw_review_id`). Anything else is `import_failed` and waits in **Imports → Needs reconciliation**. Nothing is
+  retried.
+- Kept unchanged:
+  - batch authorization (1–25 openings, ≤ 24 h, one active batch, created by an administrator);
+  - 5 per run;
+  - reservation locking;
+  - the final eligibility check (suppressions, opt-outs, revoked or expired batch);
+  - reconciliation;
+  - the emergency stop. Revoking the batch stops every new reservation and every final check at once, also between
+    reservation and import (tested).
+
+**Database**: migration `20261221120000_outreach_discovery_sources.sql`. It changes `plw_outreach_store_lead` and
+`plw_outreach_check_leads`, and adds `is_shared_web_host`, `is_excluded_business` and a domain index. Nothing else
+changes: eligibility, qualification, content rules, batches, suppressions, the funnel and the hand-off are as before.
+Rollback: `scripts/sql/outreach_discovery_sources_rollback.sql` (run it first, before any other outreach rollback).
+
+**API** (`plw-outreach-api` v19):
+- `POST /leads` checks `source` (`outscraper`, `instantly_local_search` or none) and `discovery` (an object of at most
+  2000 characters). It also answers `excluded` and `duplicate_of`.
+- `POST /leads/check` takes optional `domains` (at most 100) and answers `existing_domains`.
+- Every other route is unchanged.
+
+Telephony, WhatsApp, staff login, callbacks and the reply funnel are not touched.
+
+## n8n changes (exact)
+
+Make them **after** the migration and the v19 function are live (see Deploy), with each workflow inactive while you
+edit it. Each `n8n/*.js` file is the full body of one Code node: JavaScript, mode **Run Once for All Items**. Every
+`plw-outreach-api` request uses the existing *X-PLW-Outreach-Token* credential. Base URL:
+`https://meagbbmittuhdgwnhvxa.supabase.co/functions/v1/plw-outreach-api`. In each workflow's **Settings**:
+**Error Workflow** = *08 Outreach Alerts*, **Save failed production executions** on, **Timezone**
+`America/New_York`.
+
+### Workflow 01: Lead Generation
+
+| # | Node (type) | Configuration |
+|---|---|---|
+| 1 | **Every Hour** (Schedule Trigger), new | Trigger Interval *Hours*, Hours Between Triggers `1`, Trigger at Minute `5`. Output → *Pick Search Target*. Keep the Manual Trigger, connected to the same node. |
+| 2 | **Pick Search Target** (Code), replaces the Set node *Search Configuration* | `n8n/01-pick-search-target.js`. It outputs the fields the Outscraper search node already reads (`business_type`, `city`, `state`, `country`, `limit`). If any expression names `$('Search Configuration')`, change it to `$('Pick Search Target')`. |
+| 3 | **Use Instantly?** (IF), new | Condition: String `{{ $json.source }}` *is equal to* `instantly_local_search`. True → 4. False → the existing Outscraper Google Maps search node (unchanged). |
+| 4 | **Instantly City Lookup** (HTTP Request), new | GET `https://api.instantly.ai/api/v2/local-business-search/places`. Authentication: the existing Instantly credential (Bearer). Query parameter `q` = `{{ $json.city }}, {{ $json.state_code }}`. |
+| 5 | **Build Instantly Search** (Code), new | `n8n/01-build-instantly-search.js` |
+| 6 | **Instantly Local Search** (HTTP Request), new | POST `https://api.instantly.ai/api/v2/local-business-search/search`, same credential. Send Body: JSON, Specify Body *Using JSON*: `{{ JSON.stringify($json.request) }}`. Output → *Normalize Businesses*. |
+| 7 | **Normalize Businesses** (Code) | Paste `n8n/01-normalize-businesses.js` (reads both answers). Connect **both** the Outscraper search node and *Instantly Local Search* into it. |
+| 8 | **Build Duplicate Check** (Code), new | `n8n/01-build-duplicate-check.js`, after *Normalize Businesses* |
+| 9 | **Check Existing Leads** (HTTP Request), new | POST `<base>/leads/check`, token credential, JSON body `{{ JSON.stringify($json) }}`. If the workflow already has a duplicate-check request, replace it with nodes 8 to 10. |
+| 10 | **Keep New Businesses** (Code), new | `n8n/01-keep-new-businesses.js`. Output → *Fetch Business Contacts*. |
+| 11 | **Fetch Business Contacts** (Outscraper contacts) | Connect its input from *Keep New Businesses* (was *Normalize Businesses*). If its query expression names `$('Normalize Businesses')`, change it to `$('Keep New Businesses')`. Otherwise unchanged, as is the email verification after it. |
+| 12 | **Merge Lead Data** (Code) | Paste `n8n/01-merge-lead-data.js` (now reads *Keep New Businesses*). |
+| 13 | **AI Lead Qualification** | Paste the prompt from `n8n/01-qualification-prompt.md` (adds the note on Instantly listings). |
+| 14 | *Validate AI Qualification*, *POST /leads* | Unchanged. `source` and `discovery` travel in the lead itself. |
+
+The Instantly key in that credential must have the scope **`supersearch_enrichments:read`** (or `all:read`). Without it,
+Instantly answers 401/403, the run stops, and Workflow 08 sends an alert. There is no fallback to another key. In that
+case either add the scope to the key in Instantly, or set `SOURCES = ['outscraper']` in *Pick Search Target* until
+then. A `429 local_business_search_daily_limit` stops the run the same way; the next Instantly hour tries again.
+
+To run one slot by hand, set `OVERRIDE` in *Pick Search Target*, for example
+`{ source: 'outscraper', city: 'Tampa', industry: 'plumbers' }`, run it, then put `null` back.
+
+### Workflow 02: Content
+
+| # | Node | Configuration |
+|---|---|---|
+| 1 | **Every Hour** (Schedule Trigger), new | Hours, every `1`, at minute `25` → the existing `GET <base>/leads/approved` |
+| 2 | **Split Approved Leads** (Code), new | `n8n/02-split-approved-leads.js`, right after the GET. Remove any older split, limit or `consent_status` filter. |
+| 3 | Claude step that writes the opening | Prompt from `n8n/02-opening-prompt.md` (unchanged). On Error: *Stop Workflow* (the default), so an unfunded or failing Anthropic key raises a Workflow 08 alert. |
+| 4 | **Validate Opening** (Code), new | `n8n/02-validate-opening.js`, right after the Claude step |
+| 5 | **Has Opening** (IF), new | Boolean `{{ $json.store }}` *is true*. True → *Build Review Payload*. False → optional notification `{{ $json.business_name }}: {{ $json.reason }}`; the lead is tried again next run. |
+| 6 | *Build Review Payload* → `POST <base>/content/reviews` → *Route Review Answer* → IF `needs_person` → notification | Unchanged (`n8n/02-build-review-payload.js`, `n8n/02-route-review-answer.js`) |
+
+Workflow 02 must contain no Instantly node and no *Execute Workflow* node.
+
+### Workflow 03: Import
+
+| # | Node | Configuration |
+|---|---|---|
+| 1 | **Every Hour** (Schedule Trigger), new | Hours, every `1`, at minute `45` → the existing `GET <base>/content/approved` |
+| 2 | *Authorize Batch Import* → `POST <base>/import/reserve` | Unchanged (`n8n/03-authorize-batch-import.js`; body `{ "review_id": "{{ $json.review_id }}" }`) |
+| 3 | **Check Reservation** (Code), new | `n8n/03-check-reservation.js`, after the reserve request |
+| 4 | `POST <base>/import/validate` | JSON body `{{ JSON.stringify($json) }}` |
+| 5 | *Confirm Final Check* → IF `{{ $json.proceed }}` | Unchanged (`n8n/03-confirm-final-check.js`). False → `POST <base>/import/result` with `{{ JSON.stringify($json.result) }}`, as before. |
+| 6 | **Build Instantly Lead** (Code), new, on the true branch | `n8n/03-build-instantly-lead.js` |
+| 7 | **Create Instantly Lead** (HTTP Request), the existing create-lead node | POST `https://api.instantly.ai/api/v2/leads`, the existing Instantly credential (`leads:create`). JSON body `{{ JSON.stringify($json.instantly_request) }}`, replacing the old body. Settings: **Retry On Fail off** (a retry after a timeout could create the lead twice), **On Error: Continue (using regular output)**, Timeout `30000`. |
+| 8 | **Build Import Result** (Code), new | `n8n/03-build-import-result.js` |
+| 9 | `POST <base>/import/result` | JSON body `{{ JSON.stringify($json.result) }}` |
+
+Never add a node that activates, resumes or launches a campaign.
+
+### Turning it on
+
+1. Run each workflow once by hand: 01 (check the stored leads in **Leads**: source, qualification), then 02 (openings
+   in **AI content**), then 03 (with no batch it must end after *Authorize Batch Import* with no items).
+2. Then set each workflow **Active**. This turns on its hourly schedule. It does **not** resume the Instantly campaign,
+   which stays paused.
+3. Leads reach the campaign only after an administrator authorizes a batch in **Imports**. Workflow 03 picks it up
+   within the hour. For the first pilot, follow OUTREACH-PRODUCTION-READINESS.md section 7, and keep Workflow 03
+   inactive until the pilot batch is ready, if you want to run that import by hand.
+
+## Spend and provider limits
+
+| Provider | Per run | Per day (max) | Notes |
+|---|---|---|---|
+| Instantly search + city lookup | 2 requests (Instantly hours only) | 24 of 200 free pages | `convert` is never called (2 credits/lead) |
+| Instantly create lead | ≤ 5 (Workflow 03, only with a batch) | ≤ 120, in practice the batch size (≤ 25) | Instantly's own verification off (no credits) |
+| Outscraper Maps search | ≤ 20 results (Outscraper hours only) | ≤ 240 | `limit` in *Pick Search Target* |
+| Outscraper contacts + verification | ≤ 10 businesses | ≤ 120 | `max_new_per_run`, `max_lookups_per_day` |
+| Claude: qualification | ≤ 10 | ≤ 120 | Haiku, Workflow 01 |
+| Claude: openings | ≤ 5 | ≤ 120 | Workflow 02; usually far fewer (only newly eligible leads) |
+
+Lower any cap in *Pick Search Target* (`LIMITS`); the daily count is kept in Workflow 01's static data, per UTC day.
+
+## Deploy
+
+Same rules as the earlier outreach deploys: **never** `supabase db push`; apply the one migration on its own, then
+record it.
+
+| # | Step | Command |
+|---|---|---|
+| 1 | Live matches the repo through the hand-off: "No drift" | `node scripts/outreach-drift-check.mjs --through handoff` |
+| 2 | Apply the migration (its own `BEGIN`/`COMMIT`) | `npx supabase db query --linked -f supabase/migrations/20261221120000_outreach_discovery_sources.sql` |
+| 3 | Record it | `npx supabase migration repair --linked --status applied 20261221120000` |
+| 4 | Check: "No drift" | `node scripts/outreach-drift-check.mjs --through discovery` |
+| 5 | Deploy the API (v19; `verify_jwt = false` from `config.toml`) | `npx supabase functions deploy plw-outreach-api --use-api` |
+| 6 | Check: the function answers 401 without the token | `GET <base>/health` |
+| 7 | n8n changes above | in n8n |
+
+Between steps 2 and 5 the live v18 API keeps working: it sends `/leads/check` without domains, which the new function
+answers as before. The `excluded` answer arrives only for a barbershop or spa, which Workflow 01 already drops.
+
+**Roll back**: run `scripts/sql/outreach_discovery_sources_rollback.sql` (keeps every lead, including Instantly-sourced
+ones), then `npx supabase migration repair --linked --status reverted 20261221120000`. Redeploy the previous
+`plw-outreach-api` (commit before this change), and put back the previous Workflow 01 nodes (or set
+`SOURCES = ['outscraper']`). Workflows 02 and 03 run unchanged on either version.
+
+## Tests
+
+- `scripts/lib/outreachAutomation.test.mjs`:
+  - the rotation (all 682 slots, never a barbershop or spa);
+  - the Instantly branch, both sources normalized to one shape, and the same exclusions in n8n and the database;
+  - duplicates across sources;
+  - the per-run and per-day caps;
+  - source preservation and refusal, the API contract and privileges;
+  - Workflow 02 grounding and 5-per-run;
+  - Workflow 03: no batch means no import, 5 per run, every Instantly answer recorded, and a revoked batch mid-run;
+  - every node is free of sending or campaign control.
+- `scripts/lib/outreachRollback.test.mjs`: the new rollback returns the schema exactly to the hand-off state and keeps
+  every record, and every older rollback still chains.
+- `npm test` 2026-12-17: 669/669 node tests, 171/171 vitest. `npm run test:concurrency` needs Docker, which this
+  machine does not have.

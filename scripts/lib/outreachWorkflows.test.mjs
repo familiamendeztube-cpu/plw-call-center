@@ -78,7 +78,7 @@ async function runWorkflow01(n8n) {
     emails: [{ value: `Owner@${domainOf(b.key)}`, full_name: 'Fixture Owner', title: 'Owner', ...(b.source ? { source: b.source } : {}) }],
   }))] }]);
   const verified = items([{ data: [BUSINESSES.map((b) => ({ query: `owner@${domainOf(b.key)}`, status: 'RECEIVING', status_details: 'SMTP Validated' }))] }]);
-  const merged = await codeNode('01-merge-lead-data.js')(verified, { 'Normalize Businesses': normalized, 'Fetch Business Contacts': contacts });
+  const merged = await codeNode('01-merge-lead-data.js')(verified, { 'Keep New Businesses': normalized, 'Fetch Business Contacts': contacts });
   const claude = items(BUSINESSES.map((b) => ({ content: [{ type: 'text', text: JSON.stringify({
     lead_score: 82, selected_email: `owner@${domainOf(b.key)}`, recommended_language: 'English', personalized_pitch: 'Fictional pitch.',
   }) }] })));
@@ -94,7 +94,7 @@ test('workflow 01: an address Outscraper found on Facebook is never offered for 
   const emails = [['office', 'fb'], ['owner', 'https://fixture-fb.test/contact'], ['info', 'https://www.facebook.com/fixturefb'], ['help', ' FB ']];
   const contacts = items([{ data: [[{ query: 'fixture-fb.test', emails: emails.map(([user, source]) => ({ value: `${user}@fixture-fb.test`, source })) }]] }]);
   const verified = items([{ data: [emails.map(([user]) => ({ query: `${user}@fixture-fb.test`, status: 'RECEIVING', status_details: 'Verified' }))] }]);
-  const [lead] = jsonOf(await codeNode('01-merge-lead-data.js')(verified, { 'Normalize Businesses': normalized, 'Fetch Business Contacts': contacts }));
+  const [lead] = jsonOf(await codeNode('01-merge-lead-data.js')(verified, { 'Keep New Businesses': normalized, 'Fetch Business Contacts': contacts }));
   assert.deepEqual(lead.contacts.map((c) => [c.email, c.eligible_for_review]),
     [['office@fixture-fb.test', false], ['owner@fixture-fb.test', true], ['info@fixture-fb.test', false], ['help@fixture-fb.test', false]]);
   assert.equal(lead.verified_emails, 1);

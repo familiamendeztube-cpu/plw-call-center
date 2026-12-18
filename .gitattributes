@@ -12,3 +12,5 @@ supabase/migrations/20261219120000_outreach_no_policy_gate.sql text eol=lf
 scripts/sql/outreach_no_policy_gate_rollback.sql text eol=lf
 supabase/migrations/20261220120000_outreach_reply_handoff.sql text eol=lf
 scripts/sql/outreach_reply_handoff_rollback.sql text eol=lf
+supabase/migrations/20261221120000_outreach_discovery_sources.sql text eol=lf
+scripts/sql/outreach_discovery_sources_rollback.sql text eol=lf
