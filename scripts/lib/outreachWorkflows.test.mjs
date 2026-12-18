@@ -100,6 +100,31 @@ test('workflow 01: an address Outscraper found on Facebook is never offered for 
   assert.equal(lead.verified_emails, 1);
 });
 
+test('workflow 01: a business with more than 100 addresses keeps 100, every emailable one first, and is stored', async () => {
+  const normalized = await codeNode('01-normalize-businesses.js')(items([{ data: [[{ place_id: 'fixture-many-place',
+    name: 'Fixture Many Handyman', business_status: 'OPERATIONAL', website: 'https://fixture-many.test', country_code: 'US' }]] }]));
+  const users = Array.from({ length: 113 }, (_, i) => `branch${i}`);
+  const contacts = items([{ data: [[{ query: 'fixture-many.test',
+    emails: users.map((u) => ({ value: `${u}@fixture-many.test`, source: 'https://fixture-many.test/locations' })) }]] }]);
+  // Only the last two addresses are receiving: they would be cut by a plain first-100.
+  const verified = items([{ data: [users.map((u, i) => ({ query: `${u}@fixture-many.test`, status: i >= 111 ? 'RECEIVING' : 'INVALID' }))] }]);
+  const [lead] = jsonOf(await codeNode('01-merge-lead-data.js')(verified, { 'Keep New Businesses': normalized, 'Fetch Business Contacts': contacts }));
+  assert.equal(lead.contacts.length, 100);
+  assert.equal(lead.total_emails, 100);
+  assert.deepEqual(lead.contacts.slice(0, 2).map((c) => [c.email, c.eligible_for_review]),
+    [['branch111@fixture-many.test', true], ['branch112@fixture-many.test', true]]);
+  assert.equal(lead.contacts[2].email, 'branch0@fixture-many.test');
+  assert.equal(lead.verified_emails, 2);
+  await inTransaction(db, async ({ service }) => {
+    const claude = items([{ content: [{ type: 'text', text: JSON.stringify({ lead_score: 70,
+      selected_email: 'branch111@fixture-many.test', recommended_language: 'English', personalized_pitch: 'Fictional pitch.' }) }] }]);
+    const [qualified] = jsonOf(await codeNode('01-validate-ai-qualification.js')(claude, { 'Merge Lead Data': [{ json: lead }] }));
+    const stored = await http(service).post('/leads', qualified);
+    assert.equal(stored.status, 'success');
+    assert.equal(stored.contacts_saved, 100);
+  });
+});
+
 const eligibilityOf = async (asPostgres, key) =>
   (await asPostgres(`SELECT email_outreach.email_eligibility(c.id) AS e FROM email_outreach.contacts c WHERE c.email = $1`,
     [`owner@${domainOf(key)}`]))[0].e;

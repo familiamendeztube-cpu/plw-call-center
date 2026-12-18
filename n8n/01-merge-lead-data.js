@@ -7,6 +7,9 @@
 // email_outreach.contact_mail_route: an address on the business's own domain that the verifier says is RECEIVING
 // (any detail: SMTP validated, Verified, Catch All, Role...), or a free-mail address (Gmail, AOL...) found on a page
 // of the business's own website, unless the verifier answered INVALID. Never an address found on Facebook.
+// 2026-12-18: at most 100 addresses per business (POST /leads refuses more as "Invalid lead", which stopped the whole
+// run at 19:05 on a franchise with 113). Kept: every address eligible_for_review first, then the others in order.
+const MAX_CONTACTS = 100;
 const FREE_MAIL = new Set([
   'gmail.com', 'googlemail.com', 'yahoo.com', 'ymail.com', 'rocketmail.com', 'aol.com', 'outlook.com',
   'hotmail.com', 'live.com', 'msn.com', 'icloud.com', 'me.com', 'mac.com', 'att.net', 'sbcglobal.net',
@@ -52,7 +55,7 @@ return businesses.map(b => {
 
   const seen = new Set();
 
-  const contacts = (discovery.emails || [])
+  const found = (discovery.emails || [])
     .filter(c => {
       const email = String(c.value || "")
         .trim().toLowerCase();
@@ -86,6 +89,8 @@ return businesses.map(b => {
         eligible_for_review: eligible
       };
     });
+  const contacts = found.length <= MAX_CONTACTS ? found
+    : [...found.filter(c => c.eligible_for_review), ...found.filter(c => !c.eligible_for_review)].slice(0, MAX_CONTACTS);
 
   return {
     json: {
