@@ -63,6 +63,24 @@ const iff = (name, left, test, position) => ({
   },
   name, type: 'n8n-nodes-base.if', typeVersion: 2, position,
 });
+// Workflow 01 is also a sub-workflow of the lead loop (2026-12-18): it accepts the loop's item as it is.
+const subTrigger = (name, position) => ({
+  parameters: { inputSource: 'passthrough' }, name, type: 'n8n-nodes-base.executeWorkflowTrigger', typeVersion: 1.1, position,
+});
+// Calls another workflow of this n8n instance and waits for it; an empty answer still goes on (Always Output Data) and a
+// failure comes back as an item with `error` (On Error: continue).
+const callWorkflow = (name, workflowId, workflowName, position) => ({
+  parameters: {
+    workflowId: { __rl: true, value: workflowId, mode: 'list', cachedResultName: workflowName },
+    workflowInputs: { mappingMode: 'defineBelow', value: {}, matchingColumns: [], schema: [], attemptToConvertTypes: false,
+      convertFieldsToString: true },
+    mode: 'once',
+    options: { waitForSubWorkflow: true },
+  },
+  name, type: 'n8n-nodes-base.executeWorkflow', typeVersion: 1.2, position,
+  alwaysOutputData: true,
+  onError: 'continueRegularOutput',
+});
 const note = (name, content, position, [width, height]) => ({
   parameters: { content, width, height }, name, type: 'n8n-nodes-base.stickyNote', typeVersion: 1, position,
 });
@@ -107,12 +125,14 @@ const linkText = ([from, to, output], ifOutputs = true) => {
 
 // --- Workflow 01: Lead Generation (paste into the existing workflow) -----------------------------------------------
 // Existing nodes the pasted ones connect to, by role. `name` is the n8n node name the tests stand in for.
+export const WORKFLOW_01 = { id: 'c0sieqIJoDMtf4Yp', name: 'PLW - 01 - Lead Generation (hourly, staged - provider pending)' };
 export const EXISTING_01 = {
   manual: 'Manual Trigger',
   mapsSearch: 'Outscraper Maps Search',
   contacts: 'Fetch Business Contacts',
   verification: 'Verify Emails',
   qualification: 'AI Lead Qualification',
+  store: 'Store in Supabase',
 };
 const W01_REMOVE = ['Search Configuration', 'Normalize Businesses', 'Merge Lead Data'];
 const W01_ATTACH = [
@@ -122,6 +142,7 @@ const W01_ATTACH = [
   ['Keep New Businesses', EXISTING_01.contacts],
   [EXISTING_01.verification, 'Merge Lead Data'],
   ['Merge Lead Data', EXISTING_01.qualification],
+  [EXISTING_01.store, 'Count Approved'],
 ];
 const w01 = workflow('01-lead-generation', 'PLW - 01 - Lead Generation: hourly nodes (paste)', [
   note('How to paste (Workflow 01)', [
@@ -134,8 +155,11 @@ const w01 = workflow('01-lead-generation', 'PLW - 01 - Lead Generation: hourly n
     'supersearch_enrichments:read (or all:read). Outscraper, verification, AI Lead Qualification,',
     'Validate AI Qualification and POST /leads stay as they are (paste the new prompt from',
     'n8n/01-qualification-prompt.md into AI Lead Qualification).',
-  ].join('\n'), [-40, -560], [760, 420]),
+    'Lead loop (2026-12-18): PLW - 01 - Lead Generation Loop (n8n/deploy/01-lead-loop.json) calls this workflow every',
+    'hour through Called by Loop; deactivate Every Hour here so it does not also run on its own.',
+  ].join('\n'), [-40, -560], [760, 460]),
   schedule('Every Hour', 5, [0, 0]),
+  subTrigger('Called by Loop', [0, 160]),
   codeNode('Pick Search Target', '01-pick-search-target.js', [220, 0]),
   iff('Use Instantly?', '={{ $json.source }}', 'instantly_local_search', [440, 0]),
   http('Instantly City Lookup', { url: 'https://api.instantly.ai/api/v2/local-business-search/places', credential: 'instantlyRead',
@@ -148,8 +172,10 @@ const w01 = workflow('01-lead-generation', 'PLW - 01 - Lead Generation: hourly n
   http('Check Existing Leads', { method: 'POST', url: `${API}/leads/check`, credential: 'outreach', body: '={{ JSON.stringify($json) }}' }, [1760, 0]),
   codeNode('Keep New Businesses', '01-keep-new-businesses.js', [1980, 0]),
   codeNode('Merge Lead Data', '01-merge-lead-data.js', [2640, 0]),
+  codeNode('Count Approved', '01-count-approved.js', [3740, 0]),
 ], [
   ['Every Hour', 'Pick Search Target'],
+  ['Called by Loop', 'Pick Search Target'],
   ['Pick Search Target', 'Use Instantly?'],
   ['Use Instantly?', 'Instantly City Lookup', 0],
   ['Instantly City Lookup', 'Build Instantly Search'],
@@ -245,7 +271,33 @@ const w03 = workflow('03-import', 'PLW - 03 - Import (hourly, batch only)', [
   ['Build Import Result', 'Record Import Result'],
 ], { complete: true });
 
-export const WORKFLOWS = { '01': w01, '02': w02, '03': w03 };
+// --- Lead loop: 30 approved businesses an hour, enough for 100 emails a day (complete workflow, 2026-12-18) ----------
+const w01loop = workflow('01-lead-loop', 'PLW - 01 - Lead Generation Loop', [
+  note('Lead loop', [
+    '## Lead loop: Workflow 01 again and again, until 30 approved this hour',
+    'Every hour at :05 Start Loop reads the counts kept in this workflow\'s static data and calls Workflow 01 once per',
+    'search. Decide stops at 30 approved this hour, 120 approved or 400 contact lookups today (US Eastern), 25 searches,',
+    'or a failed search. Targets: Start Loop. Workflow 01 keeps nothing; deactivate its own Every Hour trigger.',
+    'Settings → Error Workflow: 08 Outreach Alerts.',
+  ].join('\n'), [-40, -320], [760, 220]),
+  schedule('Every Hour', 5, [0, 0]),
+  manual('Manual Trigger', [0, 160]),
+  codeNode('Start Loop', '01-loop-start.js', [220, 80]),
+  iff('Go?', '={{ $json.go }}', true, [440, 80]),
+  callWorkflow('Search One Slot', WORKFLOW_01.id, WORKFLOW_01.name, [660, 80]),
+  codeNode('Decide', '01-loop-decide.js', [880, 80]),
+  iff('Again?', '={{ $json.again }}', true, [1100, 80]),
+], [
+  ['Every Hour', 'Start Loop'],
+  ['Manual Trigger', 'Start Loop'],
+  ['Start Loop', 'Go?'],
+  ['Go?', 'Search One Slot', 0],
+  ['Search One Slot', 'Decide'],
+  ['Decide', 'Again?'],
+  ['Again?', 'Search One Slot', 0],
+], { complete: true });
+
+export const WORKFLOWS = { '01': w01, '01loop': w01loop, '02': w02, '03': w03 };
 const DEPLOY = new URL('n8n/deploy/', ROOT);
 const render = (w) => `${JSON.stringify(w.json, null, 2)}\n`;
 

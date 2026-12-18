@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createTestDatabase } from './testDatabase.mjs';
 import { seedOutreachFixtures } from './outreachFixtures.mjs';
-import { CREDENTIALS, WORKFLOWS, render } from '../n8n-deploy.mjs';
+import { CREDENTIALS, WORKFLOWS, WORKFLOW_01, render } from '../n8n-deploy.mjs';
 import { deployed, runScenario, PRESERVED } from './outreachN8nScenario.mjs';
 
 let db;
@@ -38,7 +38,16 @@ test('n8n/deploy/*.json are up to date with the n8n/ Code nodes, and well-formed
     }
     for (const n of json.nodes) {
       assert.ok(['n8n-nodes-base.code', 'n8n-nodes-base.httpRequest', 'n8n-nodes-base.if', 'n8n-nodes-base.scheduleTrigger',
-        'n8n-nodes-base.manualTrigger', 'n8n-nodes-base.stickyNote'].includes(n.type), `${key}: ${n.name} ${n.type}`);
+        'n8n-nodes-base.manualTrigger', 'n8n-nodes-base.stickyNote', 'n8n-nodes-base.executeWorkflowTrigger',
+        'n8n-nodes-base.executeWorkflow'].includes(n.type), `${key}: ${n.name} ${n.type}`);
+      if (n.type === 'n8n-nodes-base.executeWorkflow') {
+        // The lead loop calls Workflow 01 only, waits for it, and goes on after an empty answer or a failure.
+        assert.deepEqual([key, n.name, n.parameters.workflowId.value, n.parameters.options.waitForSubWorkflow, n.alwaysOutputData, n.onError],
+          ['01loop', 'Search One Slot', WORKFLOW_01.id, true, true, 'continueRegularOutput'], `${key}: ${n.name}`);
+      }
+      if (n.type === 'n8n-nodes-base.executeWorkflowTrigger') {
+        assert.deepEqual([key, n.name, n.parameters.inputSource], ['01', 'Called by Loop', 'passthrough'], `${key}: ${n.name}`);
+      }
       if (n.type === 'n8n-nodes-base.code') {
         const file = readFileSync(new URL(`../../n8n/${codeFileOf(n.name)}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
         assert.equal(n.parameters.jsCode, file, `${key}: ${n.name} is the repo file`);
@@ -61,6 +70,7 @@ test('n8n/deploy/*.json are up to date with the n8n/ Code nodes, and well-formed
   const triggers = Object.fromEntries(Object.entries(WORKFLOWS).map(([k]) => [k,
     deployed(k).nodes.find((n) => n.type === 'n8n-nodes-base.scheduleTrigger').parameters.rule.interval[0]]));
   assert.deepEqual(triggers, { '01': { field: 'hours', hoursInterval: 1, triggerAtMinute: 5 },
+    '01loop': { field: 'hours', hoursInterval: 1, triggerAtMinute: 5 },
     '02': { field: 'hours', hoursInterval: 1, triggerAtMinute: 25 }, '03': { field: 'hours', hoursInterval: 1, triggerAtMinute: 45 } });
   assert.ok(Object.values(WORKFLOWS).every((w) => w.json.active === false), 'imported inactive');
 });
@@ -69,6 +79,7 @@ const CODE_FILES = {
   'Pick Search Target': '01-pick-search-target.js', 'Build Instantly Search': '01-build-instantly-search.js',
   'Normalize Businesses': '01-normalize-businesses.js', 'Build Duplicate Check': '01-build-duplicate-check.js',
   'Keep New Businesses': '01-keep-new-businesses.js', 'Merge Lead Data': '01-merge-lead-data.js',
+  'Count Approved': '01-count-approved.js', 'Start Loop': '01-loop-start.js', 'Decide': '01-loop-decide.js',
   'Split Approved Leads': '02-split-approved-leads.js', 'Validate Opening': '02-validate-opening.js',
   'Build Review Payload': '02-build-review-payload.js', 'Route Review Answer': '02-route-review-answer.js',
   'Authorize Batch Import': '03-authorize-batch-import.js', 'Check Reservation': '03-check-reservation.js',

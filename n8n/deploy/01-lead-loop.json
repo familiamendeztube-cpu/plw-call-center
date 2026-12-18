@@ -1,0 +1,263 @@
+{
+  "name": "PLW - 01 - Lead Generation Loop",
+  "nodes": [
+    {
+      "id": "a495d797-be33-4f6d-80e7-d2ed22e428a8",
+      "parameters": {
+        "content": "## Lead loop: Workflow 01 again and again, until 30 approved this hour\nEvery hour at :05 Start Loop reads the counts kept in this workflow's static data and calls Workflow 01 once per\nsearch. Decide stops at 30 approved this hour, 120 approved or 400 contact lookups today (US Eastern), 25 searches,\nor a failed search. Targets: Start Loop. Workflow 01 keeps nothing; deactivate its own Every Hour trigger.\nSettings → Error Workflow: 08 Outreach Alerts.",
+        "width": 760,
+        "height": 220
+      },
+      "name": "Lead loop",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -320
+      ]
+    },
+    {
+      "id": "fe1f9be6-7fb1-4b13-87f9-ce976ad7af3e",
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 1,
+              "triggerAtMinute": 5
+            }
+          ]
+        }
+      },
+      "name": "Every Hour",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "id": "f27e3b56-7046-4d2e-841e-da0634e102ab",
+      "parameters": {},
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        160
+      ]
+    },
+    {
+      "id": "2fb53967-1da7-4ba6-8fe8-228b7fabb1e8",
+      "parameters": {
+        "jsCode": "// n8n Code node \"Start Loop\" (PLW - 01 - Lead Generation Loop, mode: Run Once for All Items), after the Schedule\n// Trigger (every hour at minute 5) or the Manual Trigger. 2026-12-18 (owner: 30 approved businesses an hour, enough\n// for 100 emails a day).\n// The loop: Start Loop → Go? → Search One Slot (Execute Workflow: Workflow 01, wait for completion, Always Output Data,\n// On Error: continue) → Decide → Again? (true) → Search One Slot. Each call of Workflow 01 searches one slot of its\n// rotation and reports what it looked up and what the database qualified.\n// The counts live here, in this workflow's static data, which n8n saves after each scheduled run (a manual run reads\n// them but does not save them): the rotation cursor and, per US Eastern day, the approved leads and contact lookups.\n// per_day is above 100 because about one qualified lead in five fails a later email check (for example the US-business\n// basis), and 100 emails a day needs about 100 openings. Change the targets here; Decide reads them from this node.\nconst TARGETS = { per_hour: 30, per_day: 120, max_searches_per_hour: 25, max_lookups_per_day: 400, max_new_per_search: 10 };\n\nconst stamp = Date.parse($input.first()?.json?.timestamp ?? '');\nconst at = new Date(Number.isFinite(stamp) ? stamp : Date.now());\nconst p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric',\n  month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23' }).formatToParts(at).map((x) => [x.type, x.value]));\nconst day = `${p.year}-${p.month}-${p.day}`;\nconst runKey = `${day}T${p.hour}`;\n\nconst mem = $getWorkflowStaticData('global');\nif (mem.day !== day) {\n  mem.day = day;\n  mem.approved_day = 0;\n  mem.lookups_day = 0;\n}\nif (!Number.isInteger(mem.slot_cursor) || mem.slot_cursor < 0) mem.slot_cursor = Math.floor(at.getTime() / 3600000);\nmem.run = { key: runKey, approved: 0, searches: 0 };\n\nconst dayMet = mem.approved_day >= TARGETS.per_day;\nconst budgetSpent = mem.lookups_day >= TARGETS.max_lookups_per_day;\nconst go = !dayMet && !budgetSpent;\nreturn [{\n  json: {\n    loop: true,\n    slot: mem.slot_cursor,\n    max_new: Math.max(0, Math.min(TARGETS.max_new_per_search, TARGETS.max_lookups_per_day - mem.lookups_day)),\n    go,\n    run_key: runKey,\n    day,\n    approved_hour: 0,\n    approved_day: mem.approved_day,\n    lookups_day: mem.lookups_day,\n    searches: 0,\n    targets: TARGETS,\n    stop_reason: go ? null : dayMet ? 'day_target_met' : 'day_lookups_spent',\n  },\n}];\n"
+      },
+      "name": "Start Loop",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        80
+      ]
+    },
+    {
+      "id": "38969b80-5d21-4489-8012-0ba0a006ecba",
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "91678a13-88f7-405d-807a-0a69391f4cc8",
+              "leftValue": "={{ $json.go }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "Go?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        440,
+        80
+      ]
+    },
+    {
+      "id": "ce41ea71-ec74-40ed-8437-aa061b503b86",
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "c0sieqIJoDMtf4Yp",
+          "mode": "list",
+          "cachedResultName": "PLW - 01 - Lead Generation (hourly, staged - provider pending)"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "mode": "once",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "name": "Search One Slot",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        660,
+        80
+      ],
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "e8111bf1-6033-459f-81ba-40df91ee3125",
+      "parameters": {
+        "jsCode": "// n8n Code node \"Decide\" (PLW - 01 - Lead Generation Loop, mode: Run Once for All Items), after \"Search One Slot\".\n// Input: Workflow 01's \"Count Approved\" item; an empty item when that search stopped early (no new business: Search One\n// Slot has Always Output Data on); an item with `error` when it failed (On Error: continue).\n// Adds the search to the counts in this workflow's static data (see Start Loop), moves the rotation on by one slot,\n// and searches again while this hour is under per_hour, the day under per_day and the day's lookup budget, and this\n// run under max_searches_per_hour. A failure ends this hour's run (Workflow 01's error workflow alerts); the next hour\n// starts again. Output → \"Again?\" (IF on {{ $json.again }}) → Search One Slot, which passes it to Workflow 01.\nconst start = $('Start Loop').first().json;\nconst T = start.targets;\nconst answer = $input.first()?.json ?? {};\nconst mem = $getWorkflowStaticData('global');\nif (mem.day !== start.day) {\n  mem.day = start.day;\n  mem.approved_day = 0;\n  mem.lookups_day = 0;\n}\nif (!mem.run || mem.run.key !== start.run_key) mem.run = { key: start.run_key, approved: 0, searches: 0 };\n\nconst failed = Boolean(answer.error);\nconst searched = answer.searched === true;\nconst approved = searched ? Math.max(0, Number(answer.approved) || 0) : 0;\nconst lookedUp = searched ? Math.max(0, Number(answer.looked_up) || 0) : 0;\nmem.approved_day = (mem.approved_day || 0) + approved;\nmem.lookups_day = (mem.lookups_day || 0) + lookedUp;\nmem.run.approved += approved;\nmem.run.searches += 1;\nmem.slot_cursor = (Number.isInteger(mem.slot_cursor) ? mem.slot_cursor : start.slot) + 1;\n\nconst hourMet = mem.run.approved >= T.per_hour;\nconst dayMet = mem.approved_day >= T.per_day;\nconst budgetSpent = mem.lookups_day >= T.max_lookups_per_day;\nconst capped = mem.run.searches >= T.max_searches_per_hour;\nconst again = !failed && !hourMet && !dayMet && !budgetSpent && !capped;\n\nreturn [{\n  json: {\n    loop: true,\n    slot: mem.slot_cursor,\n    max_new: Math.max(0, Math.min(T.max_new_per_search, T.max_lookups_per_day - mem.lookups_day)),\n    again,\n    run_key: start.run_key,\n    day: start.day,\n    approved_now: approved,\n    approved_hour: mem.run.approved,\n    approved_day: mem.approved_day,\n    lookups_day: mem.lookups_day,\n    searches: mem.run.searches,\n    last_search: answer.search ?? null,\n    stop_reason: again ? null\n      : failed ? 'search_failed'\n        : hourMet ? 'hour_target_met'\n          : dayMet ? 'day_target_met'\n            : budgetSpent ? 'day_lookups_spent'\n              : 'max_searches',\n  },\n}];\n"
+      },
+      "name": "Decide",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        80
+      ]
+    },
+    {
+      "id": "cf70b742-20f0-48ac-8479-ce1cfe5fde86",
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "4bf274b5-67be-4c79-8b9a-f8771f11ae9b",
+              "leftValue": "={{ $json.again }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "Again?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        80
+      ]
+    }
+  ],
+  "connections": {
+    "Every Hour": {
+      "main": [
+        [
+          {
+            "node": "Start Loop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Start Loop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Start Loop": {
+      "main": [
+        [
+          {
+            "node": "Go?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Go?": {
+      "main": [
+        [
+          {
+            "node": "Search One Slot",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Search One Slot": {
+      "main": [
+        [
+          {
+            "node": "Decide",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decide": {
+      "main": [
+        [
+          {
+            "node": "Again?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Again?": {
+      "main": [
+        [
+          {
+            "node": "Search One Slot",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveManualExecutions": true,
+    "timezone": "America/New_York"
+  },
+  "pinData": {}
+}

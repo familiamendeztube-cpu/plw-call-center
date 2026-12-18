@@ -6,6 +6,11 @@
 // Barbershops and spas are never a trade here (owner, 12-17), and Normalize Businesses drops any that a search returns.
 // The output keeps the fields the Outscraper search node already reads (business_type, city, state, country, limit).
 // Tested by scripts/lib/outreachWorkflows.test.mjs.
+// 2026-12-18 (owner: 30 approved businesses an hour, enough for 100 emails a day): "PLW - 01 - Lead Generation Loop"
+// calls this workflow once per search with { loop: true, slot, max_new }. The slot then comes from the loop, which keeps
+// the rotation cursor and every count in its own static data, and max_new caps this search's contact lookups to what is
+// left of the loop's daily budget. Workflow 01 keeps nothing for the loop. Without { loop: true } (a manual run) nothing
+// changes: one slot by the clock. Tested by scripts/lib/outreachLeadLoop.test.mjs.
 
 // Pause a source by removing it (for example ['outscraper'] while the Instantly key lacks supersearch_enrichments:read).
 const SOURCES = ['instantly_local_search', 'outscraper'];
@@ -14,7 +19,7 @@ const OVERRIDE = null;
 // Spend caps. Instantly's search is free (200 pages a day per workspace; this uses at most 24). Outscraper charges per
 // search result, per contact lookup and per verification; Claude per qualification. Keep New Businesses enforces
 // max_new_per_run and max_lookups_per_day (one Outscraper contact lookup and one Claude qualification each).
-const LIMITS = { outscraper_results: 20, instantly_page_size: 25, max_new_per_run: 10, max_lookups_per_day: 120 };
+const LIMITS = { outscraper_results: 20, instantly_page_size: 25, max_new_per_run: 10, max_lookups_per_day: 400 };
 
 // [city, state, state code]: large US metros with many Spanish-speaking households first (PLW's bilingual offer).
 const CITIES = [
@@ -54,13 +59,25 @@ if (SOURCES.length === 0 || SOURCES.some((s) => !['instantly_local_search', 'out
   throw new Error('Pick Search Target: SOURCES must name instantly_local_search and/or outscraper.');
 }
 
-const stamp = Date.parse($input.first()?.json?.timestamp ?? '');
+const input = $input.first()?.json ?? {};
+const stamp = Date.parse(input.timestamp ?? '');
 const runAt = new Date(Number.isFinite(stamp) ? stamp : Date.now());
 const hour = Math.floor(runAt.getTime() / 3600000);
 
-let source = SOURCES[hour % SOURCES.length];
-let [city, state, stateCode] = CITIES[hour % CITIES.length];
-let industry = INDUSTRIES[hour % INDUSTRIES.length];
+// The rotation slot: the clock, or in a loop call the slot the loop sends.
+const loop = input.loop === true;
+if (loop && (!Number.isInteger(input.slot) || input.slot < 0)) {
+  throw new Error('Pick Search Target: a loop call needs a whole-number slot.');
+}
+const slot = loop ? input.slot : hour;
+const limits = { ...LIMITS };
+if (loop && Number.isInteger(input.max_new)) {
+  limits.max_new_per_run = Math.max(0, Math.min(LIMITS.max_new_per_run, input.max_new));
+}
+
+let source = SOURCES[slot % SOURCES.length];
+let [city, state, stateCode] = CITIES[slot % CITIES.length];
+let industry = INDUSTRIES[slot % INDUSTRIES.length];
 if (OVERRIDE) {
   const c = CITIES.find(([name]) => name.toLowerCase() === String(OVERRIDE.city ?? city).toLowerCase());
   const i = INDUSTRIES.find((x) => x.key === (OVERRIDE.industry ?? industry.key));
@@ -74,6 +91,7 @@ if (OVERRIDE) {
 
 return [{
   json: {
+    loop,
     source,
     business_type: industry.business_type,
     city,
@@ -83,8 +101,8 @@ return [{
     limit: LIMITS.outscraper_results,
     industry: industry.key,
     instantly_query: industry.query,
-    rotation_hour: hour,
+    rotation_hour: slot,
     run_at: runAt.toISOString(),
-    limits: LIMITS,
+    limits,
   },
 }];

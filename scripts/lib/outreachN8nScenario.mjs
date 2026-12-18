@@ -114,12 +114,12 @@ const outscraperStandIns = (log) => ({
 const existing01 = () => ({
   nodes: [
     { name: 'Validate AI Qualification', type: 'n8n-nodes-base.code', parameters: { jsCode: repoCode('01-validate-ai-qualification.js') } },
-    { name: 'Store Lead', type: 'n8n-nodes-base.httpRequest', credentials: CREDENTIALS.outreach,
+    { name: EXISTING_01.store, type: 'n8n-nodes-base.httpRequest', credentials: CREDENTIALS.outreach,
       parameters: { method: 'POST', url: `${API}/leads`, sendBody: true, specifyBody: 'json', jsonBody: '={{ JSON.stringify($json) }}' } },
   ],
   // Live links this deployment does not change: contacts → verification, qualification → validation → storage.
   connections: [[EXISTING_01.contacts, EXISTING_01.verification], [EXISTING_01.qualification, 'Validate AI Qualification'],
-    ['Validate AI Qualification', 'Store Lead']],
+    ['Validate AI Qualification', EXISTING_01.store]],
 });
 
 const claudeStandIn = (log, { unreadableOnce = new Set() } = {}) => async (items) => items.map(({ json: lead }, i) => {
