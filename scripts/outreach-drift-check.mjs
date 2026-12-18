@@ -12,6 +12,7 @@
 //   node scripts/outreach-drift-check.mjs --through handoff    after 20261220120000 (reply hand-off to Alejandro)
 //   node scripts/outreach-drift-check.mjs --through discovery  after 20261221120000 (Instantly Local Business Search source)
 //   node scripts/outreach-drift-check.mjs --through autobatch  after 20261222120000 (automatic hourly import batches)
+//   node scripts/outreach-drift-check.mjs --through widerrule  after 20261223120000 (wider email rule)
 //   node scripts/outreach-drift-check.mjs --live-json f.json   compare a saved live fingerprint
 //
 // Covers the email_outreach schema (owner, ACL), the n8n role, tables and columns, constraints,
@@ -35,6 +36,7 @@ const THROUGH = {
   handoff: '20261220120001', // ... and 20261220120000_outreach_reply_handoff
   discovery: '20261221120001', // ... and 20261221120000_outreach_discovery_sources
   autobatch: '20261222120001', // ... and 20261222120000_outreach_auto_batch
+  widerrule: '20261223120001', // ... and 20261223120000_outreach_wider_email_rule
 };
 
 function arg(name, fallback) {

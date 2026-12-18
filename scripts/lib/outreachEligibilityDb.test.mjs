@@ -179,7 +179,7 @@ test('approved leads give Workflow 02 facts about the business, never the PLW pi
 
 // --- Automated business qualification -----------------------------------------------------------
 
-const leadPayload = (n, { score = 75, email, verified = 'SMTP validated', status = 'pending_review', source } = {}) => {
+const leadPayload = (n, { score = 75, email, verified = 'SMTP validated', status = 'pending_review', source, vstatus = 'RECEIVING' } = {}) => {
   const domain = `fixture-auto-${n}.test`;
   const address = email ?? `owner@${domain}`;
   return {
@@ -187,7 +187,7 @@ const leadPayload = (n, { score = 75, email, verified = 'SMTP validated', status
     website: `https://${domain}`, domain, phone: '(813) 555-0110', city: 'Tampa', state: 'FL', country: 'US',
     lead_score: score, status, selected_email: address, ai_analysis: { summary: 'Fictional' },
     contacts: [{ email: address, full_name: 'Fixture Owner', job_title: 'Owner', source: source ?? `https://${domain}/contact`,
-      verification_status: 'RECEIVING', verification_details: verified }],
+      verification_status: vstatus, verification_details: verified }],
   };
 };
 const storeLead = (service, payload) => one(service('SELECT public.plw_outreach_store_lead($1::jsonb) AS r', [JSON.stringify(payload)]));
@@ -204,7 +204,7 @@ test('a stored lead that meets the rules is qualified automatically, with a syst
 
     assert.equal((await storeLead(service, leadPayload(1))).status, 'duplicate', 'the same place is stored once');
     assert.equal((await storeLead(service, leadPayload(2, { score: 59 }))).auto_qualified, false);
-    assert.equal((await storeLead(service, leadPayload(3, { verified: 'Unknown' }))).auto_qualified, false);
+    assert.equal((await storeLead(service, leadPayload(3, { vstatus: 'UNKNOWN', verified: '' }))).auto_qualified, false, 'unverified on the business domain');
     assert.equal((await storeLead(service, leadPayload(4, { status: 'low_priority' }))).auto_qualified, false);
     assert.equal((await storeLead(service, leadPayload(5, { email: 'owner@elsewhere.test' }))).auto_qualified, false, 'email off the business domain');
     assert.equal((await storeLead(service, leadPayload(6, { email: 'webhook@plw-fixture.invalid' }))).auto_qualified, false, 'suppressed');
