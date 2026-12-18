@@ -19,7 +19,7 @@ const OVERRIDE = null;
 // Spend caps. Instantly's search is free (200 pages a day per workspace; this uses at most 24). Outscraper charges per
 // search result, per contact lookup and per verification; Claude per qualification. Keep New Businesses enforces
 // max_new_per_run and max_lookups_per_day (one Outscraper contact lookup and one Claude qualification each).
-const LIMITS = { outscraper_results: 20, instantly_page_size: 25, max_new_per_run: 10, max_lookups_per_day: 400 };
+const LIMITS = { outscraper_results: 20, instantly_page_size: 25, max_new_per_run: 10, max_lookups_per_day: 500 };
 
 // [city, state, state code]: large US metros with many Spanish-speaking households first (PLW's bilingual offer).
 const CITIES = [

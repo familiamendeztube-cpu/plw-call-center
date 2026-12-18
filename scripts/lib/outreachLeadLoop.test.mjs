@@ -32,7 +32,7 @@ const etHour = (h) => new Date(Date.UTC(2026, 11, 19, 5 + h, 5)).toISOString(); 
 
 test('Workflow 01 in a loop call searches the slot it is sent, caps lookups at max_new, and keeps nothing', async () => {
   const t = await one(PICK(items([{ loop: true, slot: 1000, max_new: 3 }])));
-  assert.deepEqual([t.loop, t.rotation_hour, t.limits.max_new_per_run, t.limits.max_lookups_per_day], [true, 1000, 3, 400]);
+  assert.deepEqual([t.loop, t.rotation_hour, t.limits.max_new_per_run, t.limits.max_lookups_per_day], [true, 1000, 3, 500]);
   const u = await one(PICK(items([{ loop: true, slot: 1001, max_new: 50 }])));
   assert.deepEqual([u.rotation_hour, u.limits.max_new_per_run], [1001, 10], 'never more than 10 a search');
   assert.notDeepEqual([t.source, t.city, t.industry], [u.source, u.city, u.industry], 'consecutive slots differ');
@@ -63,22 +63,22 @@ test('Count Approved reports what one search looked up, stored and the database 
 });
 
 test('Start Loop resets the counts on a new US Eastern day, keeps the cursor, and stops at the day target or budget', async () => {
-  const mem = { day: '2026-12-18', approved_day: 120, lookups_day: 400, slot_cursor: 77 };
+  const mem = { day: '2026-12-18', approved_day: 150, lookups_day: 500, slot_cursor: 77 };
   const s = await one(START(at(etHour(0)), {}, mem));
   assert.deepEqual([s.day, s.run_key, s.go, s.slot, s.approved_day, s.max_new], [ET_DAY, `${ET_DAY}T00`, true, 77, 0, 10]);
   assert.deepEqual(mem.run, { key: `${ET_DAY}T00`, approved: 0, searches: 0 });
 
-  const met = { day: ET_DAY, approved_day: 120, lookups_day: 250, slot_cursor: 90 };
+  const met = { day: ET_DAY, approved_day: 150, lookups_day: 250, slot_cursor: 90 };
   const m = await one(START(at(etHour(5)), {}, met));
   assert.deepEqual([m.go, m.stop_reason], [false, 'day_target_met']);
-  const spent = { day: ET_DAY, approved_day: 60, lookups_day: 400, slot_cursor: 90 };
+  const spent = { day: ET_DAY, approved_day: 60, lookups_day: 500, slot_cursor: 90 };
   assert.deepEqual(await one(START(at(etHour(5)), {}, spent)).then((x) => [x.go, x.stop_reason]), [false, 'day_lookups_spent']);
   const fresh = {};
   const f = await one(START(at(etHour(1)), {}, fresh));
   assert.equal(f.slot, Math.floor(Date.parse(etHour(1)) / 3600000), 'first run starts the cursor at the clock');
 });
 
-test('Decide counts each search, moves the slot on, and stops on the hour target, a failure or 25 searches', async () => {
+test('Decide counts each search, moves the slot on, and stops on the hour target, a failure, the time limit or the guard', async () => {
   const mem = {};
   const start = await START(at(etHour(2)), {}, mem);
   const nodes = { 'Start Loop': start };
@@ -96,24 +96,40 @@ test('Decide counts each search, moves the slot on, and stops on the hour target
   const failed = await one(DECIDE(items([{ error: 'Outscraper: 402' }]), { 'Start Loop': s2 }, m2));
   assert.deepEqual([failed.again, failed.stop_reason], [false, 'search_failed']);
 
+  // No fixed number of searches: 30 searches with nothing approved still go on, while there is time.
   const m3 = {};
   const s3 = await START(at(etHour(4)), {}, m3);
   let d;
-  for (let i = 0; i < 25; i++) d = await one(DECIDE(items([{ searched: true, looked_up: 1, approved: 0 }]), { 'Start Loop': s3 }, m3));
-  assert.deepEqual([d.again, d.stop_reason, d.searches], [false, 'max_searches', 25]);
+  for (let i = 0; i < 30; i++) d = await one(DECIDE(items([{ searched: true, looked_up: 1, approved: 0 }]), { 'Start Loop': s3 }, m3));
+  assert.deepEqual([d.again, d.stop_reason, d.searches], [true, null, 30]);
+  // 50 minutes after Start Loop (the real clock) the run ends, so it never overlaps the next hour.
+  const realNow = Date.now;
+  try {
+    Date.now = () => s3[0].json.deadline;
+    d = await one(DECIDE(items([{ searched: true, looked_up: 1, approved: 0 }]), { 'Start Loop': s3 }, m3));
+  } finally {
+    Date.now = realNow;
+  }
+  assert.deepEqual([d.again, d.stop_reason], [false, 'time_up']);
+  assert.ok(Math.abs(s3[0].json.deadline - Date.now() - 50 * 60000) < 60000, 'deadline = start + 50 minutes');
+  // The runaway guard: 100 searches.
+  const m4 = {};
+  const s4 = await START(at(etHour(5)), {}, m4);
+  for (let i = 0; i < 100; i++) d = await one(DECIDE(items([{}]), { 'Start Loop': s4 }, m4));
+  assert.deepEqual([d.again, d.stop_reason, d.searches], [false, 'max_searches', 100]);
 });
 
 test('the lookup budget caps the last search of the day and then stops it', async () => {
-  const mem = { day: ET_DAY, approved_day: 50, lookups_day: 395, slot_cursor: 10 };
+  const mem = { day: ET_DAY, approved_day: 50, lookups_day: 495, slot_cursor: 10 };
   const s = await one(START(at(etHour(6)), {}, mem));
   assert.deepEqual([s.go, s.max_new], [true, 5]);
   const target = await one(PICK(items([s])));
   assert.equal(target.limits.max_new_per_run, 5, 'Workflow 01 looks up at most what is left');
   const d = await one(DECIDE(items([{ searched: true, looked_up: 5, approved: 2 }]), { 'Start Loop': items([s]) }, mem));
-  assert.deepEqual([d.again, d.stop_reason, d.lookups_day], [false, 'day_lookups_spent', 400]);
+  assert.deepEqual([d.again, d.stop_reason, d.lookups_day], [false, 'day_lookups_spent', 500]);
 });
 
-test('a simulated day: 30 approved an hour until 120, then nothing more is searched', async () => {
+test('a simulated day: 30 approved an hour until 150, then nothing more is searched', async () => {
   const mem = {};
   const runHour = async (h, approvedPerSearch) => {
     const start = await START(at(etHour(h)), {}, mem);
@@ -134,12 +150,13 @@ test('a simulated day: 30 approved an hour until 120, then nothing more is searc
   assert.deepEqual([h0.searches, h0.approvedHour, h0.stop], [8, 32, 'hour_target_met'], '8 searches × 4 approved ≥ 30');
   await runHour(1, 4);
   await runHour(2, 4);
-  assert.equal(mem.approved_day, 96);
-  const h3 = await runHour(3, 4);
-  assert.deepEqual([h3.searches, h3.stop, mem.approved_day], [6, 'day_target_met', 120]);
+  await runHour(3, 4);
+  assert.equal(mem.approved_day, 128);
   const h4 = await runHour(4, 4);
-  assert.deepEqual([h4.searches, h4.stop], [0, 'day_target_met'], 'no spend for the rest of the day');
-  assert.equal(mem.lookups_day, 300, '30 searches × 10 lookups');
+  assert.deepEqual([h4.searches, h4.stop, mem.approved_day], [6, 'day_target_met', 152]);
+  const h5 = await runHour(5, 4);
+  assert.deepEqual([h5.searches, h5.stop], [0, 'day_target_met'], 'no spend for the rest of the day');
+  assert.equal(mem.lookups_day, 380, '38 searches × 10 lookups');
   const next = { ...mem };
   const nd = await one(START(at(new Date(Date.UTC(2026, 11, 20, 5, 5)).toISOString()), {}, next));
   assert.deepEqual([nd.go, nd.approved_day, nd.slot], [true, 0, mem.slot_cursor], 'the next day starts again where the rotation left off');

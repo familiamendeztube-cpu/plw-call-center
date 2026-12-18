@@ -276,8 +276,9 @@ const w01loop = workflow('01-lead-loop', 'PLW - 01 - Lead Generation Loop', [
   note('Lead loop', [
     '## Lead loop: Workflow 01 again and again, until 30 approved this hour',
     'Every hour at :05 Start Loop reads the counts kept in this workflow\'s static data and calls Workflow 01 once per',
-    'search. Decide stops at 30 approved this hour, 120 approved or 400 contact lookups today (US Eastern), 25 searches,',
-    'or a failed search. Targets: Start Loop. Workflow 01 keeps nothing; deactivate its own Every Hour trigger.',
+    'search. Decide stops at 30 approved this hour, 150 approved or 500 contact lookups today (US Eastern), 50 minutes',
+    '(runaway guard: 100 searches), or a failed search. Targets: Start Loop. Workflow 01 keeps nothing; its own Every Hour',
+    'trigger stays off.',
     'Settings → Error Workflow: 08 Outreach Alerts.',
   ].join('\n'), [-40, -320], [760, 220]),
   schedule('Every Hour', 5, [0, 0]),

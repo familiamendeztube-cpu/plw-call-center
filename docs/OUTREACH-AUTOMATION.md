@@ -65,6 +65,12 @@ campaign stays paused until the owner resumes it in Instantly.
 - **Budget**: at most 10 new businesses a run and 120 a day (one Outscraper contact lookup and one Claude qualification
   each). Businesses with no website, or only a shared host, are dropped before any spend: they can never have an
   address on their own domain.
+- **Lead loop** (2026-12-18, owner: 30 approved businesses an hour, enough for 100 emails a day): "PLW - 01 - Lead
+  Generation Loop" runs every hour at :05 and calls Workflow 01 search after search (each one slot of the rotation,
+  at most 10 new businesses) until 30 are approved that hour. It is not a number of searches: a run also ends after
+  50 minutes, at 150 approved or 500 contact lookups that day (US Eastern), on a failed search, or at the runaway
+  guard of 100 searches. Counts live in the loop's static data; Workflow 01's own Every Hour trigger is off.
+  Workflow 01 keeps at most 100 addresses per business (POST /leads refuses more), emailable ones first.
 
 **Workflow 02: fact-checked openings, no import**
 - Up to 5 leads a run, from `GET /leads/approved` (the database's cap; only email-eligible contacts with no opening).
