@@ -141,8 +141,13 @@ test('approved leads must each carry an email basis; an opted-out contact is nev
   const get = (leads) => call('/leads/approved', { method: 'GET', rpc: answering({ status: 'success', sending_enabled: false, total_leads: leads.length, leads }) });
   assert.equal((await get([lead])).status, 200, 'B2B policy basis without consent');
   for (const bad of [{ email_eligible: false }, { eligibility_basis: 'scraped' }, { eligibility_basis: null }, { consent_status: 'opted_out' },
-    { approved_for_outreach: false }, { verification_details: 'Unknown' }]) {
+    { approved_for_outreach: false }, { verification_status: 'INVALID' }, { verification_status: null }]) {
     assert.equal((await get([{ ...lead, ...bad }])).status, 502, JSON.stringify(bad));
+  }
+  // Wider email rule: the database's email_eligible decides; a catch-all/role or a website-listed free-mail address passes.
+  for (const ok of [{ verification_details: 'Catch All' }, { verification_details: 'Role' },
+    { email: 'owner@gmail.com', verification_status: 'UNKNOWN', verification_details: '' }]) {
+    assert.equal((await get([{ ...lead, ...ok }])).status, 200, JSON.stringify(ok));
   }
   assert.equal((await get(Array(6).fill(lead))).status, 502, 'more than five per run');
 });
@@ -155,9 +160,11 @@ test('approved content must be batch-authorized and eligible; consent is reporte
   const get = (leads) => call('/content/approved', { method: 'GET', rpc: answering({ status: 'success', sending_enabled: false, total_leads: leads.length, leads }) });
   assert.equal((await get([row])).status, 200);
   for (const bad of [{ batch_authorized: false }, { batch_id: null }, { batch_id: 'nope' }, { email_eligible: false },
-    { eligibility_basis: undefined }, { consent_evidence_valid: 'yes' }, { sending_enabled: true }, { consent_status: 'opted_out' }]) {
+    { eligibility_basis: undefined }, { consent_evidence_valid: 'yes' }, { sending_enabled: true }, { consent_status: 'opted_out' },
+    { verification_status: 'INVALID' }]) {
     assert.equal((await get([{ ...row, ...bad }])).status, 502, JSON.stringify(bad));
   }
+  assert.equal((await get([{ ...row, email: 'owner@gmail.com', verification_status: 'UNKNOWN' }])).status, 200, 'website-listed free mail');
 });
 
 test('the content answer must be consistent: approved only with no failures', async () => {
@@ -276,6 +283,39 @@ test('workflows 01→03: a stored lead is qualified, its clean opening approved,
       outcome: 'imported', instantly_lead_id: F.INSTANTLY_LEAD, error: null } });
     assert.deepEqual([result.status, result.body.status], [200, 'success']);
     assert.equal((await n8n('/content/approved', { method: 'GET' })).body.total_leads, 0, 'imported once');
+  });
+});
+
+test('wider email rule through the real API: a website-listed Gmail and a catch-all info@ get openings and import through a batch', async () => {
+  await inTransaction(db, async ({ service, admin }) => {
+    const n8n = api(service);
+    const gmail = { ...workflowLead(7), selected_email: 'fixturewf7@gmail.com',
+      contacts: [{ email: 'fixturewf7@gmail.com', full_name: null, job_title: null, source: 'https://fixture-wf-7.test/contact',
+        verification_status: 'UNKNOWN', verification_details: '' }] };
+    const catchAll = { ...workflowLead(8), selected_email: 'info@fixture-wf-8.test',
+      contacts: [{ email: 'info@fixture-wf-8.test', full_name: null, job_title: null, source: 'duckduckgo',
+        verification_status: 'RECEIVING', verification_details: 'Catch All' }] };
+    for (const lead of [gmail, catchAll]) assert.equal((await n8n('/leads', { body: lead })).body.auto_qualified, true, lead.domain);
+
+    const leads = await n8n('/leads/approved', { method: 'GET' });
+    assert.equal(leads.status, 200, 'the API accepts the database\'s wider rule');
+    const byDomain = Object.fromEntries(leads.body.leads.map((l) => [l.domain, l]));
+    assert.deepEqual([byDomain['fixture-wf-7.test']?.email, byDomain['fixture-wf-8.test']?.email], ['fixturewf7@gmail.com', 'info@fixture-wf-8.test']);
+
+    const reviews = [];
+    for (const d of ['fixture-wf-7.test', 'fixture-wf-8.test']) {
+      const content = await n8n('/content/reviews', { body: contentBody({ contact_id: byDomain[d].contact_id }) });
+      assert.deepEqual([content.status, content.body.review_status], [200, 'approved'], d);
+      reviews.push(content.body.review_id);
+    }
+    await batch(admin, reviews);
+    const queue = await n8n('/content/approved', { method: 'GET' });
+    assert.deepEqual([queue.status, queue.body.total_leads], [200, 2]);
+    for (const id of reviews) {
+      const reserved = await n8n('/import/reserve', { body: { review_id: id } });
+      const validated = await n8n('/import/validate', { body: { review_id: id, reservation_id: reserved.body.reservation_id } });
+      assert.deepEqual([reserved.body.status, validated.body.status], ['reserved', 'validated']);
+    }
   });
 });
 

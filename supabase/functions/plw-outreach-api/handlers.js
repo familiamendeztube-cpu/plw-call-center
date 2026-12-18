@@ -141,6 +141,10 @@ const BUILD = {
 };
 
 const eligibleShape = (l) => l.email_eligible === true && BASES.includes(l.eligibility_basis);
+// Wider email rule (migration 20261223120000): the database decides which addresses may be emailed
+// (email_outreach.contact_mail_route) and says so in email_eligible. Here only the verifier's answer is checked again:
+// RECEIVING (own domain, any detail) or UNKNOWN (a free-mail address listed on the business's own website). Never INVALID.
+const MAILABLE_STATUS = ['RECEIVING', 'UNKNOWN'];
 
 // Each route: the checked answer for the database result. `args` are the arguments that were sent.
 const ANSWER = {
@@ -219,7 +223,7 @@ const ANSWER = {
       || r.leads.some((l) => !l || l.campaign_id !== CAMPAIGN_ID || l.review_status !== 'approved' || l.import_status !== 'not_imported'
         || l.approved_for_outreach !== true || !eligibleShape(l) || l.batch_authorized !== true || !isUuid(l.batch_id)
         || typeof l.consent_evidence_valid !== 'boolean' || l.consent_status === 'opted_out'
-        || l.verification_status !== 'RECEIVING' || l.sending_enabled !== false || typeof l.review_id !== 'string'
+        || !MAILABLE_STATUS.includes(l.verification_status) || l.sending_enabled !== false || typeof l.review_id !== 'string'
         || typeof l.email !== 'string' || !text(l.personalizedOpening))) return unexpected();
     return reply({ status: 'success', total_leads: r.leads.length, sending_enabled: false, leads: r.leads });
   },
@@ -242,8 +246,7 @@ const ANSWER = {
     if (r?.status !== 'success' || r.sending_enabled !== false || !Array.isArray(r.leads) || r.leads.length > 5
       || r.total_leads !== r.leads.length
       || r.leads.some((l) => !l || l.approved_for_outreach !== true || !eligibleShape(l) || l.consent_status === 'opted_out'
-        || l.verification_status !== 'RECEIVING'
-        || !['smtp validated', 'verified'].includes(String(l.verification_details).toLowerCase()))) return unexpected();
+        || !MAILABLE_STATUS.includes(l.verification_status))) return unexpected();
     return reply({ status: 'success', total_leads: r.leads.length, sending_enabled: false, leads: r.leads });
   },
   '/leads/check': (r) => {

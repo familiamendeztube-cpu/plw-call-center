@@ -19,12 +19,27 @@ const B2B_OBJECTS = /policy_checks|import_batch|phone_suppressions|append_only|i
 const FUNNEL_DATA = `SELECT (SELECT count(*) FROM email_outreach.replies) AS replies,
   (SELECT count(*) FROM email_outreach.funnel_events) AS decisions, (SELECT count(*) FROM public.prospects) AS customers`;
 
+test('the free-mail openings rollback returns to the wider-rule state exactly and keeps every record', async () => {
+  const widerrule = await localFingerprint('widerrule', { stripCr: true });
+  const db = await createTestDatabase({ stripCr: true });
+  try {
+    await seedOutreachFixtures(db);
+    const before = (await db.query(DATA)).rows[0];
+    await db.exec(sql('outreach_free_mail_openings_rollback.sql'));
+    assert.deepEqual(diffFingerprints(widerrule, await fingerprintOf(db)), [], 'back to the wider-rule state exactly');
+    assert.deepEqual((await db.query(DATA)).rows[0], before, 'records are untouched');
+  } finally {
+    await db.close();
+  }
+});
+
 test('the wider email rule rollback returns to the automatic batch state exactly and keeps every record', async () => {
   const autobatch = await localFingerprint('autobatch', { stripCr: true });
   const db = await createTestDatabase({ stripCr: true });
   try {
     await seedOutreachFixtures(db);
     const before = (await db.query(DATA)).rows[0];
+    await db.exec(sql('outreach_free_mail_openings_rollback.sql'));
     await db.exec(sql('outreach_wider_email_rule_rollback.sql'));
     assert.deepEqual(diffFingerprints(autobatch, await fingerprintOf(db)), [], 'back to the automatic batch state exactly');
     assert.deepEqual((await db.query(DATA)).rows[0], before, 'records are untouched');
@@ -41,6 +56,7 @@ test('the automatic batch rollback returns to the discovery state exactly and ke
     await db.query(`INSERT INTO email_outreach.import_batches (campaign_id, created_by, expires_at, notes)
       VALUES ('3ca4788a-d636-477d-af93-c67ae4425700', 'system:auto_batch', now() + interval '50 minutes', 'Automatic batch kept')`);
     const before = (await db.query(DATA)).rows[0];
+    await db.exec(sql('outreach_free_mail_openings_rollback.sql'));
     await db.exec(sql('outreach_wider_email_rule_rollback.sql'));
     await db.exec(sql('outreach_auto_batch_rollback.sql'));
     assert.deepEqual(diffFingerprints(discovery, await fingerprintOf(db)), [], 'back to the discovery state exactly');
@@ -61,6 +77,7 @@ test('the discovery sources rollback returns to the reply hand-off state exactly
       business_name: 'Fixture Rollback Plumbing', domain: 'fixture-rb.test', country: 'US', source: 'instantly_local_search',
       discovery: { source: 'instantly_local_search', instantly_business_id: 'x1' }, contacts: [] })]);
     const before = (await db.query(DATA)).rows[0];
+    await db.exec(sql('outreach_free_mail_openings_rollback.sql'));
     await db.exec(sql('outreach_wider_email_rule_rollback.sql'));
     await db.exec(sql('outreach_auto_batch_rollback.sql'));
     await db.exec(sql('outreach_discovery_sources_rollback.sql'));
@@ -84,6 +101,7 @@ test('the reply hand-off rollback returns to the no-policy-gate state and keeps 
     await db.query(`SELECT public.plw_outreach_record_reply('someone@elsewhere.test', '3ca4788a-d636-477d-af93-c67ae4425700',
       now() - interval '1 minute', 'Re: Quick question', 'Demo', NULL, 'demo')`);
     const before = [(await db.query(DATA)).rows[0], (await db.query(FUNNEL_DATA)).rows[0]];
+    await db.exec(sql('outreach_free_mail_openings_rollback.sql'));
     await db.exec(sql('outreach_wider_email_rule_rollback.sql'));
     await db.exec(sql('outreach_auto_batch_rollback.sql'));
     await db.exec(sql('outreach_discovery_sources_rollback.sql'));
@@ -105,6 +123,7 @@ test('the no-policy-gate rollback returns eligibility to the opening facts state
   try {
     await seedOutreachFixtures(db);
     const before = (await db.query(DATA)).rows[0];
+    await db.exec(sql('outreach_free_mail_openings_rollback.sql'));
     await db.exec(sql('outreach_wider_email_rule_rollback.sql'));
     await db.exec(sql('outreach_auto_batch_rollback.sql'));
     await db.exec(sql('outreach_discovery_sources_rollback.sql'));
@@ -123,6 +142,7 @@ test('the opening facts rollback returns the lead list to the funnel state exact
   try {
     await seedOutreachFixtures(db);
     const before = (await db.query(DATA)).rows[0];
+    await db.exec(sql('outreach_free_mail_openings_rollback.sql'));
     await db.exec(sql('outreach_wider_email_rule_rollback.sql'));
     await db.exec(sql('outreach_auto_batch_rollback.sql'));
     await db.exec(sql('outreach_discovery_sources_rollback.sql'));
@@ -147,6 +167,7 @@ test('the funnel rollback removes only its functions; replies, decisions and cal
                     SELECT contact_id, 'interested', 'Asked for the price.', 'admin-1' FROM email_outreach.replies`);
     await db.query(`INSERT INTO email_outreach.admin_events (actor_id, action, outcome) VALUES ('admin-1', 'funnel.stage', 'success')`);
     const before = [(await db.query(DATA)).rows[0], (await db.query(FUNNEL_DATA)).rows[0]];
+    await db.exec(sql('outreach_free_mail_openings_rollback.sql'));
     await db.exec(sql('outreach_wider_email_rule_rollback.sql'));
     await db.exec(sql('outreach_auto_batch_rollback.sql'));
     await db.exec(sql('outreach_discovery_sources_rollback.sql'));
@@ -176,6 +197,7 @@ test('the reply opt-out rollback removes only its function and keeps the suppres
     await seedOutreachFixtures(db);
     await db.query(`SELECT public.plw_outreach_record_reply_optout('owner@fixture-rollback.test', '3ca4788a-d636-477d-af93-c67ae4425700', now())`);
     const before = (await db.query(DATA)).rows[0];
+    await db.exec(sql('outreach_free_mail_openings_rollback.sql'));
     await db.exec(sql('outreach_wider_email_rule_rollback.sql'));
     await db.exec(sql('outreach_auto_batch_rollback.sql'));
     await db.exec(sql('outreach_discovery_sources_rollback.sql'));
@@ -205,6 +227,7 @@ test('the B2B rollback restores the consent-only rules and keeps every record an
     await db.query(`INSERT INTO email_outreach.admin_events (actor_id, action, outcome) VALUES ('admin-1', 'policy.decide', 'success')`);
     const before = (await db.query(DATA)).rows[0];
 
+    await db.exec(sql('outreach_free_mail_openings_rollback.sql'));
     await db.exec(sql('outreach_wider_email_rule_rollback.sql'));
     await db.exec(sql('outreach_auto_batch_rollback.sql'));
     await db.exec(sql('outreach_discovery_sources_rollback.sql'));
@@ -241,6 +264,7 @@ test('the full rollback (reply opt-outs, B2B, then the admin module) removes onl
                     VALUES ('admin-1', 'lead.approve', gen_random_uuid(), 'rejected', '{"code":"consent_required"}')`);
     const before = (await db.query(DATA)).rows[0];
 
+    await db.exec(sql('outreach_free_mail_openings_rollback.sql'));
     await db.exec(sql('outreach_wider_email_rule_rollback.sql'));
     await db.exec(sql('outreach_auto_batch_rollback.sql'));
     await db.exec(sql('outreach_discovery_sources_rollback.sql'));

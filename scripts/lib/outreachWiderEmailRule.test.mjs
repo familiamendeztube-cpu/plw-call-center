@@ -98,7 +98,7 @@ test('suppression and opt-out still win over the wider rule', async () => {
   });
 });
 
-test('only contact_mailable is open to the n8n API role; the helpers are not', async () => {
+test('the n8n API role may run contact_mailable and is_free_mail_domain (used by a check constraint), not the route', async () => {
   await inTx(async ({ asPostgres }) => {
     const rows = await asPostgres(`SELECT p.proname, has_function_privilege('service_role', p.oid, 'EXECUTE') AS service,
         has_function_privilege('authenticated', p.oid, 'EXECUTE') AS authenticated, has_function_privilege('anon', p.oid, 'EXECUTE') AS anon,
@@ -108,7 +108,7 @@ test('only contact_mailable is open to the n8n API role; the helpers are not', a
     assert.deepEqual(rows.map((r) => [r.proname, r.service, r.authenticated, r.anon, r.owner]), [
       ['contact_mail_route', false, false, false, 'postgres'],
       ['contact_mailable', true, false, false, 'postgres'],
-      ['is_free_mail_domain', false, false, false, 'postgres'],
+      ['is_free_mail_domain', true, false, false, 'postgres'],
     ]);
   });
 });
