@@ -190,6 +190,28 @@ record it.
 Between steps 2 and 5 the live v18 API keeps working: it sends `/leads/check` without domains, which the new function
 answers as before. The `excluded` answer arrives only for a barbershop or spa, which Workflow 01 already drops.
 
+**State on 2026-12-17:**
+- **Steps 1–4 done.**
+  - Step 1: no drift through `handoff`, 72 functions.
+  - Step 2: migration applied on its own (sha256 a65bb32e…).
+  - Step 3: recorded.
+  - Step 4: no drift through `discovery`, 74 functions.
+  - Every outreach record unchanged: 22 leads (same hash of ID, status, approval and source), 120 contacts, 1 review,
+    4 suppressions, 0 batches, 1 reply.
+  - CLI 3.7 no longer finds the link: use `--remote=meagbbmittuhdgwnhvxa` in place of `--linked`.
+  - The drift check's own live query uses `--linked`: run `scripts/sql/outreach_fingerprint.sql` with `--remote`, then
+    `--live-json`.
+  - A Windows checkout has CRLF in 20261214120100 and 20261215120000, which live has as LF. Their 17 functions then
+    show as differences unless those two files are replayed as LF.
+- **Step 5 (v19) is pending**, for the owner: `npx --yes supabase@latest functions deploy plw-outreach-api
+  --project-ref meagbbmittuhdgwnhvxa --use-api --yes`. Run `git pull` first.
+- **Until v19 is live**, the new n8n nodes still work on v18 (checked against the v18 code):
+  - The source is stored, and duplicates are refused when a lead is stored.
+  - Only the domain pre-check before the Outscraper lookup is missing: v18 drops `domains`.
+  - A barbershop or spa that got past Workflow 01 would answer 502 rather than `excluded`.
+- Five leads on live with source `official_business_website` (status `discovered`, 12-18 UTC) were inserted directly,
+  not through `store_lead`; they are kept as they are. Their domains now also block a second copy from Workflow 01.
+
 **Roll back**: run `scripts/sql/outreach_discovery_sources_rollback.sql` (keeps every lead, including Instantly-sourced
 ones), then `npx supabase migration repair --linked --status reverted 20261221120000`. Redeploy the previous
 `plw-outreach-api` (commit before this change), and put back the previous Workflow 01 nodes (or set
