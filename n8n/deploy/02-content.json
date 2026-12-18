@@ -1,0 +1,301 @@
+{
+  "name": "PLW - 02 - Content: hourly nodes (paste)",
+  "nodes": [
+    {
+      "id": "be255ed4-b466-4be5-80fe-93206c3475fb",
+      "parameters": {
+        "content": "## Workflow 02: up to 5 openings an hour, content only\nBefore pasting, delete (and any node named like one in this paste):\n- the GET /leads/approved request\n- Build Review Payload\n- the POST /content/reviews request\n- Route Review Answer\n- the IF on needs_person\n- any split, limit or consent_status filter\nKeep the Claude step that writes the opening (prompt: n8n/02-opening-prompt.md, On Error: Stop Workflow) and your\nnotification node. After pasting, connect:\n- Manual Trigger → Get Approved Leads\n- Split Approved Leads → your Claude step that writes the opening\n- your Claude step that writes the opening → Validate Opening\n- Needs Person? (true) → your notification node\nOptional: Has Opening? (false) → your notification. Select the credential in the two plw-outreach-api requests.\nThis workflow has no Instantly node and never starts Workflow 03.",
+        "width": 760,
+        "height": 380
+      },
+      "name": "How to paste (Workflow 02)",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -520
+      ]
+    },
+    {
+      "id": "e175d477-da12-4471-8f7d-36f2bb42106a",
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 1,
+              "triggerAtMinute": 25
+            }
+          ]
+        }
+      },
+      "name": "Every Hour",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "id": "05ae7ef8-9a22-46a2-8ee8-1cdd763f1e2c",
+      "parameters": {
+        "method": "GET",
+        "url": "https://meagbbmittuhdgwnhvxa.supabase.co/functions/v1/plw-outreach-api/leads/approved",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "PLW Outreach API token"
+        }
+      },
+      "name": "Get Approved Leads",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        220,
+        0
+      ],
+      "retryOnFail": false
+    },
+    {
+      "id": "c3ef62de-e1eb-4fcb-8a0f-f325ab032b23",
+      "parameters": {
+        "jsCode": "// n8n Code node \"Split Approved Leads\" (Workflow 02, mode: Run Once for All Items).\n// Input: HTTP Request GET plw-outreach-api /leads/approved (Schedule Trigger, every hour). Output: one item per lead,\n// at most 5, for the Claude step that writes the opening (n8n/02-opening-prompt.md reads business_name,\n// business_category, city, state, domain and facts). The database lists only email-eligible contacts with no opening\n// yet, so a lead leaves the queue once its opening is stored, approved or not.\n// Content only: this workflow writes and stores openings. It never imports a lead or touches Instantly; an opening\n// reaches the campaign only through an administrator's batch and Workflow 03.\n// An empty queue: no item, and the run ends quietly. An unexpected answer stops the run.\nconst UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;\nconst BASES = ['documented_consent', 'b2b_policy'];\nconst MAX_PER_RUN = 5;\n\nconst answer = $input.first()?.json ?? {};\nif (answer.status !== 'success' || answer.sending_enabled !== false || !Array.isArray(answer.leads)) {\n  throw new Error('Unexpected GET /leads/approved answer; no opening was written.');\n}\n\nreturn answer.leads\n  .filter((l) => l && UUID.test(String(l.contact_id ?? '')) && l.email_eligible === true && BASES.includes(l.eligibility_basis)\n    && typeof l.business_name === 'string' && l.business_name.trim() !== '')\n  .slice(0, MAX_PER_RUN)\n  .map((l) => ({ json: { ...l, facts: l.facts && typeof l.facts === 'object' && !Array.isArray(l.facts) ? l.facts : {} } }));\n"
+      },
+      "name": "Split Approved Leads",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "id": "6234252f-6634-4a85-8e76-980eceecd450",
+      "parameters": {
+        "jsCode": "// n8n Code node \"Validate Opening\" (Workflow 02, mode: Run Once for All Items), right after the Claude step that\n// writes the opening (prompt: n8n/02-opening-prompt.md), paired by position with \"Split Approved Leads\".\n// Follow it with an IF node on {{ $json.store }}:\n//   true  → Build Review Payload (n8n/02-build-review-payload.js) → POST /content/reviews → Route Review Answer;\n//   false → nothing is stored (no answer, unreadable JSON or an empty opening); the lead stays in the queue for the\n//           next run. Send these to your notification if they repeat.\n// What the database cannot check: that every cited fact really is in the business's stored data. Claude writes both\n// the opening and its evidence; the database only checks the opening's numbers against that evidence. Here each\n// evidence line \"<fact name>: <value>\" must name a fact Workflow 02 gave Claude, and its value (every number, and most\n// of its words) must appear in that fact; every number in the opening must appear in the facts. Anything that does not\n// hold becomes a warning, and any warning sends the opening to a person in Outreach Manager → AI content. Nothing is\n// rewritten here: the opening is stored exactly as Claude wrote it.\nconst STOP = new Set(['the', 'and', 'for', 'with', 'from', 'open', 'opens', 'closed', 'until', 'till', 'through', 'its', 'their',\n  'has', 'have', 'offers', 'offer', 'listed', 'lists', 'says', 'about', 'per', 'are', 'was', 'not', 'all', 'day', 'days']);\n\nconst squash = (v) => String(v ?? '').toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]/g, '');\nconst numbers = (v) => String(v ?? '').match(/\\d+(?:\\.\\d+)?/g) ?? [];\nconst textOfFact = (v) => (typeof v === 'string' ? v : JSON.stringify(v ?? ''));\nconst keyOf = (v) => String(v ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');\nconst strings = (v) => (Array.isArray(v) ? v : []).map((x) => String(x).trim()).filter(Boolean).map((x) => x.slice(0, 500));\n\nconst answerText = (j) => {\n  if (Array.isArray(j?.content)) return j.content.filter((c) => c?.type === 'text').map((c) => c.text).join('\\n');\n  if (Array.isArray(j?.message?.content)) return j.message.content.filter((c) => c?.type === 'text').map((c) => c.text).join('\\n');\n  for (const v of [j?.text, j?.output, j?.message?.content]) if (typeof v === 'string') return v;\n  return '';\n};\nconst parse = (raw) => {\n  const t = String(raw).replace(/^\\s*```(?:json)?\\s*/i, '').replace(/\\s*```\\s*$/, '').trim();\n  try {\n    return JSON.parse(t);\n  } catch {\n    const start = t.indexOf('{');\n    const end = t.lastIndexOf('}');\n    if (start < 0 || end <= start) return null;\n    try {\n      return JSON.parse(t.slice(start, end + 1));\n    } catch {\n      return null;\n    }\n  }\n};\n\n// Does the cited value appear in the fact? Every number must; then the whole value, or 70% of its words.\nconst grounded = (value, fact) => {\n  const factText = textOfFact(fact);\n  const factNumbers = new Set(numbers(factText));\n  if (numbers(value).some((n) => !factNumbers.has(n))) return false;\n  const haystack = squash(factText);\n  const whole = squash(value);\n  if (whole && haystack.includes(whole)) return true;\n  const words = (String(value).toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').match(/[a-z]+/g) ?? [])\n    .filter((w) => w.length >= 3 && !STOP.has(w));\n  if (words.length === 0) return numbers(value).length > 0;\n  const found = words.filter((w) => haystack.includes(w.length > 3 && w.endsWith('s') ? w.slice(0, -1) : w)).length;\n  return found / words.length >= 0.7;\n};\n\nreturn $input.all().map((item, index) => {\n  const lead = $('Split Approved Leads').itemMatching(index).json;\n  const location = [lead.city, lead.state].filter(Boolean).join(', ');\n  const known = {\n    business: lead.business_name, business_name: lead.business_name, name: lead.business_name,\n    category: lead.business_category, business_category: lead.business_category,\n    city: lead.city, state: lead.state, location,\n    domain: lead.domain, website_domain: lead.domain,\n  };\n  for (const [k, v] of Object.entries(lead.facts ?? {})) known[keyOf(k)] = v;\n  for (const k of Object.keys(known)) if (known[k] === null || known[k] === undefined || known[k] === '') delete known[k];\n\n  const ai = parse(answerText(item.json));\n  const opening = typeof ai?.personalizedOpening === 'string' ? ai.personalizedOpening.trim() : '';\n  const evidence = strings(ai?.evidence_used).slice(0, 20);\n  // The API refuses these (an opening needs text and at least one piece of evidence): never invent either.\n  const refused = !ai || typeof ai !== 'object' ? 'Claude gave no readable JSON'\n    : !opening ? 'Claude gave an empty opening'\n      : opening.length > 1000 ? 'The opening is too long'\n        : evidence.length === 0 ? 'Claude cited no evidence' : null;\n  if (refused) {\n    return {\n      json: { store: false, contact_id: lead.contact_id, business_name: lead.business_name, reason: refused },\n      pairedItem: { item: index },\n    };\n  }\n\n  const warnings = strings(ai.validation_warnings);\n  for (const line of evidence) {\n    const at = line.indexOf(':');\n    const name = keyOf(at > 0 ? line.slice(0, at) : '');\n    const value = at > 0 ? line.slice(at + 1).trim() : '';\n    if (!name || !value) warnings.push(`evidence_unattributed: ${line}`);\n    else if (!(name in known)) warnings.push(`evidence_unknown_fact: ${line}`);\n    else if (!grounded(value, known[name])) warnings.push(`evidence_not_in_facts: ${line}`);\n  }\n  const factNumbers = new Set(Object.values(known).flatMap((v) => numbers(textOfFact(v))));\n  const unsupported = numbers(opening).filter((n) => !factNumbers.has(n));\n  if (unsupported.length) warnings.push(`number_not_in_facts: ${[...new Set(unsupported)].join(', ')}`);\n\n  return {\n    json: {\n      store: true,\n      contact_id: lead.contact_id,\n      personalizedOpening: opening,\n      evidence_used: evidence,\n      validation_warnings: [...new Set(warnings.map((w) => w.slice(0, 500)))].slice(0, 20),\n    },\n    pairedItem: { item: index },\n  };\n});\n"
+      },
+      "name": "Validate Opening",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        0
+      ]
+    },
+    {
+      "id": "b385f04b-3555-4872-81ac-292a08574cbd",
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "69f412c4-c995-4466-8f1b-15099862a30b",
+              "leftValue": "={{ $json.store }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "Has Opening?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        0
+      ]
+    },
+    {
+      "id": "5105c68e-cd3c-4b73-8317-7973e42b2334",
+      "parameters": {
+        "jsCode": "// n8n Code node \"Build Review Payload\" (Workflow 02, mode: Run Once for All Items), before POST /content/reviews.\n// Input, one item per opening: contact_id (from GET /leads/approved), personalizedOpening, evidence_used and\n// validation_warnings (from the opening's validation step). If your node already builds this body, only change\n// requires_manual_review to the line below. A warning always sends the opening to a person; the database\n// approves the rest only if its own rules pass and the contact is email-eligible.\nconst CAMPAIGN_ID = '3ca4788a-d636-477d-af93-c67ae4425700';\nconst strings = (value) => (Array.isArray(value) ? value : []).map(String).slice(0, 20);\n\nreturn $input.all().map(({ json: g }) => {\n  const warnings = strings(g.validation_warnings);\n  return {\n    json: {\n      test_mode: false,\n      content_validated: true,\n      content_approved: false,\n      sending_enabled: false,\n      requires_manual_review: warnings.length > 0 || g.requires_manual_review === true,\n      ready_for_import: false,\n      campaign_id: CAMPAIGN_ID,\n      contact_id: g.contact_id,\n      personalizedOpening: String(g.personalizedOpening ?? '').trim(),\n      evidence_used: strings(g.evidence_used),\n      validation_warnings: warnings,\n    },\n  };\n});\n"
+      },
+      "name": "Build Review Payload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        -100
+      ]
+    },
+    {
+      "id": "81e35222-428c-4b6f-80e8-d1e15a5aef2e",
+      "parameters": {
+        "method": "POST",
+        "url": "https://meagbbmittuhdgwnhvxa.supabase.co/functions/v1/plw-outreach-api/content/reviews",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "PLW Outreach API token"
+        }
+      },
+      "name": "Store Opening",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1540,
+        -100
+      ],
+      "retryOnFail": false
+    },
+    {
+      "id": "97e6fedc-e5e6-484d-823e-cf32015bc385",
+      "parameters": {
+        "jsCode": "// n8n Code node \"Route Review Answer\" (Workflow 02, mode: Run Once for All Items), after POST /content/reviews.\n// approved  → nothing to do (approved automatically; it still waits for an import batch).\n// pending   → a person reviews it in Outreach Manager → AI content. Send needs_person items to your notification.\n// duplicate → this contact already has an opening; nothing to do.\nreturn $input.all().map(({ json: a }) => {\n  const reasons = Array.isArray(a.validation_failures) ? a.validation_failures.map(String) : [];\n  const needsPerson = a.status === 'success' && a.review_status === 'pending_review';\n  return {\n    json: {\n      status: a.status,\n      review_id: a.review_id ?? null,\n      contact_id: a.contact_id ?? null,\n      auto_approved: a.status === 'success' && a.auto_approved === true,\n      needs_person: needsPerson,\n      reasons,\n      summary: needsPerson\n        ? `Opening needs review in Outreach Manager (${reasons.join(', ') || 'manual review requested'}).`\n        : a.status === 'duplicate'\n          ? 'Contact already has an opening.'\n          : 'Opening approved automatically; waiting for an import batch.',\n      sending_enabled: false,\n    },\n  };\n});\n"
+      },
+      "name": "Route Review Answer",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        -100
+      ]
+    },
+    {
+      "id": "389494f7-bc47-405b-882b-656b44f4dbd8",
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "16a905bd-2666-4c9b-8239-6ba1be41eb74",
+              "leftValue": "={{ $json.needs_person }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "Needs Person?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1980,
+        -100
+      ]
+    }
+  ],
+  "connections": {
+    "Every Hour": {
+      "main": [
+        [
+          {
+            "node": "Get Approved Leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Approved Leads": {
+      "main": [
+        [
+          {
+            "node": "Split Approved Leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Opening": {
+      "main": [
+        [
+          {
+            "node": "Has Opening?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Opening?": {
+      "main": [
+        [
+          {
+            "node": "Build Review Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Review Payload": {
+      "main": [
+        [
+          {
+            "node": "Store Opening",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Store Opening": {
+      "main": [
+        [
+          {
+            "node": "Route Review Answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Review Answer": {
+      "main": [
+        [
+          {
+            "node": "Needs Person?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveManualExecutions": true,
+    "timezone": "America/New_York"
+  },
+  "pinData": {}
+}

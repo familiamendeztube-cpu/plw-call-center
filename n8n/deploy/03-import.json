@@ -1,0 +1,471 @@
+{
+  "name": "PLW - 03 - Import (hourly, batch only)",
+  "nodes": [
+    {
+      "id": "66f08fd1-3694-4428-842e-8d9f23ad596d",
+      "parameters": {
+        "content": "## Workflow 03: imports only an administrator's batch, at most 5 an hour\nImport this workflow and deactivate the old Workflow 03 (or replace all of its nodes with these).\nSelect the PLW Outreach API token in the five plw-outreach-api requests, and in Create Instantly Lead the\nInstantly credential that can create leads (leads:create). A read-only key cannot: every lead would be\nrecorded import_failed and wait for reconciliation, so keep this workflow inactive until that credential is set.\nSettings → Error Workflow: 08 Outreach Alerts.\nNever add a node that activates, resumes or launches a campaign. The campaign stays paused.",
+        "width": 760,
+        "height": 300
+      },
+      "name": "Workflow 03",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -480
+      ]
+    },
+    {
+      "id": "9918a4b2-9b36-44e5-885c-798e81f14255",
+      "parameters": {},
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        160
+      ]
+    },
+    {
+      "id": "5014afd3-57a8-4ee6-82f9-c60fc9f31ed8",
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 1,
+              "triggerAtMinute": 45
+            }
+          ]
+        }
+      },
+      "name": "Every Hour",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "id": "81d37580-f250-4170-8ce9-6df9bf31384c",
+      "parameters": {
+        "method": "GET",
+        "url": "https://meagbbmittuhdgwnhvxa.supabase.co/functions/v1/plw-outreach-api/content/approved",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "PLW Outreach API token"
+        }
+      },
+      "name": "Get Batch Openings",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        220,
+        80
+      ],
+      "retryOnFail": false
+    },
+    {
+      "id": "ea352aa6-a2be-41c1-858b-33bd67c18862",
+      "parameters": {
+        "jsCode": "// n8n Code node \"Authorize Batch Import\" (Workflow 03, mode: Run Once for All Items). Replaces\n// \"Authorize Production Import\": the workflow holds no review IDs. Only openings the database lists as part\n// of an active, administrator-created batch, for a contact email-eligible right now, go on to the reservation.\n// Input: the GET /content/approved answer (one item with `leads`) or one item per lead.\n// The next node must POST exactly { \"review_id\": \"{{ $json.review_id }}\" } to /import/reserve.\nconst UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;\nconst BASES = ['documented_consent', 'b2b_policy'];\nconst MAX_PER_RUN = 5;\n\nconst leads = $input.all().flatMap(({ json }) => (Array.isArray(json.leads) ? json.leads : [json]));\nreturn leads\n  .filter((l) =>\n    l &&\n    l.batch_authorized === true &&\n    UUID.test(String(l.batch_id ?? '')) &&\n    UUID.test(String(l.review_id ?? '')) &&\n    l.email_eligible === true &&\n    BASES.includes(l.eligibility_basis) &&\n    l.review_status === 'approved' &&\n    l.import_status === 'not_imported' &&\n    l.sending_enabled === false)\n  .slice(0, MAX_PER_RUN)\n  .map((l) => ({ json: { review_id: l.review_id.toLowerCase(), batch_id: l.batch_id } }));\n"
+      },
+      "name": "Authorize Batch Import",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        80
+      ]
+    },
+    {
+      "id": "bbc27792-345b-4e48-838b-47929e99bda6",
+      "parameters": {
+        "method": "POST",
+        "url": "https://meagbbmittuhdgwnhvxa.supabase.co/functions/v1/plw-outreach-api/import/reserve",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ review_id: $json.review_id }) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "PLW Outreach API token"
+        }
+      },
+      "name": "Reserve Import",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        80
+      ],
+      "retryOnFail": false
+    },
+    {
+      "id": "b7dae05e-6f7f-4a6e-80d1-b7307b88321f",
+      "parameters": {
+        "jsCode": "// n8n Code node \"Check Reservation\" (Workflow 03, mode: Run Once for All Items), after POST /import/reserve.\n// Output: one item per opening the database reserved for this run, exactly { review_id, reservation_id }, the body of\n// POST /import/validate (JSON body {{ JSON.stringify($json) }}). Anything not reserved (another run holds it, the batch\n// was revoked or expired, the contact is no longer eligible) is dropped: nothing was reserved, so nothing is recorded.\nconst UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;\n\nreturn $input.all()\n  .map(({ json: r }) => r)\n  .filter((r) => r && r.status === 'reserved' && r.import_reserved === true && r.batch_authorized === true\n    && UUID.test(String(r.review_id ?? '')) && UUID.test(String(r.reservation_id ?? ''))\n    && r.ready_for_import === false && r.sending_enabled === false)\n  .map((r) => ({ json: { review_id: r.review_id.toLowerCase(), reservation_id: r.reservation_id.toLowerCase() } }));\n"
+      },
+      "name": "Check Reservation",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        80
+      ]
+    },
+    {
+      "id": "acde8fd7-af96-406d-818f-ee0cca630504",
+      "parameters": {
+        "method": "POST",
+        "url": "https://meagbbmittuhdgwnhvxa.supabase.co/functions/v1/plw-outreach-api/import/validate",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "PLW Outreach API token"
+        }
+      },
+      "name": "Final Check",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        80
+      ],
+      "retryOnFail": false
+    },
+    {
+      "id": "a1f619f2-1504-4583-8553-2134a98a8757",
+      "parameters": {
+        "jsCode": "// n8n Code node \"Confirm Final Check\" (Workflow 03, mode: Run Once for All Items), after POST /import/validate.\n// Follow it with an IF node on {{ $json.proceed }}:\n//   true  → create the Instantly lead (keep the plw_review_id and personalizedOpening custom variables),\n//           then POST /import/result with the outcome.\n//   false → POST {{ $json.result }} to /import/result as is. Nothing was sent to Instantly, and the record\n//           shows why (a revoked or expired batch, an unsubscribe, an un-verified requirement, an old reservation).\nconst UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;\nconst BASES = ['documented_consent', 'b2b_policy'];\n\nreturn $input.all().map(({ json: v }) => {\n  const proceed =\n    v.status === 'validated' &&\n    v.final_eligibility_validated === true &&\n    v.reservation_validated === true &&\n    v.batch_authorized === true &&\n    UUID.test(String(v.batch_id ?? '')) &&\n    BASES.includes(v.eligibility_basis) &&\n    v.ready_for_import === false &&\n    v.sending_enabled === false;\n  if (proceed) return { json: { ...v, proceed: true } };\n  return {\n    json: {\n      proceed: false,\n      review_id: v.review_id,\n      reservation_id: v.reservation_id,\n      result: {\n        review_id: v.review_id,\n        reservation_id: v.reservation_id,\n        outcome: 'import_failed',\n        instantly_lead_id: null,\n        error: `Final eligibility check did not pass (${String(v.status ?? 'no answer').slice(0, 40)}); nothing sent to Instantly.`,\n      },\n    },\n  };\n});\n"
+      },
+      "name": "Confirm Final Check",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        80
+      ]
+    },
+    {
+      "id": "54dc2988-f166-46b9-8920-8fdd2642dc78",
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "bc9bea07-7f58-489e-87f6-129c4f6004f8",
+              "leftValue": "={{ $json.proceed }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "Proceed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        80
+      ]
+    },
+    {
+      "id": "790b064c-b04b-40e4-833a-d296d8fe9291",
+      "parameters": {
+        "jsCode": "// n8n Code node \"Build Instantly Lead\" (Workflow 03, mode: Run Once for All Items), on the true branch of the IF node\n// after Confirm Final Check (n8n/03-confirm-final-check.js).\n// Output: `instantly_request` is the JSON body of HTTP Request \"Create Instantly Lead\", POST\n// https://api.instantly.ai/api/v2/leads (the existing Instantly credential, scope leads:create). Body:\n// {{ JSON.stringify($json.instantly_request) }}. Settings of that node: Retry On Fail OFF (a retry after a timeout could\n// create the lead twice), On Error \"Continue (using regular output)\" so Build Import Result records every outcome.\n// The lead goes into the production campaign only, with the two custom variables reconciliation checks\n// (plw_review_id, personalizedOpening). skip_if_in_workspace / skip_if_in_campaign: an address already anywhere in the\n// workspace is not added again (the answer then does not confirm this lead, and the review waits for reconciliation).\n// verify_leads_on_import is off: the address was verified before it was stored, and Instantly would charge credits.\n// Adding a lead never starts sending: the campaign's own state decides that, and nothing here changes it.\nconst CAMPAIGN_ID = '3ca4788a-d636-477d-af93-c67ae4425700';\nconst UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;\nconst EMAIL = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/;\n\nreturn $input.all().map(({ json: v }) => {\n  const ok = v.proceed === true && v.status === 'validated' && v.final_eligibility_validated === true && v.batch_authorized === true\n    && v.campaign_id === CAMPAIGN_ID && UUID.test(String(v.review_id ?? '')) && UUID.test(String(v.reservation_id ?? ''))\n    && typeof v.email === 'string' && EMAIL.test(v.email) && typeof v.personalizedOpening === 'string'\n    && v.personalizedOpening.trim() !== '' && v.sending_enabled === false;\n  if (!ok) {\n    // Only a validated item may reach Instantly. The reservation stays open and shows in Imports → Needs reconciliation.\n    throw new Error(`Build Instantly Lead received an item that did not pass the final check (review ${String(v.review_id).slice(0, 36)}); nothing sent.`);\n  }\n  return {\n    json: {\n      review_id: v.review_id.toLowerCase(),\n      reservation_id: v.reservation_id.toLowerCase(),\n      email: v.email.trim().toLowerCase(),\n      instantly_request: {\n        campaign: CAMPAIGN_ID,\n        email: v.email.trim().toLowerCase(),\n        company_name: v.business_name,\n        website: v.domain,\n        custom_variables: { plw_review_id: v.review_id.toLowerCase(), personalizedOpening: v.personalizedOpening },\n        skip_if_in_workspace: true,\n        skip_if_in_campaign: true,\n        verify_leads_on_import: false,\n      },\n    },\n  };\n});\n"
+      },
+      "name": "Build Instantly Lead",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        0
+      ]
+    },
+    {
+      "id": "f862a484-1211-4c9e-8cff-f4eaab4bd75c",
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.instantly.ai/api/v2/leads",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.instantly_request) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "Instantly API (leads:create)"
+        }
+      },
+      "name": "Create Instantly Lead",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1980,
+        0
+      ],
+      "retryOnFail": false,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "9e24c00c-1b99-4e64-8790-349b083d4895",
+      "parameters": {
+        "jsCode": "// n8n Code node \"Build Import Result\" (Workflow 03, mode: Run Once for All Items), after \"Create Instantly Lead\",\n// paired by position with \"Build Instantly Lead\". Output: `result`, the body of POST /import/result\n// (JSON body {{ JSON.stringify($json.result) }}), for every lead the workflow tried to create.\n// imported only when Instantly's answer confirms exactly this lead: a lead UUID, the same email, the production\n// campaign, and (when Instantly returns it) the same plw_review_id. Anything else (an HTTP error, a timeout, a skipped\n// duplicate, a different campaign) is import_failed with the reason: the review then waits in Outreach Manager →\n// Imports → Needs reconciliation, where an administrator checks Instantly. Nothing is retried or imported twice.\nconst CAMPAIGN_ID = '3ca4788a-d636-477d-af93-c67ae4425700';\nconst UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;\n\nconst reasonOf = (lead) => {\n  const e = lead?.error;\n  if (e) {\n    const code = e.httpCode ?? e.statusCode ?? e.status ?? lead.statusCode;\n    const message = typeof e === 'string' ? e : (e.message ?? e.description ?? 'request failed');\n    return `Instantly did not create the lead${code ? ` (HTTP ${code})` : ''}: ${String(message).replace(/\\s+/g, ' ').slice(0, 200)}`;\n  }\n  if (!UUID.test(String(lead?.id ?? ''))) return 'Instantly answered without a lead ID (possibly skipped as already in the workspace).';\n  if (lead.campaign !== CAMPAIGN_ID) return 'Instantly answered with a lead outside the production campaign (possibly an existing lead).';\n  return 'Instantly answered with a different lead (email or plw_review_id does not match).';\n};\n\nreturn $input.all().map((item, index) => {\n  const sent = $('Build Instantly Lead').itemMatching(index).json;\n  const lead = item.json ?? {};\n  const payloadReview = lead.payload?.plw_review_id;\n  const confirmed = !lead.error && UUID.test(String(lead.id ?? '')) && lead.campaign === CAMPAIGN_ID\n    && String(lead.email ?? '').trim().toLowerCase() === sent.email\n    && (payloadReview === undefined || payloadReview === null || String(payloadReview).toLowerCase() === sent.review_id);\n  return {\n    json: {\n      review_id: sent.review_id,\n      reservation_id: sent.reservation_id,\n      imported: confirmed,\n      result: {\n        review_id: sent.review_id,\n        reservation_id: sent.reservation_id,\n        outcome: confirmed ? 'imported' : 'import_failed',\n        instantly_lead_id: confirmed ? String(lead.id).toLowerCase() : null,\n        error: confirmed ? null : reasonOf(lead).slice(0, 1000),\n      },\n    },\n    pairedItem: { item: index },\n  };\n});\n"
+      },
+      "name": "Build Import Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2200,
+        0
+      ]
+    },
+    {
+      "id": "95c9bf59-e64d-4c81-8585-38cd07312fe4",
+      "parameters": {
+        "method": "POST",
+        "url": "https://meagbbmittuhdgwnhvxa.supabase.co/functions/v1/plw-outreach-api/import/result",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.result) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "PLW Outreach API token"
+        }
+      },
+      "name": "Record Import Result",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2420,
+        0
+      ],
+      "retryOnFail": false
+    },
+    {
+      "id": "3c51333a-4a6d-4b5e-86b8-25fe9c76a459",
+      "parameters": {
+        "method": "POST",
+        "url": "https://meagbbmittuhdgwnhvxa.supabase.co/functions/v1/plw-outreach-api/import/result",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.result) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "PLW Outreach API token"
+        }
+      },
+      "name": "Record Blocked Result",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1760,
+        200
+      ],
+      "retryOnFail": false
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Get Batch Openings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Every Hour": {
+      "main": [
+        [
+          {
+            "node": "Get Batch Openings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Batch Openings": {
+      "main": [
+        [
+          {
+            "node": "Authorize Batch Import",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Authorize Batch Import": {
+      "main": [
+        [
+          {
+            "node": "Reserve Import",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reserve Import": {
+      "main": [
+        [
+          {
+            "node": "Check Reservation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Reservation": {
+      "main": [
+        [
+          {
+            "node": "Final Check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Final Check": {
+      "main": [
+        [
+          {
+            "node": "Confirm Final Check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Confirm Final Check": {
+      "main": [
+        [
+          {
+            "node": "Proceed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Proceed?": {
+      "main": [
+        [
+          {
+            "node": "Build Instantly Lead",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record Blocked Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Instantly Lead": {
+      "main": [
+        [
+          {
+            "node": "Create Instantly Lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Instantly Lead": {
+      "main": [
+        [
+          {
+            "node": "Build Import Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Import Result": {
+      "main": [
+        [
+          {
+            "node": "Record Import Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveManualExecutions": true,
+    "timezone": "America/New_York"
+  },
+  "pinData": {}
+}

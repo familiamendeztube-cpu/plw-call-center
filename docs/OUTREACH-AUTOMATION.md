@@ -86,8 +86,34 @@ Telephony, WhatsApp, staff login, callbacks and the reply funnel are not touched
 
 ## n8n changes (exact)
 
-Make them **after** the migration and the v19 function are live (see Deploy), with each workflow inactive while you
-edit it. Each `n8n/*.js` file is the full body of one Code node: JavaScript, mode **Run Once for All Items**. Every
+Make them **after** the migration and the v19 function are live (both are, since 12-17; see Deploy), with each workflow
+inactive while you edit it.
+
+### Deployment package: `n8n/deploy/`
+
+The changes below, ready to load, built from the `n8n/*.js` files by `node scripts/n8n-deploy.mjs --write`. A test fails
+if they fall out of step with those files.
+
+| File | How to load it | What stays from the live workflow |
+|---|---|---|
+| `01-lead-generation.json` | Open Workflow 01, delete *Search Configuration*, *Normalize Businesses* and *Merge Lead Data*, then paste the file's contents onto the canvas (Ctrl+V). Make the six connections listed on its yellow note. | Manual Trigger, the Outscraper search, *Fetch Business Contacts*, the verification, *AI Lead Qualification* (new prompt), *Validate AI Qualification*, POST /leads |
+| `02-content.json` | Open Workflow 02, delete the nodes listed on its note (the GET, the review payload, POST /content/reviews, the answer router, the `needs_person` IF, any old split or filter), paste, make the four connections. | Manual Trigger, the Claude step that writes the opening, the notification |
+| `03-import.json` | **Import from File** as a new workflow. Deactivate the old Workflow 03. | Nothing: every node is defined here |
+
+After loading, in every HTTP Request node, select the credential (they arrive by name only, with no ID):
+
+| Credential name in the package | Nodes | What it must be |
+|---|---|---|
+| *PLW Outreach API token* | every `plw-outreach-api` request (3 in 01, 2 in 02, 5 in 03) | the existing Header Auth credential, `X-PLW-Outreach-Token` |
+| *Instantly API (supersearch_enrichments:read)* | *Instantly City Lookup*, *Instantly Local Search* (01) | the read-only Instantly key already in n8n, **if** it has the scope `supersearch_enrichments:read` (or `all:read`): Header Auth, `Authorization: Bearer <key>` |
+| *Instantly API (leads:create)* | *Create Instantly Lead* (03) | a key with `leads:create`. The read-only key cannot create leads: every import would be recorded `import_failed`. Keep Workflow 03 inactive until this is set. |
+
+To check the read-only key's scope before turning 01 on, execute *Instantly City Lookup* on its own (Manual Trigger
+→ *Pick Search Target* → *Use Instantly?*, with `OVERRIDE = { source: 'instantly_local_search' }`). A 200 with
+`items` means the scope is there; a 401 or 403 means it is not, and then set `SOURCES = ['outscraper']` until it is.
+Put `OVERRIDE = null` back afterwards.
+
+The tables below say the same node by node. Each `n8n/*.js` file is the full body of one Code node: JavaScript, mode **Run Once for All Items**. Every
 `plw-outreach-api` request uses the existing *X-PLW-Outreach-Token* credential. Base URL:
 `https://meagbbmittuhdgwnhvxa.supabase.co/functions/v1/plw-outreach-api`. In each workflow's **Settings**:
 **Error Workflow** = *08 Outreach Alerts*, **Save failed production executions** on, **Timezone**
@@ -154,7 +180,7 @@ Never add a node that activates, resumes or launches a campaign.
 1. Run each workflow once by hand: 01 (check the stored leads in **Leads**: source, qualification), then 02 (openings
    in **AI content**), then 03 (with no batch it must end after *Authorize Batch Import* with no items).
 2. Then set each workflow **Active**. This turns on its hourly schedule. It does **not** resume the Instantly campaign,
-   which stays paused.
+   which stays paused. Workflow 03 only once *Create Instantly Lead* has the `leads:create` credential.
 3. Leads reach the campaign only after an administrator authorizes a batch in **Imports**. Workflow 03 picks it up
    within the hour. For the first pilot, follow OUTREACH-PRODUCTION-READINESS.md section 7, and keep Workflow 03
    inactive until the pilot batch is ready, if you want to run that import by hand.
@@ -180,12 +206,12 @@ record it.
 | # | Step | Command |
 |---|---|---|
 | 1 | Live matches the repo through the hand-off: "No drift" | `node scripts/outreach-drift-check.mjs --through handoff` |
-| 2 | Apply the migration (its own `BEGIN`/`COMMIT`) | `npx supabase db query --linked -f supabase/migrations/20261221120000_outreach_discovery_sources.sql` |
-| 3 | Record it | `npx supabase migration repair --linked --status applied 20261221120000` |
+| 2 | Apply the migration (its own `BEGIN`/`COMMIT`) | `npx supabase db query --remote=meagbbmittuhdgwnhvxa --yes -f supabase/migrations/20261221120000_outreach_discovery_sources.sql` |
+| 3 | Record it | `npx supabase migration repair --remote=meagbbmittuhdgwnhvxa --status applied 20261221120000 --yes` |
 | 4 | Check: "No drift" | `node scripts/outreach-drift-check.mjs --through discovery` |
-| 5 | Deploy the API (v19; `verify_jwt = false` from `config.toml`) | `npx supabase functions deploy plw-outreach-api --use-api` |
+| 5 | Deploy the API (v19; `verify_jwt = false` from `config.toml`), after `git pull` | `npx --yes supabase@latest functions deploy plw-outreach-api --project-ref meagbbmittuhdgwnhvxa --use-api --yes` |
 | 6 | Check: the function answers 401 without the token | `GET <base>/health` |
-| 7 | n8n changes above | in n8n |
+| 7 | n8n changes above (`n8n/deploy/`) | in n8n |
 
 Between steps 2 and 5 the live v18 API keeps working: it sends `/leads/check` without domains, which the new function
 answers as before. The `excluded` answer arrives only for a barbershop or spa, which Workflow 01 already drops.
@@ -203,17 +229,25 @@ answers as before. The `excluded` answer arrives only for a barbershop or spa, w
     `--live-json`.
   - A Windows checkout has CRLF in 20261214120100 and 20261215120000, which live has as LF. Their 17 functions then
     show as differences unless those two files are replayed as LF.
-- **Step 5 (v19) is pending**, for the owner: `npx --yes supabase@latest functions deploy plw-outreach-api
-  --project-ref meagbbmittuhdgwnhvxa --use-api --yes`. Run `git pull` first.
-- **Until v19 is live**, the new n8n nodes still work on v18 (checked against the v18 code):
-  - The source is stored, and duplicates are refused when a lead is stored.
-  - Only the domain pre-check before the Outscraper lookup is missing: v18 drops `domains`.
-  - A barbershop or spa that got past Workflow 01 would answer 502 rather than `excluded`.
-- Five leads on live with source `official_business_website` (status `discovered`, 12-18 UTC) were inserted directly,
-  not through `store_lead`; they are kept as they are. Their domains now also block a second copy from Workflow 01.
+- **Steps 5 and 6 done** (owner's go-ahead, 12-17):
+  - Deployed from `f052487` (= GitHub `main`, fetched just before): `plw-outreach-api` **v19**, ACTIVE,
+    `verify_jwt` false, 2026-12-18 03:23 UTC.
+  - Downloaded back from Supabase and compared with `main`: `handlers.js` and `index.ts` are identical apart from
+    line endings. They went up as CRLF from the Windows checkout; `.gitattributes` now keeps both LF, so the next deploy
+    is byte-identical.
+  - `GET <base>/health` without a token and with a wrong token: 401.
+- **Step 7 (n8n) is for the owner**, with the package in `n8n/deploy/` (above). Its synthetic run passes (Tests).
+- The Instantly campaign is paused and nothing here changes that. No campaign endpoint is in any workflow.
+- Five leads on live with source `official_business_website` (Tampa plumbing and HVAC companies, status `discovered`,
+  12-18 UTC) were added by hand (by ChatGPT), not through `store_lead`. Four have one verified address on their own
+  domain; one has none. They are kept exactly as they are:
+  - Nothing in this deployment writes to them. Their domains block a second copy from Workflow 01, before any lookup.
+  - They are outside the automated pipeline: no score, not qualified, no primary contact, so Workflow 02 does not see
+    them. Bringing them in (qualifying them, choosing a primary contact) is an administrator's decision, not
+    something a workflow does.
 
 **Roll back**: run `scripts/sql/outreach_discovery_sources_rollback.sql` (keeps every lead, including Instantly-sourced
-ones), then `npx supabase migration repair --linked --status reverted 20261221120000`. Redeploy the previous
+ones), then `npx supabase migration repair --remote=meagbbmittuhdgwnhvxa --status reverted 20261221120000 --yes`. Redeploy the previous
 `plw-outreach-api` (commit before this change), and put back the previous Workflow 01 nodes (or set
 `SOURCES = ['outscraper']`). Workflows 02 and 03 run unchanged on either version.
 
@@ -230,5 +264,29 @@ ones), then `npx supabase migration repair --linked --status reverted 2026122112
   - every node is free of sending or campaign control.
 - `scripts/lib/outreachRollback.test.mjs`: the new rollback returns the schema exactly to the hand-off state and keeps
   every record, and every older rollback still chains.
-- `npm test` 2026-12-17: 669/669 node tests, 171/171 vitest. `npm run test:concurrency` needs Docker, which this
+- `scripts/lib/outreachN8nDeploy.test.mjs`: the deployment package itself.
+  - `n8n/deploy/*.json` is current with the `n8n/*.js` files and well-formed: unique names and IDs, every connection
+    to a node that exists, only the outreach API, Instantly search and Instantly create-lead URLs, the right credential
+    on each, no automatic retries, and no campaign control anywhere.
+  - A synthetic run: the package's own JSON, executed as n8n executes it (`scripts/lib/n8nSimulator.mjs`), against the
+    real v19 handlers and database functions (every migration, rolled back afterwards). Instantly, Outscraper and
+    Claude are synthetic; the businesses are fictional (`*.synthetic.test`), and nothing leaves the machine.
+    `node scripts/outreach-n8n-simulate.mjs` prints it hour by hour. Result, 12-17:
+
+    | Hour | Run | Result |
+    |---|---|---|
+    | 0 | 01 Instantly · plumbers · Tampa | 10 found (barbershop and day spa dropped), 4 new, 4 stored, 3 qualified (the 4th has only an address found on Facebook) |
+    | 0 | 02 | 1 approved, 1 to a person (cites a rating not in its facts), 1 unreadable answer not stored (retried next hour) |
+    | 0 | 03 | no batch: nothing reserved, no Instantly call |
+    | 1 | 01 Outscraper · HVAC · Houston → 02 | 4 new, 3 qualified → 3 approved, 1 to a person |
+    | 2 | 01 Instantly · electricians · Phoenix → 02 | 4 new, 3 qualified → 2 approved, 1 to a person |
+    | 341 | 01 Outscraper · plumbers · Tampa (same slot, other source) | 10 found, **1 new**: everything Instantly already found, and five replicas of the hand-stored leads, dropped before any lookup |
+    | 346 | 03, batch revoked (emergency stop) | nothing reserved, no Instantly call |
+    | 347–349 | 03, batch of 7 | 5, then 2, then nothing; 6 imported, 1 rate-limited (429) recorded `import_failed` for reconciliation |
+
+    Also checked: 13 leads stored with their real source (8 Instantly, 5 Outscraper) and the search that found them;
+    one lead per place and per domain; the day's lookup count is 13; the five hand-stored replicas are byte-for-byte
+    unchanged; Instantly calls only `places` and `search` (free) and, with a batch, `POST /leads` (never `convert`, never
+    a campaign); every API answer has `sending_enabled: false`.
+- `npm test` 2026-12-17: 675/675 node tests (669 before the deployment package), 171/171 vitest. `npm run test:concurrency` needs Docker, which this
   machine does not have.

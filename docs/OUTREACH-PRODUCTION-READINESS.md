@@ -5,8 +5,9 @@ Instantly Local Business Search: search only, never the paid convert step, and c
 It rotates 31 US cities and 11 home-service trades, never barbershops or spas. Migration `20261221120000` keeps each
 lead's real source and prevents duplicates across sources. Imports still need an administrator batch; the campaign stays
 paused. Exact n8n changes, spend caps and deploy steps: [OUTREACH-AUTOMATION.md](OUTREACH-AUTOMATION.md).
-Migration applied and recorded 12-17 (no drift through `discovery`, records unchanged). `plw-outreach-api` v19 deploy
-and the n8n changes are pending.
+Migration applied and recorded 12-17 (no drift through `discovery`, records unchanged). `plw-outreach-api` v19 deployed
+12-17 and verified against GitHub `main`. The n8n changes are ready to load from `n8n/deploy/` (tested on synthetic data);
+loading them is the owner's step. The campaign stays paused.
 
 **2026-12-17: the Compliance checklist no longer blocks sending (owner decision).** Migration
 `20261219120000_outreach_no_policy_gate` removed the policy checks from `email_eligibility()`: a contact is eligible on

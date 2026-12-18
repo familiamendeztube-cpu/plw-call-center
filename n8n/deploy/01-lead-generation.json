@@ -1,0 +1,353 @@
+{
+  "name": "PLW - 01 - Lead Generation: hourly nodes (paste)",
+  "nodes": [
+    {
+      "id": "68e99f11-e548-4a1b-8084-04fe78bf1880",
+      "parameters": {
+        "content": "## Workflow 01: hourly, two sources\nBefore pasting, delete these nodes (the same names come in here; n8n would rename a pasted duplicate):\n- Search Configuration\n- Normalize Businesses\n- Merge Lead Data\nAfter pasting, connect:\n- Manual Trigger → Pick Search Target\n- Use Instantly? (false) → your Outscraper Google Maps search node\n- your Outscraper Google Maps search node → Normalize Businesses\n- Keep New Businesses → Fetch Business Contacts\n- your email verification node (the one after Fetch Business Contacts) → Merge Lead Data\n- Merge Lead Data → AI Lead Qualification\nThen select the credentials in the three HTTP Request nodes. The two Instantly nodes need a key with\nsupersearch_enrichments:read (or all:read). Outscraper, verification, AI Lead Qualification,\nValidate AI Qualification and POST /leads stay as they are (paste the new prompt from\nn8n/01-qualification-prompt.md into AI Lead Qualification).",
+        "width": 760,
+        "height": 420
+      },
+      "name": "How to paste (Workflow 01)",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -560
+      ]
+    },
+    {
+      "id": "631b9119-2249-4abe-8a25-11e3980dba21",
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 1,
+              "triggerAtMinute": 5
+            }
+          ]
+        }
+      },
+      "name": "Every Hour",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "id": "14ed34f2-1c06-44af-8193-f82579f51e86",
+      "parameters": {
+        "jsCode": "// n8n Code node \"Pick Search Target\" (Workflow 01, mode: Run Once for All Items). Replaces the Set node\n// \"Search Configuration\". Input: the Schedule Trigger (every hour) or the Manual Trigger.\n// One run = one lead source, one US city and one home-service trade. The rotation follows the clock (the trigger's\n// timestamp, else now): city = hour mod 31, trade = hour mod 11, source = hour mod 2. 31, 11 and 2 share no factor, so\n// every (source, city, trade) comes up once every 682 hours (about 4 weeks) and a failed run is simply skipped.\n// Barbershops and spas are never a trade here (owner, 12-17), and Normalize Businesses drops any that a search returns.\n// The output keeps the fields the Outscraper search node already reads (business_type, city, state, country, limit).\n// Tested by scripts/lib/outreachWorkflows.test.mjs.\n\n// Pause a source by removing it (for example ['outscraper'] while the Instantly key lacks supersearch_enrichments:read).\nconst SOURCES = ['instantly_local_search', 'outscraper'];\n// For a manual run of one slot, e.g. { source: 'outscraper', city: 'Tampa', industry: 'plumbers' }; null = rotation.\nconst OVERRIDE = null;\n// Spend caps. Instantly's search is free (200 pages a day per workspace; this uses at most 24). Outscraper charges per\n// search result, per contact lookup and per verification; Claude per qualification. Keep New Businesses enforces\n// max_new_per_run and max_lookups_per_day (one Outscraper contact lookup and one Claude qualification each).\nconst LIMITS = { outscraper_results: 20, instantly_page_size: 25, max_new_per_run: 10, max_lookups_per_day: 120 };\n\n// [city, state, state code]: large US metros with many Spanish-speaking households first (PLW's bilingual offer).\nconst CITIES = [\n  ['Tampa', 'Florida', 'FL'], ['Houston', 'Texas', 'TX'], ['Phoenix', 'Arizona', 'AZ'], ['Miami', 'Florida', 'FL'],\n  ['San Antonio', 'Texas', 'TX'], ['Los Angeles', 'California', 'CA'], ['Orlando', 'Florida', 'FL'],\n  ['Dallas', 'Texas', 'TX'], ['Las Vegas', 'Nevada', 'NV'], ['San Diego', 'California', 'CA'],\n  ['Jacksonville', 'Florida', 'FL'], ['Austin', 'Texas', 'TX'], ['Albuquerque', 'New Mexico', 'NM'],\n  ['Denver', 'Colorado', 'CO'], ['Fort Worth', 'Texas', 'TX'], ['Tucson', 'Arizona', 'AZ'], ['Atlanta', 'Georgia', 'GA'],\n  ['Charlotte', 'North Carolina', 'NC'], ['El Paso', 'Texas', 'TX'], ['Sacramento', 'California', 'CA'],\n  ['Fort Lauderdale', 'Florida', 'FL'], ['Riverside', 'California', 'CA'], ['Fresno', 'California', 'CA'],\n  ['Chicago', 'Illinois', 'IL'], ['Raleigh', 'North Carolina', 'NC'], ['Nashville', 'Tennessee', 'TN'],\n  ['St. Petersburg', 'Florida', 'FL'], ['San Jose', 'California', 'CA'], ['Oklahoma City', 'Oklahoma', 'OK'],\n  ['Corpus Christi', 'Texas', 'TX'], ['Newark', 'New Jersey', 'NJ'],\n];\n\n// PLW's ideal customer: US home-service businesses (n8n/01-qualification-prompt.md). business_type is what the\n// Outscraper search node sends to Google Maps; query is the Instantly search text.\nconst INDUSTRIES = [\n  { key: 'plumbers', business_type: 'Plumbers', query: 'plumber' },\n  { key: 'hvac', business_type: 'HVAC contractors', query: 'HVAC contractor' },\n  { key: 'electricians', business_type: 'Electricians', query: 'electrician' },\n  { key: 'roofers', business_type: 'Roofing contractors', query: 'roofing contractor' },\n  { key: 'remodelers', business_type: 'Remodeling contractors', query: 'remodeling contractor' },\n  { key: 'handyman', business_type: 'Handyman services', query: 'handyman' },\n  { key: 'painters', business_type: 'House painters', query: 'house painter' },\n  { key: 'landscapers', business_type: 'Landscapers', query: 'landscaper' },\n  { key: 'pest_control', business_type: 'Pest control services', query: 'pest control' },\n  { key: 'garage_doors', business_type: 'Garage door repair services', query: 'garage door repair' },\n  { key: 'flooring', business_type: 'Flooring contractors', query: 'flooring contractor' },\n];\n\nconst EXCLUDED = /barber|\\bspas?\\b|medspa/i; // never a trade (owner, 12-17)\nif (INDUSTRIES.some((i) => EXCLUDED.test(`${i.key} ${i.business_type} ${i.query}`))) {\n  throw new Error('Pick Search Target: a barbershop or spa trade is in INDUSTRIES; remove it.');\n}\nif (SOURCES.length === 0 || SOURCES.some((s) => !['instantly_local_search', 'outscraper'].includes(s))) {\n  throw new Error('Pick Search Target: SOURCES must name instantly_local_search and/or outscraper.');\n}\n\nconst stamp = Date.parse($input.first()?.json?.timestamp ?? '');\nconst runAt = new Date(Number.isFinite(stamp) ? stamp : Date.now());\nconst hour = Math.floor(runAt.getTime() / 3600000);\n\nlet source = SOURCES[hour % SOURCES.length];\nlet [city, state, stateCode] = CITIES[hour % CITIES.length];\nlet industry = INDUSTRIES[hour % INDUSTRIES.length];\nif (OVERRIDE) {\n  const c = CITIES.find(([name]) => name.toLowerCase() === String(OVERRIDE.city ?? city).toLowerCase());\n  const i = INDUSTRIES.find((x) => x.key === (OVERRIDE.industry ?? industry.key));\n  if (!c || !i || (OVERRIDE.source && !SOURCES.includes(OVERRIDE.source))) {\n    throw new Error('Pick Search Target: OVERRIDE names an unknown city, industry or source.');\n  }\n  [city, state, stateCode] = c;\n  industry = i;\n  source = OVERRIDE.source ?? source;\n}\n\nreturn [{\n  json: {\n    source,\n    business_type: industry.business_type,\n    city,\n    state,\n    state_code: stateCode,\n    country: 'USA',\n    limit: LIMITS.outscraper_results,\n    industry: industry.key,\n    instantly_query: industry.query,\n    rotation_hour: hour,\n    run_at: runAt.toISOString(),\n    limits: LIMITS,\n  },\n}];\n"
+      },
+      "name": "Pick Search Target",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "id": "b820a96e-0e19-4d80-8895-7325e5a932ab",
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "ee31b7d7-6a26-4248-86eb-5e74e26ff0f6",
+              "leftValue": "={{ $json.source }}",
+              "rightValue": "instantly_local_search",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "Use Instantly?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "id": "071970c7-14ab-4e33-8532-c09ce41aa80a",
+      "parameters": {
+        "method": "GET",
+        "url": "https://api.instantly.ai/api/v2/local-business-search/places",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "q",
+              "value": "={{ $json.city }}, {{ $json.state_code }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "Instantly API (supersearch_enrichments:read)"
+        }
+      },
+      "name": "Instantly City Lookup",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        -160
+      ],
+      "retryOnFail": false
+    },
+    {
+      "id": "c63756bd-a06a-4f53-8e50-ab8ad49e34d0",
+      "parameters": {
+        "jsCode": "// n8n Code node \"Build Instantly Search\" (Workflow 01, Instantly branch, mode: Run Once for All Items).\n// Input: HTTP Request \"Instantly City Lookup\", GET https://api.instantly.ai/api/v2/local-business-search/places\n// with query q = {{ $json.city }}, {{ $json.state_code }} (Instantly's own city list; free).\n// Output: one item whose `request` is the body of HTTP Request \"Instantly Local Search\", POST\n// https://api.instantly.ai/api/v2/local-business-search/search (free, at most 200 pages a day per workspace).\n// Search only: this workflow never calls /local-business-search/convert, which costs 2 credits per lead and writes\n// leads into the Instantly workspace before qualification and batch authorization. Emails come from the existing\n// Outscraper contact lookup and verification, as for every other lead.\n// No exact US match for the city is an error (the run stops and Workflow 08 alerts) rather than a search elsewhere.\nconst target = $('Pick Search Target').first().json;\nconst norm = (v) => String(v ?? '').trim().toLowerCase();\n// \"St. Petersburg\" = \"Saint Petersburg\", \"Ft. Lauderdale\" = \"Fort Lauderdale\"; punctuation and spaces ignored.\nconst cityKey = (v) => norm(v).replace(/\\bst\\.?\\s+/g, 'saint ').replace(/\\bft\\.?\\s+/g, 'fort ').replace(/[^a-z]/g, '');\nconst US = ['us', 'usa', 'united states', 'united states of america'];\n\nconst places = $input.all().flatMap(({ json }) => (Array.isArray(json.items) ? json.items : []));\nconst place = places.find((p) =>\n  p && US.includes(norm(p.country)) && cityKey(p.city) === cityKey(target.city)\n  && [norm(target.state_code), norm(target.state)].includes(norm(p.state)));\nif (!place) {\n  throw new Error(`Instantly has no US city match for ${target.city}, ${target.state_code}; nothing was searched.`);\n}\n\nconst location = Object.fromEntries(['label', 'city', 'state', 'country', 'lat', 'long']\n  .filter((k) => place[k] !== undefined && place[k] !== null)\n  .map((k) => [k, place[k]]));\n\nreturn [{\n  json: {\n    ...target,\n    request: {\n      filters: {\n        query: target.instantly_query,\n        location,\n        max_locations: 5, // small and mid-size companies; national chains are a poor fit\n      },\n      page_size: target.limits?.instantly_page_size ?? 25,\n    },\n  },\n}];\n"
+      },
+      "name": "Build Instantly Search",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        -160
+      ]
+    },
+    {
+      "id": "4bed6696-6a20-4346-8e83-9d5fc1098c1a",
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.instantly.ai/api/v2/local-business-search/search",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.request) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "Instantly API (supersearch_enrichments:read)"
+        }
+      },
+      "name": "Instantly Local Search",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        -160
+      ],
+      "retryOnFail": false
+    },
+    {
+      "id": "57895853-82fe-4a18-8424-ae98fe123fa3",
+      "parameters": {
+        "jsCode": "// n8n Code node \"Normalize Businesses\" (Workflow 01, mode: Run Once for All Items).\n// Input: either search answer, whichever branch ran (connect both to this node):\n//   Outscraper Google Maps search: items with `data` (arrays of places), as in the Dec 9 export;\n//   Instantly Local Search (POST /api/v2/local-business-search/search): one item with `items`.\n// Output: one item per business, the same fields for both sources, `source` saying which one found it\n// ('outscraper' or 'instantly_local_search', stored as is since migration 20261221120000) and `discovery`.\n// Dropped: no place ID or name, closed (Outscraper says so; Instantly gives no status), a repeat within this run\n// (same place ID, or same website domain unless it is a shared host), and barbershops and spas (owner, 12-17).\n// B2B rule kept from 12-16: a missing country stays null (an unknown country is not the US).\n// Tested by scripts/lib/outreachWorkflows.test.mjs.\n\n// The same rules as email_outreach.is_excluded_business and is_shared_web_host (migration 20261221120000).\nconst isExcluded = (category, name) => {\n  const c = String(category ?? '');\n  const n = String(name ?? '');\n  return /\\bbarber/i.test(c)\n    || /\\bbarber\\s*shops?\\b|\\bbarber[ií]a|\\bbarbers\\b/i.test(n)\n    || (/\\b(spas?|medspa)\\b/i.test(c) && !/\\b(pools?|hot\\s+tubs?|jacuzzis?|swimming)\\b/i.test(c))\n    || /\\b(day|med|medical|massage)\\s*spa\\b|\\bmedspa\\b/i.test(n);\n};\nconst SHARED_HOSTS = new Set([\n  'facebook.com', 'm.facebook.com', 'fb.com', 'instagram.com', 'linkedin.com', 'twitter.com', 'x.com', 'tiktok.com',\n  'youtube.com', 'yelp.com', 'm.yelp.com', 'google.com', 'maps.google.com', 'sites.google.com', 'business.google.com',\n  'g.page', 'goo.gl', 'business.site', 'linktr.ee', 'nextdoor.com', 'angi.com', 'angieslist.com', 'homeadvisor.com',\n  'thumbtack.com', 'bbb.org', 'houzz.com', 'porch.com', 'yellowpages.com', 'mapquest.com', 'wixsite.com',\n  'square.site', 'godaddysites.com', 'weebly.com', 'wordpress.com', 'squarespace.com', 'myshopify.com', 'carrd.co',\n]);\n\nconst domainOf = (website, domain) => {\n  const raw = String(domain || website || '').trim();\n  if (!raw) return null;\n  const host = raw\n    .replace(/^https?:\\/\\//i, '')\n    .split(/[/?#]/)[0]\n    .replace(/:\\d+$/, '')\n    .replace(/^www\\./i, '')\n    .toLowerCase();\n  return host || null;\n};\n// Instantly may name the country; only the US spellings become 'US'. Anything else is kept as given (not eligible).\nconst countryOf = (value) => {\n  const v = String(value ?? '').trim();\n  if (!v) return null;\n  if (/^(us|usa|united states( of america)?)$/i.test(v)) return 'US';\n  return /^[a-z]{2}$/i.test(v) ? v.toUpperCase() : v;\n};\n\nconst fromOutscraper = (b) => {\n  if (b.business_status !== 'OPERATIONAL') return null;\n  const website = b.website || null;\n  return {\n    google_place_id: b.place_id,\n    business_name: b.name,\n    business_category: b.category || b.type,\n    website,\n    domain: domainOf(website, null),\n    phone: b.phone || null,\n    address: b.address || null,\n    city: b.city || null,\n    state: b.state || null,\n    country: b.country_code || null, // unknown is not the US (B2B rules fail closed)\n    rating: b.rating ?? null,\n    review_count: b.reviews ?? null,\n    has_online_booking: b.booking_appointment_link ? true : null,\n    working_hours: b.working_hours || {},\n    service_options: b.about?.['Service options'] || {},\n    source: 'outscraper',\n    discovery: { source: 'outscraper' },\n  };\n};\n\n// Instantly's search gives no phone, hours, booking or business status: those stay empty, never guessed.\nconst fromInstantly = (b) => {\n  const website = b.website || null;\n  return {\n    google_place_id: b.place_id,\n    business_name: b.name,\n    business_category: b.category || null,\n    website,\n    domain: domainOf(website, b.domain),\n    phone: null,\n    address: b.address || null,\n    city: b.city || null,\n    state: b.state || null,\n    country: countryOf(b.country),\n    rating: b.rating ?? null,\n    review_count: b.reviews ?? null,\n    has_online_booking: null,\n    working_hours: {},\n    service_options: {},\n    source: 'instantly_local_search',\n    discovery: {\n      source: 'instantly_local_search',\n      instantly_business_id: b.id == null ? null : String(b.id).slice(0, 100),\n      locations: Number.isInteger(b.locations) ? b.locations : null,\n      has_email: b.has_email === true,\n    },\n  };\n};\n\nconst places = new Set();\nconst domains = new Set();\n\nreturn $input.all()\n  .flatMap(({ json }) => [\n    ...(Array.isArray(json.data) ? json.data.flat() : []).map((b) => b && fromOutscraper(b)),\n    ...(Array.isArray(json.items) ? json.items : []).map((b) => b && fromInstantly(b)),\n  ])\n  .filter((b) => {\n    if (!b || !b.google_place_id || !b.business_name) return false;\n    if (isExcluded(b.business_category, b.business_name)) return false;\n    if (places.has(b.google_place_id)) return false;\n    if (b.domain && !SHARED_HOSTS.has(b.domain) && domains.has(b.domain)) return false;\n    places.add(b.google_place_id);\n    if (b.domain) domains.add(b.domain);\n    return true;\n  })\n  .map((b) => ({ json: b }));\n"
+      },
+      "name": "Normalize Businesses",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        0
+      ]
+    },
+    {
+      "id": "5df46c1b-7890-4e38-8a1e-0131639076df",
+      "parameters": {
+        "jsCode": "// n8n Code node \"Build Duplicate Check\" (Workflow 01, mode: Run Once for All Items), after Normalize Businesses.\n// Output: one item, the body of HTTP Request \"Check Existing Leads\": POST plw-outreach-api /leads/check with\n// JSON body {{ JSON.stringify($json) }} and the usual X-PLW-Outreach-Token. The answer lists the place IDs and\n// website domains already stored, from either source, so Keep New Businesses drops them before any credit is spent.\n// No businesses: no item, and the run ends here.\nconst PLACE_ID = /^[A-Za-z0-9_-]{1,256}$/;\nconst DOMAIN = /^(?=.{1,253}$)[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+$/;\n\nconst businesses = $input.all().map(({ json }) => json);\nconst placeIds = [...new Set(businesses.map((b) => String(b.google_place_id ?? '')).filter((id) => PLACE_ID.test(id)))].slice(0, 100);\nconst domains = [...new Set(businesses.map((b) => String(b.domain ?? '').toLowerCase()).filter((d) => DOMAIN.test(d)))].slice(0, 100);\n\nreturn placeIds.length === 0 ? [] : [{ json: { place_ids: placeIds, domains } }];\n"
+      },
+      "name": "Build Duplicate Check",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        0
+      ]
+    },
+    {
+      "id": "9914dabb-d397-401e-8d27-7e46e4c4880a",
+      "parameters": {
+        "method": "POST",
+        "url": "https://meagbbmittuhdgwnhvxa.supabase.co/functions/v1/plw-outreach-api/leads/check",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "PLW Outreach API token"
+        }
+      },
+      "name": "Check Existing Leads",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1760,
+        0
+      ],
+      "retryOnFail": false
+    },
+    {
+      "id": "a6154792-28b1-489f-87e6-8d47fc18e982",
+      "parameters": {
+        "jsCode": "// n8n Code node \"Keep New Businesses\" (Workflow 01, mode: Run Once for All Items), after \"Check Existing Leads\".\n// Output: the businesses of this run that are not stored yet, at most limits.max_new_per_run, and no more than the\n// day's budget (limits.max_lookups_per_day, counted per UTC day in the workflow's static data, which n8n keeps for\n// scheduled runs). Each one costs one Outscraper contact lookup, its verifications and one Claude qualification.\n// Connect \"Fetch Business Contacts\" (Outscraper) to this node, and Merge Lead Data reads it by this name.\n// Dropped before any spend: already stored (place ID, or website domain, found by either source); no website, or only\n// a shared host such as facebook.com (an emailable address must be on the business's own domain).\n// A failed duplicate check stops the run: nothing is looked up twice by mistake.\nconst SHARED_HOSTS = new Set([\n  'facebook.com', 'm.facebook.com', 'fb.com', 'instagram.com', 'linkedin.com', 'twitter.com', 'x.com', 'tiktok.com',\n  'youtube.com', 'yelp.com', 'm.yelp.com', 'google.com', 'maps.google.com', 'sites.google.com', 'business.google.com',\n  'g.page', 'goo.gl', 'business.site', 'linktr.ee', 'nextdoor.com', 'angi.com', 'angieslist.com', 'homeadvisor.com',\n  'thumbtack.com', 'bbb.org', 'houzz.com', 'porch.com', 'yellowpages.com', 'mapquest.com', 'wixsite.com',\n  'square.site', 'godaddysites.com', 'weebly.com', 'wordpress.com', 'squarespace.com', 'myshopify.com', 'carrd.co',\n]);\n\nconst check = $input.first()?.json ?? {};\nif (check.status !== 'success' || !Array.isArray(check.existing_place_ids)) {\n  throw new Error('Duplicate check failed (POST /leads/check); nothing was looked up.');\n}\nconst knownPlaces = new Set(check.existing_place_ids);\nconst knownDomains = new Set((Array.isArray(check.existing_domains) ? check.existing_domains : []).map((d) => String(d).toLowerCase()));\n\nlet target = null;\ntry {\n  target = $('Pick Search Target').first().json;\n} catch {\n  target = null; // a manual run without the picker\n}\nconst limits = { max_new_per_run: 10, max_lookups_per_day: 120, ...(target?.limits ?? {}) };\n\nconst budget = typeof $getWorkflowStaticData === 'function' ? $getWorkflowStaticData('global') : {};\nconst today = new Date().toISOString().slice(0, 10);\nif (budget.lookup_day !== today) {\n  budget.lookup_day = today;\n  budget.lookups = 0;\n}\nconst allowed = Math.max(0, Math.min(limits.max_new_per_run, limits.max_lookups_per_day - (budget.lookups || 0)));\n\nconst fresh = $('Normalize Businesses').all()\n  .map(({ json }) => json)\n  .filter((b) => !knownPlaces.has(b.google_place_id))\n  .filter((b) => b.domain && !SHARED_HOSTS.has(b.domain) && !knownDomains.has(b.domain.toLowerCase()));\n\n// Instantly knows an email for the business first, then the most reviewed; ties keep the search order.\nconst ranked = fresh\n  .map((b, i) => ({ b, i }))\n  .sort((x, y) => (Number(y.b.discovery?.has_email === true) - Number(x.b.discovery?.has_email === true))\n    || ((y.b.review_count ?? 0) - (x.b.review_count ?? 0)) || (x.i - y.i))\n  .map(({ b }) => b)\n  .slice(0, allowed);\n\nbudget.lookups = (budget.lookups || 0) + ranked.length;\n\nconst search = target\n  ? { industry: target.industry, city: target.city, state: target.state_code, rotation_hour: target.rotation_hour }\n  : null;\nreturn ranked.map((b) => ({ json: { ...b, discovery: { ...(b.discovery ?? { source: b.source }), search } } }));\n"
+      },
+      "name": "Keep New Businesses",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1980,
+        0
+      ]
+    },
+    {
+      "id": "7b91f6ca-54da-4ead-8ea2-ed632777d6cd",
+      "parameters": {
+        "jsCode": "// n8n Code node \"Merge Lead Data\" (Workflow 01, mode: Run Once for All Items).\n// From the Dec 9 export; B2B change: an address with no reported source keeps source null (was \"outscraper\").\n// 2026-12-17: addresses found on Facebook are not eligible_for_review (see below).\n// 2026-12-17 (hourly, two sources): reads \"Keep New Businesses\", the businesses not stored yet, so a business\n// already stored is never looked up or qualified again. Their `source` and `discovery` pass through to POST /leads.\nconst businesses = $('Keep New Businesses')\n  .all().map(i => i.json);\n\nconst discoveries = $('Fetch Business Contacts')\n  .all().flatMap(i => (i.json.data || []).flat());\n\nconst results = $input.all()\n  .flatMap(i => (i.json.data || []).flat());\n\nconst verification = new Map(\n  results.map(r => [\n    String(r.query).trim().toLowerCase(),\n    r\n  ])\n);\n\nreturn businesses.map(b => {\n  const discovery = discoveries.find(\n    d => String(d.query).trim().toLowerCase() === b.domain\n  ) || {};\n\n  const seen = new Set();\n\n  const contacts = (discovery.emails || [])\n    .filter(c => {\n      const email = String(c.value || \"\")\n        .trim().toLowerCase();\n\n      if (!email || seen.has(email)) return false;\n\n      seen.add(email);\n      return true;\n    })\n    .map(c => {\n      const email = c.value.trim().toLowerCase();\n      const v = verification.get(email) || {};\n      const details = v.status_details || \"\";\n\n      // Provider restriction: Meta's terms forbid automated collection from Facebook without its written\n      // permission, so an address Outscraper found there (\"fb\") is never offered for selection and can never\n      // become the primary (emailed) contact. Since 2026-12-17 the database no longer checks sources itself.\n      const fromFacebook = /^fb$|facebook\\.com/i.test(String(c.source || \"\").trim());\n\n      const eligible =\n        !fromFacebook &&\n        v.status === \"RECEIVING\" &&\n        [\"smtp validated\", \"verified\"]\n          .includes(details.trim().toLowerCase());\n\n      return {\n        email,\n        full_name: c.full_name || null,\n        job_title: c.title || null,\n        source: c.source || null, // where the address was found; null when Outscraper did not say\n        verification_status: v.status || \"UNKNOWN\",\n        verification_details: details,\n        eligible_for_review: eligible\n      };\n    });\n\n  return {\n    json: {\n      ...b,\n      company_details: discovery.details || {},\n      site_data: discovery.site_data || {},\n      socials: discovery.socials || {},\n      contacts,\n      total_emails: contacts.length,\n      verified_emails: contacts.filter(\n        c => c.eligible_for_review\n      ).length,\n      approved_for_outreach: false,\n      status: \"pending_qualification\"\n    }\n  };\n});\n"
+      },
+      "name": "Merge Lead Data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2640,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Every Hour": {
+      "main": [
+        [
+          {
+            "node": "Pick Search Target",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pick Search Target": {
+      "main": [
+        [
+          {
+            "node": "Use Instantly?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Use Instantly?": {
+      "main": [
+        [
+          {
+            "node": "Instantly City Lookup",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Instantly City Lookup": {
+      "main": [
+        [
+          {
+            "node": "Build Instantly Search",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Instantly Search": {
+      "main": [
+        [
+          {
+            "node": "Instantly Local Search",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Instantly Local Search": {
+      "main": [
+        [
+          {
+            "node": "Normalize Businesses",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Businesses": {
+      "main": [
+        [
+          {
+            "node": "Build Duplicate Check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Duplicate Check": {
+      "main": [
+        [
+          {
+            "node": "Check Existing Leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Existing Leads": {
+      "main": [
+        [
+          {
+            "node": "Keep New Businesses",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveManualExecutions": true,
+    "timezone": "America/New_York"
+  },
+  "pinData": {}
+}

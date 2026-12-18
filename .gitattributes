@@ -14,3 +14,7 @@ supabase/migrations/20261220120000_outreach_reply_handoff.sql text eol=lf
 scripts/sql/outreach_reply_handoff_rollback.sql text eol=lf
 supabase/migrations/20261221120000_outreach_discovery_sources.sql text eol=lf
 scripts/sql/outreach_discovery_sources_rollback.sql text eol=lf
+# Deployed as checked out: LF, so a deploy from a Windows checkout is byte-identical to GitHub main (v19 went up as CRLF).
+supabase/functions/plw-outreach-api/* text eol=lf
+# The n8n deployment package (scripts/n8n-deploy.mjs --write).
+n8n/deploy/*.json text eol=lf
