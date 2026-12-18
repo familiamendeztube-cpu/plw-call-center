@@ -15,6 +15,14 @@
 >   (run it first, before any other outreach rollback). Drift check: `--through autobatch`.
 > - Tests: `scripts/lib/outreachAutoBatch.test.mjs`; the rollback chain in `scripts/lib/outreachRollback.test.mjs`.
 >
+> - **Wider email rule** (migration `20261223120000_outreach_wider_email_rule`, applied on live 2026-12-18, owner
+>   decision): an address may be emailed when it is on the business's own domain and the verifier says RECEIVING (any
+>   detail, including Catch All and Role), or when it is a free-mail address (Gmail, AOL, Yahoo, Outlook...) found on a
+>   page of the business's own website and not INVALID. One rule, `email_outreach.contact_mail_route`, decides it in
+>   lead storage, qualification, eligibility and the Leads checklist; Workflow 01's *Merge Lead Data* applies the same
+>   rule (published in n8n the same day). Rollback: `scripts/sql/outreach_wider_email_rule_rollback.sql` (run first).
+> - Instantly campaign settings (owner, 2026-12-18): 25 new leads a day, campaign daily limit 25, no stop date.
+>
 > The rest of this page describes the state before that change.
 
 2026-12-17. Discovery, personalization and import now run every hour by themselves. People still decide the steps that
