@@ -374,18 +374,19 @@ test('privileges: the new rules and the duplicate check are callable only as the
   });
 });
 
-// --- Workflow 02: up to five openings a run, checked against the facts ----------------------------------------
+// --- Workflow 02: up to 25 openings a run (5 until 2026-12-18), checked against the facts ----------------------------------------
 
 const SPLIT = codeNode('02-split-approved-leads.js');
 const VALIDATE = codeNode('02-validate-opening.js');
 const claudeSays = (answer) => ({ content: [{ type: 'text', text: typeof answer === 'string' ? answer : JSON.stringify(answer) }] });
 
-test('workflow 02 split: at most five eligible leads, and an unexpected answer stops the run', async () => {
+test('workflow 02 split: at most 25 eligible leads, and an unexpected answer stops the run', async () => {
   const lead = (i) => ({ contact_id: `c0000000-0000-4000-8000-${String(i).padStart(12, '0')}`, business_name: `Fixture ${i}`,
     email_eligible: true, eligibility_basis: 'b2b_policy', facts: { google_rating: 4.5 } });
-  const out = jsonOf(await SPLIT(items([{ status: 'success', sending_enabled: false, total_leads: 7,
-    leads: [...Array.from({ length: 6 }, (_, i) => lead(i + 1)), { ...lead(9), email_eligible: false }] }])));
-  assert.equal(out.length, 5);
+  const out = jsonOf(await SPLIT(items([{ status: 'success', sending_enabled: false, total_leads: 27,
+    leads: [{ ...lead(99), email_eligible: false }, ...Array.from({ length: 26 }, (_, i) => lead(i + 1))] }])));
+  assert.equal(out.length, 25);
+  assert.ok(out.every((l) => l.business_name !== 'Fixture 99'), 'an ineligible lead never counts');
   assert.deepEqual(jsonOf(await SPLIT(items([{ status: 'success', sending_enabled: false, total_leads: 0, leads: [] }]))), [],
     'an empty queue ends quietly');
   await assert.rejects(SPLIT(items([{ status: 'success', sending_enabled: true, leads: [] }])), /Unexpected/);
@@ -444,7 +445,7 @@ async function runWorkflow02(n8n, write) {
   return { split: jsonOf(split), routed: jsonOf(await codeNode('02-route-review-answer.js')(items(answers))) };
 }
 
-test('workflow 02 end to end: five openings a run, grounded ones approved, the rest for a person, nothing imported', async () => {
+test('workflow 02 end to end: up to 25 openings a run, grounded ones approved, the rest for a person, nothing imported', async () => {
   await inTransaction(db, async ({ service, asPostgres }) => {
     const n8n = http(service);
     for (let n = 1; n <= 7; n++) assert.equal((await storeFactLead(n8n, n)).auto_qualified, true);
@@ -454,11 +455,9 @@ test('workflow 02 end to end: five openings a run, grounded ones approved, the r
         evidence_used: [`google_review_count: ${l.facts.google_review_count}`, 'city: Tampa'], validation_warnings: [] });
 
     const first = await runWorkflow02(n8n, write);
-    assert.equal(first.split.length, 5, 'five a run');
+    assert.equal(first.split.length, 7, 'all seven in one run (up to 25)');
     const second = await runWorkflow02(n8n, write);
-    assert.equal(second.split.length, 2, 'the rest next run');
-    const third = await runWorkflow02(n8n, write);
-    assert.equal(third.split.length, 0, 'every lead has an opening: the queue is empty');
+    assert.equal(second.split.length, 0, 'every lead has an opening: the queue is empty');
 
     const routed = [...first.routed, ...second.routed];
     assert.equal(routed.length, 7);
@@ -500,7 +499,7 @@ async function runWorkflow03(n8n, instantly, { beforeValidate } = {}) {
   return { authorized: jsonOf(authorized), reservations, sent, outcomes, results };
 }
 
-test('workflow 03 end to end: nothing without a batch; a batch imports at most five; every Instantly answer is recorded', async () => {
+test('workflow 03 end to end: nothing without a batch; a batch is imported in one run; every Instantly answer is recorded', async () => {
   await inTransaction(db, async ({ service, admin, asPostgres }) => {
     const n8n = http(service);
     for (let n = 1; n <= 7; n++) await storeFactLead(n8n, n);
@@ -516,7 +515,7 @@ test('workflow 03 end to end: nothing without a batch; a batch imports at most f
     const none = await runWorkflow03(n8n, () => { calls++; return {}; });
     assert.deepEqual([none.authorized, none.sent, calls], [[], [], 0], 'hourly runs without a batch import nothing');
 
-    const [{ r: batch }] = await admin('SELECT public.plw_outreach_admin_create_import_batch($1, 4, $2) AS r', [reviews, 'Seven approved.']);
+    const [{ r: batch }] = await admin('SELECT public.plw_outreach_admin_create_import_batch($1, 4, $2) AS r', [reviews.slice(0, 5), 'Five approved.']);
     assert.equal(batch.status, 'success');
     let lead = 0;
     const leadId = () => `d1000000-0000-4000-8000-${String(++lead).padStart(12, '0')}`;
@@ -529,7 +528,7 @@ test('workflow 03 end to end: nothing without a batch; a batch imports at most f
     ];
     let i = 0;
     const run = await runWorkflow03(n8n, (req) => answers[i++](req));
-    assert.equal(run.sent.length, 5, 'at most five a run');
+    assert.equal(run.sent.length, 5, 'the whole batch in one run');
     for (const req of run.sent) {
       assert.deepEqual(Object.keys(req).sort(), ['campaign', 'company_name', 'custom_variables', 'email', 'skip_if_in_campaign',
         'skip_if_in_workspace', 'verify_leads_on_import', 'website']);
@@ -541,9 +540,12 @@ test('workflow 03 end to end: nothing without a batch; a batch imports at most f
     assert.deepEqual(run.results.map((r) => [r.status, r.reconciliation_required]),
       [['success', false], ...Array(4).fill(['success', true])], 'each failure waits for reconciliation');
 
-    // The next run takes the remaining two; a revoked batch stops them between reservation and the final check.
+    // A second batch for the other two; revoked between reservation and the final check.
+    await admin('SELECT public.plw_outreach_admin_revoke_import_batch($1, $2)', [batch.batch_id, 'Imported.']);
+    const [{ r: batch2 }] = await admin('SELECT public.plw_outreach_admin_create_import_batch($1, 4, $2) AS r', [reviews.slice(5), 'The other two.']);
+    assert.equal(batch2.status, 'success');
     const late = await runWorkflow03(n8n, () => { calls++; return {}; }, {
-      beforeValidate: () => admin('SELECT public.plw_outreach_admin_revoke_import_batch($1, $2)', [batch.batch_id, 'Owner stop.']),
+      beforeValidate: () => admin('SELECT public.plw_outreach_admin_revoke_import_batch($1, $2)', [batch2.batch_id, 'Owner stop.']),
     });
     assert.deepEqual([late.reservations.filter((r) => r.status === 'reserved').length, late.sent.length, calls], [2, 0, 0],
       'emergency stop: nothing reaches Instantly');
@@ -555,6 +557,16 @@ test('workflow 03 end to end: nothing without a batch; a batch imports at most f
       FROM email_outreach.content_reviews WHERE id = ANY($1::uuid[])`, [reviews]);
     assert.deepEqual([imported, failed, left], [1, 6, 0]);
   });
+});
+
+test('workflow 03 authorize: at most 25 a run (5 until 2026-12-18), only batch-authorized, eligible, not-imported openings', async () => {
+  const row = (i, extra = {}) => ({ batch_authorized: true, batch_id: '33333333-3333-4333-8333-333333333333',
+    review_id: `44444444-4444-4444-8444-${String(i).padStart(12, '0')}`, email_eligible: true, eligibility_basis: 'b2b_policy',
+    review_status: 'approved', import_status: 'not_imported', sending_enabled: false, ...extra });
+  const out = jsonOf(await codeNode('03-authorize-batch-import.js')(items([{ leads: [
+    row(900, { batch_authorized: false }), row(901, { import_status: 'imported' }), ...Array.from({ length: 30 }, (_, i) => row(i + 1))] }])));
+  assert.equal(out.length, 25);
+  assert.equal(out[0].review_id, '44444444-4444-4444-8444-000000000001', 'the unauthorized and the imported one never count');
 });
 
 test('workflow 03 nodes: a reservation that did not happen is dropped; an unchecked item never reaches Instantly', async () => {

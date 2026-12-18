@@ -151,10 +151,10 @@ test('synthetic run, Workflow 02: at most five a run, grounded openings approved
   assert.ok(!s.instantlyCalls.some((c) => c.node && /Opening|Approved|Review/.test(c.node)), 'Workflow 02 never calls Instantly');
 });
 
-test('synthetic run, Workflow 03: nothing without a batch or after revocation; five a run; every answer recorded', () => {
+test('synthetic run, Workflow 03: nothing without a batch or after revocation; the batch in one run; every answer recorded', () => {
   const runs = s.report.filter((r) => r.workflow === '03');
   assert.deepEqual(runs.map((r) => [r.label, r.authorized, r.sentToInstantly]), [
-    ['no batch', 0, 0], ['batch revoked', 0, 0], ['batch, run 1', 5, 5], ['batch, run 2', 2, 2], ['batch, run 3', 0, 0]]);
+    ['no batch', 0, 0], ['batch revoked', 0, 0], ['batch, run 1', 7, 7], ['batch, run 2', 0, 0], ['batch, run 3', 0, 0]]);
   assert.deepEqual([runs[2].imported + runs[3].imported, runs[2].failed + runs[3].failed], [6, 1]);
   const creates = s.instantlyCalls.filter((c) => c.path === '/api/v2/leads');
   assert.equal(creates.length, 7);

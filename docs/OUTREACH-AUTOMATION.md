@@ -73,7 +73,7 @@ campaign stays paused until the owner resumes it in Instantly.
   Workflow 01 keeps at most 100 addresses per business (POST /leads refuses more), emailable ones first.
 
 **Workflow 02: fact-checked openings, no import**
-- Up to 5 leads a run, from `GET /leads/approved` (the database's cap; only email-eligible contacts with no opening).
+- Up to 25 leads a run (5 until 2026-12-18, migration 20261225120000), from `GET /leads/approved` (the database's cap; only email-eligible contacts with no opening).
 - New *Validate Opening* node, after Claude. Claude writes both the opening and its evidence, and the database checks
   only the opening's numbers against that evidence. This node checks the evidence against the business's **stored
   facts**:
@@ -221,11 +221,11 @@ Never add a node that activates, resumes or launches a campaign.
 | Provider | Per run | Per day (max) | Notes |
 |---|---|---|---|
 | Instantly search + city lookup | 2 requests (Instantly hours only) | 24 of 200 free pages | `convert` is never called (2 credits/lead) |
-| Instantly create lead | ≤ 5 (Workflow 03, only with a batch) | ≤ 120, in practice the batch size (≤ 25) | Instantly's own verification off (no credits) |
+| Instantly create lead | ≤ 25 (Workflow 03, only with a batch; 5 until 2026-12-18) | the campaign's 100 new leads a day decide what is sent | Instantly's own verification off (no credits) |
 | Outscraper Maps search | ≤ 20 results (Outscraper hours only) | ≤ 240 | `limit` in *Pick Search Target* |
 | Outscraper contacts + verification | ≤ 10 businesses | ≤ 120 | `max_new_per_run`, `max_lookups_per_day` |
 | Claude: qualification | ≤ 10 | ≤ 120 | Haiku, Workflow 01 |
-| Claude: openings | ≤ 5 | ≤ 120 | Workflow 02; usually far fewer (only newly eligible leads) |
+| Claude: openings | ≤ 25 | ≤ 150 (the lead loop's day target) | Workflow 02; only newly eligible leads |
 
 Lower any cap in *Pick Search Target* (`LIMITS`); the daily count is kept in Workflow 01's static data, per UTC day.
 

@@ -149,7 +149,8 @@ test('approved leads must each carry an email basis; an opted-out contact is nev
     { email: 'owner@gmail.com', verification_status: 'UNKNOWN', verification_details: '' }]) {
     assert.equal((await get([{ ...lead, ...ok }])).status, 200, JSON.stringify(ok));
   }
-  assert.equal((await get(Array(6).fill(lead))).status, 502, 'more than five per run');
+  assert.equal((await get(Array(25).fill(lead))).status, 200, 'up to 25 a run (migration 20261225120000)');
+  assert.equal((await get(Array(26).fill(lead))).status, 502, 'more than 25 a run');
 });
 
 test('approved content must be batch-authorized and eligible; consent is reported, not required', async () => {

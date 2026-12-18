@@ -1,6 +1,6 @@
 // n8n Code node "Split Approved Leads" (Workflow 02, mode: Run Once for All Items).
 // Input: HTTP Request GET plw-outreach-api /leads/approved (Schedule Trigger, every hour). Output: one item per lead,
-// at most 5, for the Claude step that writes the opening (n8n/02-opening-prompt.md reads business_name,
+// at most 25 (5 until 2026-12-18; migration 20261225120000), for the Claude step that writes the opening (n8n/02-opening-prompt.md reads business_name,
 // business_category, city, state, domain and facts). The database lists only email-eligible contacts with no opening
 // yet, so a lead leaves the queue once its opening is stored, approved or not.
 // Content only: this workflow writes and stores openings. It never imports a lead or touches Instantly; an opening
@@ -8,7 +8,7 @@
 // An empty queue: no item, and the run ends quietly. An unexpected answer stops the run.
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const BASES = ['documented_consent', 'b2b_policy'];
-const MAX_PER_RUN = 5;
+const MAX_PER_RUN = 25;
 
 const answer = $input.first()?.json ?? {};
 if (answer.status !== 'success' || answer.sending_enabled !== false || !Array.isArray(answer.leads)) {

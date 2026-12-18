@@ -14,6 +14,7 @@
 //   node scripts/outreach-drift-check.mjs --through autobatch  after 20261222120000 (automatic hourly import batches)
 //   node scripts/outreach-drift-check.mjs --through widerrule  after 20261223120000 (wider email rule)
 //   node scripts/outreach-drift-check.mjs --through freemail   after 20261224120000 (openings for free-mail addresses)
+//   node scripts/outreach-drift-check.mjs --through runs25     after 20261225120000 (runs of 25 after approval)
 //   node scripts/outreach-drift-check.mjs --live-json f.json   compare a saved live fingerprint
 //
 // Covers the email_outreach schema (owner, ACL), the n8n role, tables and columns, constraints,
@@ -39,6 +40,7 @@ const THROUGH = {
   autobatch: '20261222120001', // ... and 20261222120000_outreach_auto_batch
   widerrule: '20261223120001', // ... and 20261223120000_outreach_wider_email_rule
   freemail: '20261224120001', // ... and 20261224120000_outreach_free_mail_openings
+  runs25: '20261225120001', // ... and 20261225120000_outreach_runs_of_25
 };
 
 function arg(name, fallback) {

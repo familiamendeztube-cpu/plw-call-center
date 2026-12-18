@@ -145,6 +145,8 @@ const eligibleShape = (l) => l.email_eligible === true && BASES.includes(l.eligi
 // (email_outreach.contact_mail_route) and says so in email_eligible. Here only the verifier's answer is checked again:
 // RECEIVING (own domain, any detail) or UNKNOWN (a free-mail address listed on the business's own website). Never INVALID.
 const MAILABLE_STATUS = ['RECEIVING', 'UNKNOWN'];
+// The database lists at most 25 a run for Workflows 02 and 03 (migration 20261225120000; 5 before 2026-12-18).
+const RUN_MAX = 25;
 
 // Each route: the checked answer for the database result. `args` are the arguments that were sent.
 const ANSWER = {
@@ -218,7 +220,7 @@ const ANSWER = {
   },
   // Only openings in an active, administrator-created batch, for contacts eligible right now.
   '/content/approved': (r) => {
-    if (r?.status !== 'success' || r.sending_enabled !== false || !Array.isArray(r.leads) || r.leads.length > 5
+    if (r?.status !== 'success' || r.sending_enabled !== false || !Array.isArray(r.leads) || r.leads.length > RUN_MAX
       || r.total_leads !== r.leads.length
       || r.leads.some((l) => !l || l.campaign_id !== CAMPAIGN_ID || l.review_status !== 'approved' || l.import_status !== 'not_imported'
         || l.approved_for_outreach !== true || !eligibleShape(l) || l.batch_authorized !== true || !isUuid(l.batch_id)
@@ -243,7 +245,7 @@ const ANSWER = {
       validation_failures: r.validation_failures, ready_for_import: false, sending_enabled: false });
   },
   '/leads/approved': (r) => {
-    if (r?.status !== 'success' || r.sending_enabled !== false || !Array.isArray(r.leads) || r.leads.length > 5
+    if (r?.status !== 'success' || r.sending_enabled !== false || !Array.isArray(r.leads) || r.leads.length > RUN_MAX
       || r.total_leads !== r.leads.length
       || r.leads.some((l) => !l || l.approved_for_outreach !== true || !eligibleShape(l) || l.consent_status === 'opted_out'
         || !MAILABLE_STATUS.includes(l.verification_status))) return unexpected();
