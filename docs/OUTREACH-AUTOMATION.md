@@ -71,6 +71,11 @@ campaign stays paused until the owner resumes it in Instantly.
   50 minutes, at 150 approved or 500 contact lookups that day (US Eastern), on a failed search, or at the runaway
   guard of 100 searches. Counts live in the loop's static data; Workflow 01's own Every Hour trigger is off.
   Workflow 01 keeps at most 100 addresses per business (POST /leads refuses more), emailable ones first.
+- **Outscraper retries** (2026-12-21, owner-approved after two brief Outscraper outages, a 503 and a dropped
+  connection, each ended a loop hour early): the live provider nodes *Discover Businesses*, *Fetch Business
+  Contacts* and *Verify Emails* have Settings → Retry On Fail on, Max Tries 3, Wait Between Tries 5000 ms.
+  These nodes are configured only in n8n (not generated from this repo); a failure after the third try still
+  ends that hour's loop run, as before. Our own API calls keep no automatic retry.
 
 **Workflow 02: fact-checked openings, no import**
 - Up to 25 leads a run (5 until 2026-12-18, migration 20261225120000), from `GET /leads/approved` (the database's cap; only email-eligible contacts with no opening).
