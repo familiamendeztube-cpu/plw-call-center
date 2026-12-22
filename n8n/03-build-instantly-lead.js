@@ -7,7 +7,9 @@
 // The lead goes into the production campaign only, with the two custom variables reconciliation checks
 // (plw_review_id, personalizedOpening). skip_if_in_workspace / skip_if_in_campaign: an address already anywhere in the
 // workspace is not added again (the answer then does not confirm this lead, and the review waits for reconciliation).
-// verify_leads_on_import is off: the address was verified before it was stored, and Instantly would charge credits.
+// verify_leads_on_import is on (owner decision 2026-12-22): Instantly checks the address again as it is imported
+// (0.25 Instantly credits a lead) and does not send to one it finds invalid. Our verifier let through enough bad
+// addresses that 18 of the first ~255 leads bounced (about 7%).
 // Adding a lead never starts sending: the campaign's own state decides that, and nothing here changes it.
 const CAMPAIGN_ID = '3ca4788a-d636-477d-af93-c67ae4425700';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -35,7 +37,7 @@ return $input.all().map(({ json: v }) => {
         custom_variables: { plw_review_id: v.review_id.toLowerCase(), personalizedOpening: v.personalizedOpening },
         skip_if_in_workspace: true,
         skip_if_in_campaign: true,
-        verify_leads_on_import: false,
+        verify_leads_on_import: true,
       },
     },
   };

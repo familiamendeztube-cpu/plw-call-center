@@ -532,7 +532,8 @@ test('workflow 03 end to end: nothing without a batch; a batch is imported in on
     for (const req of run.sent) {
       assert.deepEqual(Object.keys(req).sort(), ['campaign', 'company_name', 'custom_variables', 'email', 'skip_if_in_campaign',
         'skip_if_in_workspace', 'verify_leads_on_import', 'website']);
-      assert.deepEqual([req.campaign, req.skip_if_in_workspace, req.verify_leads_on_import], [F.CAMPAIGN, true, false]);
+      assert.deepEqual([req.campaign, req.skip_if_in_workspace, req.verify_leads_on_import], [F.CAMPAIGN, true, true],
+        'Instantly verifies each address on import (owner decision 2026-12-22)');
       assert.deepEqual(Object.keys(req.custom_variables), ['plw_review_id', 'personalizedOpening']);
     }
     assert.deepEqual(run.outcomes.map((o) => o.result.outcome), ['imported', 'import_failed', 'import_failed', 'import_failed', 'import_failed']);
