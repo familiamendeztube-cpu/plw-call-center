@@ -287,7 +287,7 @@ test('workflows 01→03: a stored lead is qualified, its clean opening approved,
   });
 });
 
-test('wider email rule through the real API: a website-listed Gmail and a catch-all info@ get openings and import through a batch', async () => {
+test('wider email rule through the real API: a website-listed Gmail and a role info@ get openings and import through a batch; a catch-all does not qualify', async () => {
   await inTransaction(db, async ({ service, admin }) => {
     const n8n = api(service);
     const gmail = { ...workflowLead(7), selected_email: 'fixturewf7@gmail.com',
@@ -295,8 +295,12 @@ test('wider email rule through the real API: a website-listed Gmail and a catch-
         verification_status: 'UNKNOWN', verification_details: '' }] };
     const catchAll = { ...workflowLead(8), selected_email: 'info@fixture-wf-8.test',
       contacts: [{ email: 'info@fixture-wf-8.test', full_name: null, job_title: null, source: 'duckduckgo',
-        verification_status: 'RECEIVING', verification_details: 'Catch All' }] };
+        verification_status: 'RECEIVING', verification_details: 'Role' }] };
     for (const lead of [gmail, catchAll]) assert.equal((await n8n('/leads', { body: lead })).body.auto_qualified, true, lead.domain);
+    const realCatchAll = { ...workflowLead(9), selected_email: 'info@fixture-wf-9.test',
+      contacts: [{ email: 'info@fixture-wf-9.test', full_name: null, job_title: null, source: 'duckduckgo',
+        verification_status: 'RECEIVING', verification_details: 'Catch All' }] };
+    assert.equal((await n8n('/leads', { body: realCatchAll })).body.auto_qualified, false, 'catch-all (migration 20261226120000)');
 
     const leads = await n8n('/leads/approved', { method: 'GET' });
     assert.equal(leads.status, 200, 'the API accepts the database\'s wider rule');

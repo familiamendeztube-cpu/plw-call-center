@@ -7,6 +7,8 @@
 // email_outreach.contact_mail_route: an address on the business's own domain that the verifier says is RECEIVING
 // (any detail: SMTP validated, Verified, Catch All, Role...), or a free-mail address (Gmail, AOL...) found on a page
 // of the business's own website, unless the verifier answered INVALID. Never an address found on Facebook.
+// 2026-12-22 (no catch-all, migration 20261226120000): an own-domain address whose verifier detail says catch-all is
+// not eligible: 5 of the 16 catch-all addresses emailed bounced and Instantly paused the campaign.
 // 2026-12-18: at most 100 addresses per business (POST /leads refuses more as "Invalid lead", which stopped the whole
 // run at 19:05 on a franchise with 113). Kept: every address eligible_for_review first, then the others in order.
 const MAX_CONTACTS = 100;
@@ -24,11 +26,13 @@ function onBusinessWebsite(source, domain) {
   return Boolean(m && domain && m[1].toLowerCase().replace(/^www\./, '') === String(domain).trim().toLowerCase());
 }
 
-function mailRoute(email, status, source, domain) {
+function mailRoute(email, status, details, source, domain) {
   const host = String(email).split('@')[1] || '';
   const s = String(status || '').trim().toUpperCase();
   if (!email || !domain || s === 'INVALID') return null;
-  if (host === String(domain).trim().toLowerCase()) return s === 'RECEIVING' ? 'business_domain' : null;
+  if (host === String(domain).trim().toLowerCase()) {
+    return s === 'RECEIVING' && !/catch[^a-z]*all/i.test(String(details || '')) ? 'business_domain' : null;
+  }
   if (FREE_MAIL.has(host) && onBusinessWebsite(source, domain)) return 'website_free_mail';
   return null;
 }
@@ -77,7 +81,7 @@ return businesses.map(b => {
 
       const eligible =
         !fromFacebook &&
-        mailRoute(email, v.status, c.source, b.domain) !== null;
+        mailRoute(email, v.status, details, c.source, b.domain) !== null;
 
       return {
         email,

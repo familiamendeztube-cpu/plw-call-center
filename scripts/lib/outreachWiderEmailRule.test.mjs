@@ -20,7 +20,10 @@ const one = async (rows) => (await rows)[0].r;
 // [email, verification status, verification detail, where it was found, business domain, expected route]
 const CASES = [
   ['owner@acme-roof.test', 'RECEIVING', 'SMTP validated', 'https://acme-roof.test/contact', 'acme-roof.test', 'business_domain'],
-  ['info@acme-roof.test', 'RECEIVING', 'Catch All', 'duckduckgo', 'acme-roof.test', 'business_domain'],
+  // 2026-12-22 (migration 20261226120000): a catch-all detail is refused, however it is written.
+  ['info@acme-roof.test', 'RECEIVING', 'Catch All', 'duckduckgo', 'acme-roof.test', null],
+  ['info@acme-roof.test', 'RECEIVING', 'catch-all', 'https://acme-roof.test/', 'acme-roof.test', null],
+  ['sales@acme-roof.test', 'RECEIVING', 'Catch_All', null, 'acme-roof.test', null],
   ['office@acme-roof.test', 'RECEIVING', 'Role', null, 'acme-roof.test', 'business_domain'],
   ['owner@acme-roof.test', 'UNKNOWN', '', 'https://acme-roof.test/', 'acme-roof.test', null],
   ['owner@acme-roof.test', 'INVALID', 'Undeliverable', 'https://acme-roof.test/', 'acme-roof.test', null],
@@ -45,8 +48,8 @@ test('the database rule: own domain and receiving, or a free-mail address listed
 test('Workflow 01 marks eligible_for_review with exactly the same rule', () => {
   const src = readFileSync(new URL('../../n8n/01-merge-lead-data.js', import.meta.url), 'utf8');
   const mailRoute = new Function(`${src.slice(src.indexOf('const FREE_MAIL'), src.indexOf('const businesses'))}; return mailRoute;`)();
-  for (const [email, status, , source, domain, expected] of CASES) {
-    assert.equal(mailRoute(email, status, source, domain), expected, `${email} ${status} ${source}`);
+  for (const [email, status, detail, source, domain, expected] of CASES) {
+    assert.equal(mailRoute(email, status, detail, source, domain), expected, `${email} ${status} ${detail} ${source}`);
   }
 });
 
@@ -61,10 +64,13 @@ const payload = (n, contact) => {
 };
 const storeLead = (service, p) => one(service('SELECT public.plw_outreach_store_lead($1::jsonb) AS r', [JSON.stringify(p)]));
 
-test('a catch-all info@ or a website-listed Gmail address now qualifies and is email-eligible end to end', async () => {
+test('a role info@ or a website-listed Gmail address qualifies and is email-eligible end to end; a catch-all does not', async () => {
   await inTx(async ({ service, asPostgres }) => {
     const catchAll = await storeLead(service, payload(1, (d) => ({ email: `info@${d}`, source: 'duckduckgo',
+      verification_status: 'RECEIVING', verification_details: 'Role' })));
+    const refused = await storeLead(service, payload(6, (d) => ({ email: `info@${d}`, source: 'duckduckgo',
       verification_status: 'RECEIVING', verification_details: 'Catch All' })));
+    assert.deepEqual([refused.status, refused.auto_qualified], ['success', false], 'a catch-all address no longer qualifies');
     const gmail = await storeLead(service, payload(2, (d) => ({ email: 'fixturewide2@gmail.com', source: `https://${d}/contact`,
       verification_status: 'UNKNOWN', verification_details: '' })));
     const facebook = await storeLead(service, payload(3, () => ({ email: 'fixturewide3@gmail.com', source: 'fb',
