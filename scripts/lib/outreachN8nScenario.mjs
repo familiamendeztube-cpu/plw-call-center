@@ -222,7 +222,7 @@ export async function runScenario(db) {
     const claude = claudeStandIn(providerLog, { unreadableOnce: new Set(['Cedar Plumber Tampa']) });
     const run02 = async (hour) => {
       const before = apiCalls.length;
-      const result = await runWorkflow(w02, { start: 'Every Hour', startItems: [{ json: { timestamp: at(hour, 25) } }], router, staticData: {},
+      const result = await runWorkflow(w02, { start: 'Every 2 Hours', startItems: [{ json: { timestamp: at(hour, 25) } }], router, staticData: {},
         standIns: { [EXISTING_02.manual]: async (items) => items, [EXISTING_02.claude]: claude, [EXISTING_02.notify]: async (items) => { notifications.push(...items.map((i) => i.json)); return items; } },
         extraConnections: [...WORKFLOWS['02'].attach, ['Has Opening?', EXISTING_02.notify, 1]] });
       const stored = apiCalls.slice(before).filter((c) => c.route === '/content/reviews').map((c) => c.body);
@@ -235,7 +235,7 @@ export async function runScenario(db) {
     };
     const run03 = async (hour, label) => {
       const before = instantlyCalls.length;
-      const result = await runWorkflow(w03, { start: 'Every Hour', startItems: [{ json: { timestamp: at(hour, 45) } }], router });
+      const result = await runWorkflow(w03, { start: 'Every 2 Hours', startItems: [{ json: { timestamp: at(hour, 45) } }], router });
       const outcomes = result.last('Build Import Result').map((o) => o.result.outcome);
       const entry = { workflow: '03', hour, label, authorized: result.last('Authorize Batch Import').length,
         sentToInstantly: instantlyCalls.length - before, imported: outcomes.filter((o) => o === 'imported').length,

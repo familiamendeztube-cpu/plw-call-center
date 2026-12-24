@@ -34,8 +34,14 @@ matter:
 | Hour mark | Workflow | What one run does | Stops by itself when |
 |---|---|---|---|
 | :05 | 01 Lead Generation | Searches one source for one trade in one US city, stores the new businesses, qualifies them | nothing new, or the day's lookup budget is used |
-| :25 | 02 Content | Writes and stores openings for up to 5 eligible leads | no eligible lead without an opening |
-| :45 | 03 Import | Imports up to 5 openings from the **active administrator batch** into the paused campaign | no active batch (the usual state) |
+| :25, every 2 hours | 02 Content | Writes and stores openings for up to 25 eligible leads | no eligible lead without an opening |
+| :45, every 2 hours | 03 Import | Imports up to 25 openings from the **active batch** into the campaign | no active batch |
+
+2026-12-24 (owner chose n8n Cloud Starter, 2,500 runs a month): Workflows 02 and 03 run every 2 hours instead of every
+hour. At 25 leads a run each still handles 300 a day, twice the loop's 150. The auto-batch cron still runs every hour
+at :35 (50-minute batch), so Workflow 03 finds a fresh batch whichever hour it runs. Expected use: about 50 to 65 runs a
+day (loop 24, Workflows 02 and 03 12 each, 04 and 08 once each, plus Workflow 08 error alerts and Workflow 07 replies);
+sub-workflow runs of Workflow 01 and the Supabase cron jobs do not count.
 
 **Nothing here sends email.** Workflow 02 never touches Instantly. Workflow 03 adds leads to the campaign only from an
 administrator's batch and never changes the campaign's state. Every API answer carries `sending_enabled: false`. The
@@ -186,7 +192,7 @@ To run one slot by hand, set `OVERRIDE` in *Pick Search Target*, for example
 
 | # | Node | Configuration |
 |---|---|---|
-| 1 | **Every Hour** (Schedule Trigger), new | Hours, every `1`, at minute `25` → the existing `GET <base>/leads/approved` |
+| 1 | **Every 2 Hours** (Schedule Trigger) | Hours, every `2`, at minute `25` → the existing `GET <base>/leads/approved` |
 | 2 | **Split Approved Leads** (Code), new | `n8n/02-split-approved-leads.js`, right after the GET. Remove any older split, limit or `consent_status` filter. |
 | 3 | Claude step that writes the opening | Prompt from `n8n/02-opening-prompt.md` (unchanged). On Error: *Stop Workflow* (the default), so an unfunded or failing Anthropic key raises a Workflow 08 alert. |
 | 4 | **Validate Opening** (Code), new | `n8n/02-validate-opening.js`, right after the Claude step |
@@ -199,7 +205,7 @@ Workflow 02 must contain no Instantly node and no *Execute Workflow* node.
 
 | # | Node | Configuration |
 |---|---|---|
-| 1 | **Every Hour** (Schedule Trigger), new | Hours, every `1`, at minute `45` → the existing `GET <base>/content/approved` |
+| 1 | **Every 2 Hours** (Schedule Trigger) | Hours, every `2`, at minute `45` → the existing `GET <base>/content/approved` |
 | 2 | *Authorize Batch Import* → `POST <base>/import/reserve` | Unchanged (`n8n/03-authorize-batch-import.js`; body `{ "review_id": "{{ $json.review_id }}" }`) |
 | 3 | **Check Reservation** (Code), new | `n8n/03-check-reservation.js`, after the reserve request |
 | 4 | `POST <base>/import/validate` | JSON body `{{ JSON.stringify($json) }}` |

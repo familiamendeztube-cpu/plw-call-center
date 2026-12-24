@@ -27,8 +27,11 @@ const uuid = (seed) => {
 };
 
 // --- Node builders (n8n 1.x node JSON) ---------------------------------------------------------------------------
-const schedule = (name, minute, position) => ({
-  parameters: { rule: { interval: [{ field: 'hours', hoursInterval: 1, triggerAtMinute: minute }] } },
+// hours: how many hours between runs. 2026-12-24 (owner chose n8n Cloud Starter, 2,500 runs a month): Workflows 02 and
+// 03 run every 2 hours; at 25 leads a run each still handles 300 a day. The import batch is created every hour (pg_cron
+// at :35, valid 50 minutes), so Workflow 03 finds a fresh batch whichever hour it runs.
+const schedule = (name, minute, position, hours = 1) => ({
+  parameters: { rule: { interval: [{ field: 'hours', hoursInterval: hours, triggerAtMinute: minute }] } },
   name, type: 'n8n-nodes-base.scheduleTrigger', typeVersion: 1.2, position,
 });
 const manual = (name, position) => ({ parameters: {}, name, type: 'n8n-nodes-base.manualTrigger', typeVersion: 1, position });
@@ -207,7 +210,7 @@ const w02 = workflow('02-content', 'PLW - 02 - Content: hourly nodes (paste)', [
     'Optional: Has Opening? (false) → your notification. Select the credential in the two plw-outreach-api requests.',
     'This workflow has no Instantly node and never starts Workflow 03.',
   ].join('\n'), [-40, -520], [760, 380]),
-  schedule('Every Hour', 25, [0, 0]),
+  schedule('Every 2 Hours', 25, [0, 0], 2),
   http('Get Approved Leads', { url: `${API}/leads/approved`, credential: 'outreach' }, [220, 0]),
   codeNode('Split Approved Leads', '02-split-approved-leads.js', [440, 0]),
   codeNode('Validate Opening', '02-validate-opening.js', [880, 0]),
@@ -217,7 +220,7 @@ const w02 = workflow('02-content', 'PLW - 02 - Content: hourly nodes (paste)', [
   codeNode('Route Review Answer', '02-route-review-answer.js', [1760, -100]),
   iff('Needs Person?', '={{ $json.needs_person }}', true, [1980, -100]),
 ], [
-  ['Every Hour', 'Get Approved Leads'],
+  ['Every 2 Hours', 'Get Approved Leads'],
   ['Get Approved Leads', 'Split Approved Leads'],
   ['Validate Opening', 'Has Opening?'],
   ['Has Opening?', 'Build Review Payload', 0],
@@ -238,7 +241,7 @@ const w03 = workflow('03-import', 'PLW - 03 - Import (hourly, batch only)', [
     'Never add a node that activates, resumes or launches a campaign. The campaign stays paused.',
   ].join('\n'), [-40, -480], [760, 300]),
   manual('Manual Trigger', [0, 160]),
-  schedule('Every Hour', 45, [0, 0]),
+  schedule('Every 2 Hours', 45, [0, 0], 2),
   http('Get Batch Openings', { url: `${API}/content/approved`, credential: 'outreach' }, [220, 80]),
   codeNode('Authorize Batch Import', '03-authorize-batch-import.js', [440, 80]),
   http('Reserve Import', { method: 'POST', url: `${API}/import/reserve`, credential: 'outreach',
@@ -257,7 +260,7 @@ const w03 = workflow('03-import', 'PLW - 03 - Import (hourly, batch only)', [
     body: '={{ JSON.stringify($json.result) }}' }, [1760, 200]),
 ], [
   ['Manual Trigger', 'Get Batch Openings'],
-  ['Every Hour', 'Get Batch Openings'],
+  ['Every 2 Hours', 'Get Batch Openings'],
   ['Get Batch Openings', 'Authorize Batch Import'],
   ['Authorize Batch Import', 'Reserve Import'],
   ['Reserve Import', 'Check Reservation'],

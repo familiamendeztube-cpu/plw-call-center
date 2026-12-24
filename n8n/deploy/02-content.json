@@ -17,19 +17,19 @@
       ]
     },
     {
-      "id": "e175d477-da12-4471-8f7d-36f2bb42106a",
+      "id": "c16aa990-06b4-4d8a-8121-844bc96ebb73",
       "parameters": {
         "rule": {
           "interval": [
             {
               "field": "hours",
-              "hoursInterval": 1,
+              "hoursInterval": 2,
               "triggerAtMinute": 25
             }
           ]
         }
       },
-      "name": "Every Hour",
+      "name": "Every 2 Hours",
       "type": "n8n-nodes-base.scheduleTrigger",
       "typeVersion": 1.2,
       "position": [
@@ -212,7 +212,7 @@
     }
   ],
   "connections": {
-    "Every Hour": {
+    "Every 2 Hours": {
       "main": [
         [
           {

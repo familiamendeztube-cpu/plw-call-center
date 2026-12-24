@@ -71,7 +71,8 @@ test('n8n/deploy/*.json are up to date with the n8n/ Code nodes, and well-formed
     deployed(k).nodes.find((n) => n.type === 'n8n-nodes-base.scheduleTrigger').parameters.rule.interval[0]]));
   assert.deepEqual(triggers, { '01': { field: 'hours', hoursInterval: 1, triggerAtMinute: 5 },
     '01loop': { field: 'hours', hoursInterval: 1, triggerAtMinute: 5 },
-    '02': { field: 'hours', hoursInterval: 1, triggerAtMinute: 25 }, '03': { field: 'hours', hoursInterval: 1, triggerAtMinute: 45 } });
+    '02': { field: 'hours', hoursInterval: 2, triggerAtMinute: 25 }, '03': { field: 'hours', hoursInterval: 2, triggerAtMinute: 45 } },
+    'Workflows 02 and 03 every 2 hours (owner chose n8n Cloud Starter, 2026-12-24)');
   assert.ok(Object.values(WORKFLOWS).every((w) => w.json.active === false), 'imported inactive');
 });
 
