@@ -480,7 +480,8 @@ const instantlyAnswer = (req, extra = {}) => ({ id: F.INSTANTLY_LEAD, email: req
 
 /** Workflow 03 for one run, with a fictional Instantly that answers `instantly(request)`. */
 async function runWorkflow03(n8n, instantly, { beforeValidate } = {}) {
-  const authorized = await codeNode('03-authorize-batch-import.js')(items([await n8n.get('/content/approved')]));
+  const openings = await n8n.get('/content/approved');
+  const authorized = await codeNode('03-authorize-batch-import.js')(items([openings]));
   const reservations = [];
   for (const a of jsonOf(authorized)) reservations.push(await n8n.post('/import/reserve', { review_id: a.review_id }));
   const toValidate = jsonOf(await codeNode('03-check-reservation.js')(items(reservations)));
@@ -491,7 +492,7 @@ async function runWorkflow03(n8n, instantly, { beforeValidate } = {}) {
   const results = [];
   for (const c of checked.filter((x) => !x.proceed)) results.push(await n8n.post('/import/result', c.result));
   const proceed = checked.filter((x) => x.proceed);
-  const built = await codeNode('03-build-instantly-lead.js')(items(proceed));
+  const built = await codeNode('03-build-instantly-lead.js')(items(proceed), { 'Get Batch Openings': items([openings]) });
   const sent = jsonOf(built).map((b) => b.instantly_request);
   const answers = items(sent.map((req) => instantly(req)));
   const outcomes = jsonOf(await codeNode('03-build-import-result.js')(answers, { 'Build Instantly Lead': built }));
@@ -534,7 +535,8 @@ test('workflow 03 end to end: nothing without a batch; a batch is imported in on
         'skip_if_in_workspace', 'verify_leads_on_import', 'website']);
       assert.deepEqual([req.campaign, req.skip_if_in_workspace, req.verify_leads_on_import], [F.CAMPAIGN, true, true],
         'Instantly verifies each address on import (owner decision 2026-12-22)');
-      assert.deepEqual(Object.keys(req.custom_variables), ['plw_review_id', 'personalizedOpening']);
+      assert.deepEqual(Object.keys(req.custom_variables), ['plw_review_id', 'personalizedOpening', 'tradeLine']);
+      assert.match(req.custom_variables.tradeLine, /^What happens when .+\?.+\.$/, 'a trade paragraph (owner, 2026-12-30)');
     }
     assert.deepEqual(run.outcomes.map((o) => o.result.outcome), ['imported', 'import_failed', 'import_failed', 'import_failed', 'import_failed']);
     assert.match(run.outcomes[2].result.error, /HTTP 429/);
@@ -581,6 +583,30 @@ test('workflow 03 nodes: a reservation that did not happen is dropped; an unchec
   assert.deepEqual(checked, [{ review_id: review, reservation_id: reservation }]);
   await assert.rejects(codeNode('03-build-instantly-lead.js')(items([{ proceed: false, review_id: review, reservation_id: reservation }])),
     /did not pass the final check/);
+});
+
+test('Build Instantly Lead: the owner-approved paragraph for the business\'s trade, else the general one', async () => {
+  const at = (n) => `33333333-3333-4333-8333-${String(n).padStart(12, '0')}`;
+  const ready = (n) => ({ proceed: true, status: 'validated', final_eligibility_validated: true, batch_authorized: true,
+    campaign_id: F.CAMPAIGN, review_id: at(n).toUpperCase(), reservation_id: at(100 + n), email: `owner${n}@fixture.test`,
+    personalizedOpening: 'Saw that Fixture Co. is in Tampa.', sending_enabled: false, business_name: `Fixture ${n}` });
+  const categories = ['Roofing contractor', 'Plumber', 'Air conditioning contractor', 'Electrician', 'General contractor',
+    'Handyman', 'Painting contractor', 'Lawn care service', 'Pest control service', 'Garage door repair service',
+    'Flooring contractor', 'Fence contractor', null];
+  const openings = { leads: categories.map((c, n) => ({ review_id: at(n), business_category: c })) };
+  const built = jsonOf(await codeNode('03-build-instantly-lead.js')(items(categories.map((_, n) => ready(n))),
+    { 'Get Batch Openings': items([openings]) }));
+  assert.deepEqual(built.map((b) => b.trade), ['roofing', 'plumbing', 'hvac', 'electrical', 'remodeling', 'handyman', 'painting',
+    'landscaping', 'pest_control', 'garage_doors', 'flooring', 'general', 'general']);
+  assert.match(built[0].instantly_request.custom_variables.tradeLine, /up on a roof .* the next roofer\.$/);
+  assert.match(built[11].instantly_request.custom_variables.tradeLine, /^What happens when you're busy with a customer/);
+  for (const b of built) {
+    const line = b.instantly_request.custom_variables.tradeLine;
+    assert.ok(/^What happens when /.test(line) && line.length <= 200, `${b.trade}: one short paragraph`);
+    assert.doesNotMatch(line, /[<>{}$@]|https?:|free|guarantee|million/i, `${b.trade}: plain text, no claims`);
+  }
+  const alone = jsonOf(await codeNode('03-build-instantly-lead.js')(items([ready(0)])));
+  assert.equal(alone[0].trade, 'general', 'no category list: the general line, never an empty one');
 });
 
 // --- Every node: no sending, no campaign control ----------------------------------------------------------------
