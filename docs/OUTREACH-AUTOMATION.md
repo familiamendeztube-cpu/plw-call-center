@@ -37,6 +37,14 @@ matter:
 | :25, every 2 hours | 02 Content | Writes and stores openings for up to 25 eligible leads | no eligible lead without an opening |
 | :45, every 2 hours | 03 Import | Imports up to 25 openings from the **active batch** into the campaign | no active batch |
 
+2026-12-30 (owner): the first email speaks to the business's trade. Workflow 03's Build Instantly Lead adds the custom
+variable `tradeLine`, one of 11 owner-approved paragraphs (roofing, plumbing, HVAC, electrical, remodeling/construction,
+handyman, painting, landscaping, pest control, garage doors, flooring) or a general one, picked from the lead's Google
+category (`business_category` in GET /content/approved). The live Instantly step 1 puts `{{tradeLine}}` right after
+`{{personalizedOpening}}`, followed by "That's what we fix at Professional Latino Workers (PLW)..." (the live template is
+the plain-div version edited in Instantly on 2026-12-22; `instantly/step-1-initial.html` keeps the same wording). To
+change a paragraph, edit `TRADE_LINES` in `n8n/03-build-instantly-lead.js`; it applies to leads imported afterwards.
+
 2026-12-24 (owner chose n8n Cloud Starter, 2,500 runs a month): Workflows 02 and 03 run every 2 hours instead of every
 hour. At 25 leads a run each still handles 300 a day, twice the loop's 150. The auto-batch cron still runs every hour
 at :35 (50-minute batch), so Workflow 03 finds a fresh batch whichever hour it runs. Expected use: about 50 to 65 runs a
