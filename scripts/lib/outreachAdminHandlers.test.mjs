@@ -427,8 +427,10 @@ test('the preview shows every step as filled HTML and text, values escaped, with
   assert.doesNotMatch(followUp.html, /<img src=x/);
   assert.ok(followUp.text.includes(`giving ${hostileName} a bilingual`), 'the text view carries the value as text');
   assert.equal(followUp.subject, '');
+  // tradeLine is chosen by Workflow 03 at import (from the business's category), so the preview cannot fill it either.
+  assert.deepEqual(initial.unavailable, ['tradeLine', 'sendingAccountFirstName', 'sendingAccountName']);
+  assert.deepEqual(followUp.unavailable, ['sendingAccountFirstName', 'sendingAccountName']);
   for (const variant of [initial, followUp]) {
-    assert.deepEqual(variant.unavailable, ['sendingAccountFirstName', 'sendingAccountName']);
     assert.match(variant.html, /<mark>\[unavailable: sendingAccountName\]<\/mark>/);
     assert.match(variant.text, /This email is an advertisement from Professional Latino Workers \(PLW\), 6725 Sunset Blvd, Los Angeles, CA 90028\./);
   }

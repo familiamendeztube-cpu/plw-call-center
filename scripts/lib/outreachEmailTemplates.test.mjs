@@ -8,8 +8,9 @@ import { UNSUBSCRIBE_PLACEHOLDER, campaignChecks, htmlToText } from '../../supab
 const read = (name) => readFileSync(new URL(`../../instantly/${name}`, import.meta.url), 'utf8');
 const TEMPLATES = { initial: read('step-1-initial.html'), followUp: read('step-2-follow-up.html') };
 const ADDRESS = 'Professional Latino Workers (PLW), 6725 Sunset Blvd, Los Angeles, CA 90028';
-// Instantly variables: a lead field, Workflow 03's custom variable, and two sending-account system variables.
-const KNOWN_VARIABLES = ['companyName', 'personalizedOpening', 'sendingAccountFirstName', 'sendingAccountName'];
+// Instantly variables: a lead field, Workflow 03's two custom variables (the opening, and since 2026-12-30 the trade
+// paragraph), and two sending-account system variables.
+const KNOWN_VARIABLES = ['companyName', 'personalizedOpening', 'tradeLine', 'sendingAccountFirstName', 'sendingAccountName'];
 
 test('both templates carry the advertisement notice, postal address, both opt-outs and only known variables', () => {
   for (const [name, html] of Object.entries(TEMPLATES)) {
@@ -22,6 +23,7 @@ test('both templates carry the advertisement notice, postal address, both opt-ou
     assert.ok(variables.includes('sendingAccountFirstName') && variables.includes('sendingAccountName'), name);
   }
   assert.ok(TEMPLATES.initial.includes('{{personalizedOpening}}'));
+  assert.ok(TEMPLATES.initial.indexOf('{{personalizedOpening}}') < TEMPLATES.initial.indexOf('{{tradeLine}}'), 'the trade paragraph follows the opening');
 });
 
 test('email-safe markup: inline styles only, one hosted logo, no scripts or embedded images, far below Gmail clipping', () => {
